@@ -1,4 +1,6 @@
-// SQLite capture and HTTP delivery run independently of filesystem workers and of each other.
+//! Delivery is best effort until capture commits to SQLite. Shutdown or buffer overflow can lose uncaptured events.
+//! Queued requests survive restart. A 2xx acknowledges delivery. Exhausted retries remain in Work.
+//! A receiver can see duplicates or out-of-order events. All retries preserve the payload and event ID.
 mod commands;
 mod delivery;
 mod payload;
