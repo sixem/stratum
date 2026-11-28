@@ -55,11 +55,16 @@
   }
 
   .status-text-content {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
     max-width: 100%;
+  }
+
+  .status-text.loading .status-text-content {
+    padding-inline-start: 18px;
   }
 
   .status-update {
@@ -96,15 +101,22 @@
   }
 
   .status-text-loading-icon {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 50%;
+    transform: translateY(-50%);
     width: 12px;
     height: 12px;
-    flex: 0 0 auto;
     opacity: 0.85;
   }
 
   @media (prefers-reduced-motion: reduce) {
     .status-text-loading-icon {
       display: none;
+    }
+
+    .status-text.loading .status-text-content {
+      padding-inline-start: 0;
     }
   }
 
