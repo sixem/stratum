@@ -93,8 +93,9 @@ export const QuickPreviewStrip = ({
   );
 
   const remoteThumbnails = useSettingsStore(state => state.remoteThumbnails);
+  const remoteVideoThumbnails = useSettingsStore(state => state.remoteVideoThumbnails);
   const remotePreview = useRemoteThumbnails(remote?.profileId ?? "", remote?.sessionId ?? 0, visibleItems,
-    Boolean(remote && open && remoteThumbnails));
+    Boolean(remote && open && remoteThumbnails), Boolean(remote && open && remoteVideoThumbnails));
 
   const markStripActive = useCallback(() => {
     if (!open) return;

@@ -19,6 +19,7 @@ const fixtures = {
   stableBrowsing: "local and SFTP views defer offscreen removals independently in both panes, and Work retains recovery notices",
   remotePaneKeyboard: "remote breadcrumbs support keyboard shortcuts and file drops in both panes and layouts",
   remoteOpen: "SFTP opens respect confirmation settings and show responsive download progress",
+  remotePreviewStrip: "SFTP gallery reuses and requests video thumbnails according to settings",
 };
 for (const [fixture, description] of Object.entries(fixtures)) test(description, {
   skip: !edge && "Microsoft Edge is not installed", timeout: 60_000,
