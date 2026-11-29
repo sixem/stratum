@@ -358,6 +358,12 @@ fn case_only_drop_uses_the_source_and_target_directory_ids() {
     let from = f.root.join("Src");
     let to = f.root.join("src");
     fs::create_dir(&from).unwrap();
+    let missing = f.root.join("absent");
+    assert!(matching_drop_paths(&from, vec![missing.clone()], true)
+        .unwrap()
+        .is_empty());
+    assert!(matching_drop_paths(&from, vec![missing.clone()], false).is_err());
+    assert!(matching_drop_paths(&missing, vec![from.clone()], true).is_err());
     match fs::create_dir(&to) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             assert!(
@@ -365,15 +371,28 @@ fn case_only_drop_uses_the_source_and_target_directory_ids() {
                 "fixture must support case-sensitive names"
             );
             assert_eq!(
-                matching_drop_paths(&to, vec![from.clone()]).unwrap(),
+                matching_drop_paths(&to, vec![from.clone()], false).unwrap(),
                 vec![from]
             );
         }
         result => {
             result.unwrap();
-            assert!(matching_drop_paths(&to, vec![from.clone()])
+            assert!(matching_drop_paths(&to, vec![from.clone()], false)
                 .unwrap()
                 .is_empty());
+            let pane_file = from.join("pane.txt");
+            fs::write(&pane_file, b"copied").unwrap();
+            let copy = copy_entries(
+                vec![pane_file.to_string_lossy().into_owned()],
+                to.to_string_lossy().into_owned(),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(copy.failures.is_empty(), "{:?}", copy.failures);
+            assert_eq!(fs::read(to.join("pane.txt")).unwrap(), b"copied");
+            assert!(pane_file.exists());
             for name in ["notes.txt", "folder"] {
                 let source = from.join(name);
                 if name == "folder" {

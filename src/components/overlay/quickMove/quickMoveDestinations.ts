@@ -2,7 +2,6 @@
 import { folderPathKey, getPathName } from "@/lib/paths";
 import { getQuickMoveDriveRoot } from "@/modules/quickMovePreferences";
 import type { RemoteQuickMoveFolder } from "@/modules/remoteQuickMoveFolders";
-import type { MoveDestination } from "@/modules/quickMoveSession";
 import type { IndexedPathMatch } from "@/types";
 import type { QuickMoveSearch } from "./useQuickMoveFolderSearch";
 
@@ -26,17 +25,16 @@ type DestinationOptions = {
   matches: readonly IndexedPathMatch[];
   scope: QuickMoveSearch;
   remoteFolders: readonly RemoteQuickMoveFolder[];
-  isDestinationDisabled?: (target: MoveDestination) => boolean;
 };
 
 export const buildQuickMoveDestinations = ({
-  favoritePaths, recentPaths, matches, scope, remoteFolders, isDestinationDisabled,
-}: DestinationOptions): QuickMoveDestination[] => {
+  favoritePaths, recentPaths, matches, scope, remoteFolders,
+}: DestinationOptions): Omit<QuickMoveDestination, "disabled">[] => {
   const favorites = new Set(favoritePaths.map(folderPathKey));
   const selectedRoots = new Set(scope.scopeRoots);
   const search = withoutVerbatimPrefix(scope.search.replace(/\//g, "\\")).toLowerCase();
   const added = new Set<string>();
-  const destinations: QuickMoveDestination[] = [];
+  const destinations: Omit<QuickMoveDestination, "disabled">[] = [];
 
   const add = (path: string, name: string, section: QuickMoveSection) => {
     const key = folderPathKey(path);
@@ -49,7 +47,7 @@ export const buildQuickMoveDestinations = ({
       if (search && !name.toLowerCase().includes(search) && !normalizedPath.toLowerCase().includes(search)) return;
     }
     added.add(key);
-    destinations.push({ path, name, key, section, favorite: favorites.has(key), disabled: Boolean(isDestinationDisabled?.(path)) });
+    destinations.push({ path, name, key, section, favorite: favorites.has(key) });
   };
 
   for (const path of favoritePaths) add(path, getPathName(path) || path, "Favourites");
@@ -59,8 +57,7 @@ export const buildQuickMoveDestinations = ({
     const { host, hostName, path, profileId, sessionId, epoch } = remote;
     if (query && ![host, hostName, path].some(value => value.toLowerCase().includes(query))) continue;
     destinations.push({ remote, path, name: path.split("/").filter(Boolean).pop() ?? "/",
-      key: JSON.stringify([profileId, sessionId, epoch, path]), section: "Connected hosts", favorite: false,
-      disabled: Boolean(isDestinationDisabled?.(remote)) });
+      key: JSON.stringify([profileId, sessionId, epoch, path]), section: "Connected hosts", favorite: false });
   }
   for (const { path, name, kind } of matches) {
     if (kind === "directory") add(path, name, "Matches");

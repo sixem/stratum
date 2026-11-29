@@ -315,9 +315,10 @@ pub async fn parent_dir(path: String) -> Option<String> {
 pub async fn matching_drop_paths(
     destination: std::path::PathBuf,
     paths: Vec<std::path::PathBuf>,
+    allow_missing: Option<bool>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        fs::file_identity::matching_drop_paths(&destination, paths)
+        fs::file_identity::matching_drop_paths(&destination, paths, allow_missing.unwrap_or(false))
     })
     .await
     .map_err(|err| err.to_string())?

@@ -23,7 +23,7 @@ export const sanitizeDropPath = (path: string) => {
   }
 };
 
-const dropSpelling = (path: string) => {
+export const dropSpelling = (path: string) => {
   const cleaned = sanitizeDropPath(path);
   if (!cleaned) return "";
   // Strip equivalent prefixes only for comparisons. A volume GUID path has

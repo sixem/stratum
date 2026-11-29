@@ -56,8 +56,8 @@ export const inspectOverwriteTargets = (paths: string[]) =>
 export const equivalentDropNames = (directory: string, names: string[]) =>
   invoke<Record<string, string>>("equivalent_drop_names", { directory, names });
 
-export const matchingDropPaths = (destination: string, paths: string[]) =>
-  invoke<string[]>("matching_drop_paths", { destination, paths });
+export const matchingDropPaths = (destination: string, paths: string[], allowMissing = false) =>
+  invoke<string[]>("matching_drop_paths", { destination, paths, ...(allowMissing && { allowMissing }) });
 
 export const listFolderThumbSamplesBatch = (
   folderPaths: string[],

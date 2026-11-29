@@ -1,6 +1,8 @@
 // Assembles the file/folder context menu from focused builder modules.
 
 import { useMemo } from "react";
+import { createMoveDestinationGuard, type DestinationCheck } from "@/lib/moveDestination";
+import { useMoveDestinationChecks } from "@/hooks/domain/filesystem/useMoveDestinationChecks";
 import {
   openPathProperties,
   openPathWithDialog,
@@ -25,7 +27,7 @@ import { buildEntryOpenWithItems } from "./entryMenu/buildEntryOpenWithItems";
 import { buildEntryPasteItems } from "./entryMenu/buildEntryPasteItems";
 import { buildEntryPropertiesItems } from "./entryMenu/buildEntryPropertiesItems";
 import { buildEntryRenameItems } from "./entryMenu/buildEntryRenameItems";
-import { buildPaneTransferItems, type PaneTransfer } from "./entryMenu/buildPaneTransferItems";
+import { buildPaneTransferItems, paneTransferBlocked, type PaneTransfer } from "./entryMenu/buildPaneTransferItems";
 import { resolveGalleryStartPath } from "../view/previewGallerySource";
 import { resolveActionError, resolveContextTargets } from "./entryMenu/shared";
 import { summarizeEntrySelection } from "./entryMenu/summarizeEntrySelection";
@@ -97,12 +99,25 @@ export const useEntryMenuItems = ({
   const showOpenWith = useSettingsStore((state) => !state.hiddenContextMenuActions.includes("open-with"));
   const includeAudio = useSettingsStore((state) => state.galleryAudio);
   const openWithMenuState = useOpenWithMenuState(showOpenWith ? target : null);
+  const actionTargets = useMemo(() => target ? resolveContextTargets(target, selected, parentPath) : [], [target, selected, parentPath]);
+  const panePaths = useMemo(() => actionTargets.filter(path => entryByPath.has(path)), [actionTargets, entryByPath]);
+  const checks = useMemo(() => {
+    const choices = new Map<string, DestinationCheck>();
+    if (target && onMoveEntries) {
+      const guard = createMoveDestinationGuard(actionTargets);
+      for (const path of destinations) choices.set(path, guard(path));
+    }
+    if (paneTransfer && target && entryByPath.has(target.path)) {
+      choices.set("otherPane", paneTransferBlocked(panePaths, paneTransfer));
+    }
+    return choices;
+  }, [target, onMoveEntries, actionTargets, destinations, paneTransfer, entryByPath, panePaths]);
+  const isDestinationDisabled = useMoveDestinationChecks(checks);
 
   return useMemo<ContextMenuItem[]>(() => {
     if (!target) return [];
 
     const showPrompt = usePromptStore.getState().showPrompt;
-    const actionTargets = resolveContextTargets(target, selected, parentPath);
     const selectionSummary = summarizeEntrySelection(actionTargets, target, entryByPath);
     const hasTargets = actionTargets.length > 0;
     const currentFolderKey = folderPathKey(currentPath);
@@ -192,9 +207,10 @@ export const useEntryMenuItems = ({
         textCopyTargets,
       }),
       ...(paneTransfer && entryByPath.has(target.path)
-        ? buildPaneTransferItems(actionTargets.filter((path) => entryByPath.has(path)), paneTransfer)
+        ? buildPaneTransferItems(panePaths, paneTransfer, isDestinationDisabled("otherPane"))
         : []),
       ...(onMoveEntries ? buildEntryMoveItems({
+        isDestinationDisabled,
         destinations,
         actionTargets,
         onMoveEntries,
@@ -258,9 +274,8 @@ export const useEntryMenuItems = ({
     onQuickConvertImages,
     onRenameEntry,
     openWithMenuState,
-    parentPath,
+    actionTargets, panePaths, isDestinationDisabled,
     paneTransfer,
-    selected,
     showClipboardShortcuts,
     target,
     textCopyTargets,

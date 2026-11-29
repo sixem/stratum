@@ -33,7 +33,9 @@ import { useListColumnMenu } from "../menus/useListColumnMenu";
 import { isCurrentPaneDirectory, useOtherPaneDirectory, usePaneTransferTarget } from "../menus/usePaneTransferTarget";
 import { copyRemoteFiles } from "@/modules/remoteTransfer";
 import { buildFolderSelectionItems, invertFolderSelection, selectFolderExtension } from "../menus/entryMenu/buildFolderSelectionItems";
-import { canTransferToPane, type PaneTransfer } from "../menus/entryMenu/buildPaneTransferItems";
+import type { PaneTransfer } from "../menus/entryMenu/buildPaneTransferItems";
+import { createMoveDestinationGuard } from "@/lib/moveDestination";
+import { matchingDropPaths } from "@/api/fs";
 import { withContextMenuShortcuts } from "../menus/contextMenuShortcuts";
 import { resolveContextTargets } from "../menus/entryMenu/shared";
 import type { CreateFolderWithSelection } from "../menus/entryMenu/showFolderWithSelectionPrompt";
@@ -201,10 +203,16 @@ export const useAppContextMenus = ({
       return true;
     }
     if (!transferTarget) return false;
-    if (!canTransferToPane(visiblePaths, transferTarget.path)) return false;
-    void transferTarget.run((destination) => mode === "copy"
-      ? onCopyEntries(visiblePaths, destination)
-      : onMoveEntries(visiblePaths, destination));
+    const check = createMoveDestinationGuard(visiblePaths)(transferTarget.path);
+    if (check === true) return false;
+    void (async () => {
+      if (typeof check === "function" && await check(matchingDropPaths)) return;
+      await transferTarget.run((destination) => mode === "copy"
+        ? onCopyEntries(visiblePaths, destination)
+        : onMoveEntries(visiblePaths, destination));
+    })().catch(error => usePromptStore.getState().showPrompt({
+      title: "Pane transfer failed", content: toMessage(error, "Could not check the destination folder."), confirmLabel: "OK", cancelLabel: null,
+    }));
     return true;
   }, [entryByPath, onCopyEntries, onMoveEntries, transferTarget, remoteTarget, pane, currentPath]);
   const paneTransfer = useMemo<PaneTransfer | undefined>(() => (transferTarget || remoteTarget) && ({

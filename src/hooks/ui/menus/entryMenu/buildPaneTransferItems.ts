@@ -10,11 +10,12 @@ export type PaneTransfer = {
   accepts?: (paths: string[]) => boolean;
 };
 
-export const canTransferToPane = (paths: string[], destination: string) =>
-  paths.length > 0 && !createMoveDestinationGuard(paths)(destination);
+export function paneTransferBlocked(paths: string[], target: PaneTransfer) {
+  return target.accepts ? !target.accepts(paths) : createMoveDestinationGuard(paths)(target.destination);
+}
 
-export function buildPaneTransferItems(paths: string[], { destination, run, copyOnly, accepts }: PaneTransfer): ContextMenuItem[] {
-  if (accepts ? !accepts(paths) : !canTransferToPane(paths, destination)) return [];
+export function buildPaneTransferItems(paths: string[], { destination, run, copyOnly }: PaneTransfer, blocked: boolean): ContextMenuItem[] {
+  if (blocked || !paths.length) return [];
   const name = getPathName(destination) || destination;
   return [
     {

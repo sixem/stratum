@@ -1,7 +1,8 @@
 // Keep the source selection and pane callback stable throughout destination search.
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
-import { createMoveDestinationGuard } from "@/lib/moveDestination";
+import { createMoveDestinationGuard, resolveDestinationCheck, type DestinationCheck } from "@/lib/moveDestination";
+import { matchingDropPaths } from "@/api/fs";
 import { useIndexedSearchUiStore } from "./indexedSearchUiStore";
 import { usePromptStore } from "./promptStore";
 import { useSettingsStore } from "./settings.store";
@@ -22,7 +23,7 @@ type QuickMoveRequest = {
   paths: string[];
   workspaceId: string | null;
   source: Source;
-  isDestinationDisabled: (target: MoveDestination) => boolean;
+  isDestinationDisabled: (target: MoveDestination) => DestinationCheck;
 };
 
 export const useQuickMoveSession = create<{ request: QuickMoveRequest | null }>(() => ({ request: null }));
@@ -59,9 +60,10 @@ export const confirmQuickMove = async (request: QuickMoveRequest, target: MoveDe
   const validRequest = () => useQuickMoveSession.getState().request === request &&
     useWorkspaceStore.getState().activeId === request.workspaceId;
   if (!validRequest()) return;
-  if (request.isDestinationDisabled(target)) return "Choose a different folder.";
   let destination = target;
   try {
+    const check = request.isDestinationDisabled(target);
+    if (await resolveDestinationCheck(check, matchingDropPaths)) return "Choose a different folder.";
     if (typeof target === "string") {
       if (!useSettingsStore.getState().indexedSearchEnabled ||
           !await invoke<boolean>("quick_move_destination_exists", { path: target })) return "Folder unavailable.";
@@ -73,7 +75,7 @@ export const confirmQuickMove = async (request: QuickMoveRequest, target: MoveDe
       if (!currentMoveSession(target)) return "The destination session changed. Select the folder again.";
       if (resolved.kind !== "directory") return "The remote destination is no longer a folder.";
       destination = { ...target, path: resolved.path };
-      if (request.isDestinationDisabled(destination)) return "Choose a different folder.";
+      if (await resolveDestinationCheck(request.isDestinationDisabled(destination), matchingDropPaths)) return "Choose a different folder.";
     }
   } catch (error) {
     return toMessage(error, "Couldn't check this folder.");

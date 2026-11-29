@@ -128,15 +128,18 @@ pub(super) fn resolved_id(path: &Path) -> io::Result<(u64, u128)> {
 pub(crate) fn matching_drop_paths(
     destination: &Path,
     paths: Vec<PathBuf>,
+    allow_missing: bool,
 ) -> Result<Vec<PathBuf>, String> {
-    let identify = |path: &Path| {
-        resolved_id(path).map_err(|err| format!("Could not compare {}: {err}", path.display()))
-    };
-    let target = identify(destination)?;
+    let describe =
+        |path: &Path, err: io::Error| format!("Could not compare {}: {err}", path.display());
+    let target = resolved_id(destination).map_err(|err| describe(destination, err))?;
     let mut matches = Vec::new();
     for path in paths {
-        if identify(&path)? == target {
-            matches.push(path);
+        match resolved_id(&path) {
+            Ok(id) if id == target => matches.push(path),
+            Ok(_) => {}
+            Err(err) if allow_missing && err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(describe(&path, err)),
         }
     }
     Ok(matches)

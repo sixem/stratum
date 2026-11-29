@@ -6,6 +6,8 @@ import { DropdownSelect, PressButton } from "@/components/primitives";
 import type { DropdownGroup } from "@/components/primitives";
 import { useModalFocusTrap } from "@/hooks/ui/app/useModalFocusTrap";
 import { toMessage } from "@/lib/fsUtils";
+import type { DestinationCheck } from "@/lib/moveDestination";
+import { useMoveDestinationChecks } from "@/hooks/domain/filesystem/useMoveDestinationChecks";
 import { useRemoteQuickMoveFolders } from "@/modules/remoteQuickMoveFolders";
 import type { MoveDestination } from "@/modules/quickMoveSession";
 import { useSettingsStore } from "@/modules/settings.store";
@@ -27,7 +29,7 @@ export type QuickMovePickerProps = {
   recentPaths: readonly string[];
   onSelectDestination: (target: MoveDestination) => Promise<string | undefined>;
   onClose: () => void;
-  isDestinationDisabled?: (target: MoveDestination) => boolean;
+  isDestinationDisabled?: (target: MoveDestination) => DestinationCheck;
 };
 
 const DEPTH_OPTIONS = Array.from({ length: 10 }, (_, index) => {
@@ -84,9 +86,14 @@ export const QuickMovePicker = ({
       : DEPTH_OPTIONS,
   }], [maxDepth]);
   const search = useQuickMoveFolderSearch(scope, indexEnabled, serviceStatus?.catalogRevision);
-  const destinations = useMemo(() => buildQuickMoveDestinations({
-    favoritePaths: favorites, recentPaths, matches: search.matches, scope, remoteFolders, isDestinationDisabled,
-  }), [favorites, isDestinationDisabled, recentPaths, scope, remoteFolders, search.matches]);
+  const rows = useMemo(() => buildQuickMoveDestinations({
+    favoritePaths: favorites, recentPaths, matches: search.matches, scope, remoteFolders,
+  }), [favorites, recentPaths, scope, remoteFolders, search.matches]);
+  const checks = useMemo(() => new Map(rows.map(row =>
+    [row.key, isDestinationDisabled?.(row.remote ?? row.path) ?? false] as const
+  )), [rows, isDestinationDisabled]);
+  const disabled = useMoveDestinationChecks(checks);
+  const destinations = useMemo(() => rows.map(row => ({ ...row, disabled: disabled(row.key) })), [rows, disabled]);
   const scopedCursor = cursor?.scope === scope ? cursor : null;
   const cursorIndex = scopedCursor ? destinations.findIndex((row) => row.key === scopedCursor.key && !row.disabled) : -1;
   const activeIndex = scopedCursor ? cursorIndex : destinations.findIndex((row) => !row.disabled);
