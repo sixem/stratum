@@ -21,6 +21,7 @@
     "@tauri-apps/plugin-opener": "^2",
     "@xterm/xterm": "6.0.0",
     "debug": "^4.4.3",
+    "marked": "^18.3.0",
     "tinykeys": "^3.0.0"
   },
   "devDependencies": {

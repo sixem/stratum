@@ -20,6 +20,7 @@ import type { SortState, ViewMode } from "@/types";
 import { isPreviewableEntry } from "@/lib/fileKind";
 import { isEditableElement } from "@/lib";
 import { openRemoteFile } from "./remoteOpen";
+import { showLocalCopies } from "./LocalCopies";
 import { copyRemoteFiles } from "@/modules/remoteTransfer";
 import { canBrowseEntry, remoteParent, type RemoteEntry } from "./remoteDirectory";
 import { useRemoteThumbnails } from "./useRemoteThumbnails";
@@ -297,6 +298,15 @@ export function RemoteEntries(props: Props) {
       onOpenDir: props.onNavigate, onOpenDirNewTab: props.onOpenTab,
       onOpenGallery: !menuEntry.isSymlink && isPreviewableEntry(menuEntry, settings.galleryAudio) ? props.preview.open : undefined,
       galleryPath: menuEntry.path }),
+    ...(!menuEntry.isDir && menuPaths.length === 1 ? [{ id: "local-copies", label: "Show local copies…", icon: "open-folder" as const,
+      onSelect: () => {
+        const host = useRemoteHosts.getState().profiles.find(profile => profile.id === hostId)?.destination;
+        if (!host) { showLocalCopies(); return; }
+        if (!menuEntry.isSymlink) { showLocalCopies({ profileId: hostId, host, path: menuEntry.path }); return; }
+        void resolveRemoteLink(hostId, sessionId, menuEntry.path).then(result => {
+          if (result.kind === "file") showLocalCopies({ profileId: hostId, host, path: result.path });
+        }).catch(error => usePromptStore.getState().showPrompt({ title: "Could not resolve symbolic link", content: String(error) }));
+      } }] : []),
     ...(menuEntry.isDir && menuPaths.length === 1 ? [pinItem] : []),
     ...(menuEntry.isDir && !menuEntry.isSymlink && menuPaths.length === 1 ? [
       { id: "new-folder", label: "New folder", icon: "new-folder" as const, onSelect: () => showCreate(menuEntry.path, "folder") },

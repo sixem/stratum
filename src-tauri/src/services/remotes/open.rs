@@ -43,6 +43,26 @@ struct Completed {
     filename: String,
     size: u64,
     sha256: String,
+    #[serde(default)]
+    source: Option<CopySource>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopySource {
+    profile_id: String,
+    host: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LocalCopy {
+    id: String,
+    filename: String,
+    local_path: PathBuf,
+    modified_ms: Option<u64>,
+    source: Option<CopySource>,
 }
 
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -152,6 +172,7 @@ async fn run(
     profile: String,
     session: u32,
     path: String,
+    host: String,
     id: String,
     mut cancel: watch::Receiver<bool>,
 ) {
@@ -245,6 +266,11 @@ async fn run(
             filename,
             size: total,
             sha256: format!("{:x}", hash.finalize()),
+            source: Some(CopySource {
+                profile_id: profile.clone(),
+                host,
+                path: path.clone(),
+            }),
         };
         let serialized = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
         tokio::fs::write(directory.join("completed.json"), serialized)
@@ -329,7 +355,7 @@ pub(crate) fn remote_start_open(
     }
     check_path(&path, false).map_err(|e| e.message().to_owned())?;
     let remotes = manager(&webview)?;
-    remotes.current(&profile_id, Some(session_id))?;
+    let host = remotes.current(&profile_id, Some(session_id))?.host.clone();
     let jobs = webview.state::<OpenJobs>().inner().clone();
     let (sender, receiver) = watch::channel(false);
     {
@@ -341,9 +367,78 @@ pub(crate) fn remote_start_open(
     }
     let app = webview.app_handle().clone();
     tauri::async_runtime::spawn(run(
-        app, remotes, profile_id, session_id, path, id, receiver,
+        app, remotes, profile_id, session_id, path, host, id, receiver,
     ));
     Ok(())
+}
+
+// Include older copies whose records predate source tracking.
+fn list_copies_at(base: &std::path::Path) -> Result<Vec<LocalCopy>, String> {
+    let entries = match fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Could not read local copies: {error}")),
+    };
+    let mut copies = Vec::new();
+    for entry in entries.flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if !valid_id(&id)
+            || !entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+        {
+            continue;
+        }
+        let marker = entry.path().join("completed.json");
+        if !fs::symlink_metadata(&marker).is_ok_and(|meta| {
+            meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 65536
+        }) {
+            continue;
+        }
+        let Some(record) = fs::read(marker)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Completed>(&bytes).ok())
+        else {
+            continue;
+        };
+        if local_name(&record.filename) != record.filename {
+            continue;
+        }
+        let local_path = entry.path().join(&record.filename);
+        let Ok(metadata) = fs::symlink_metadata(&local_path) else {
+            continue;
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .and_then(|time| u64::try_from(time.as_millis()).ok());
+        copies.push(LocalCopy {
+            id,
+            filename: record.filename,
+            local_path,
+            modified_ms,
+            source: record.source,
+        });
+    }
+    copies.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(copies)
+}
+
+#[tauri::command]
+pub(crate) async fn remote_local_copies(webview: Webview) -> Result<Vec<LocalCopy>, String> {
+    manager(&webview)?;
+    let base = root(webview.app_handle())?;
+    tauri::async_runtime::spawn_blocking(move || list_copies_at(&base))
+        .await
+        .map_err(|_| "Could not read local copies.".to_owned())?
 }
 
 #[tauri::command]
@@ -525,6 +620,56 @@ mod tests {
     }
 
     #[test]
+    fn local_copy_listing_includes_edits_and_older_records() {
+        let base = std::env::temp_dir().join(format!("stratum-copy-list-{}", uuid::Uuid::new_v4()));
+        let current = base.join("11111111-1111-1111-1111-111111111111");
+        let older = base.join("22222222-2222-2222-2222-222222222222");
+        fs::create_dir_all(&current).unwrap();
+        fs::create_dir_all(&older).unwrap();
+        fs::write(current.join("file.txt"), "edited contents").unwrap();
+        fs::write(older.join("old.txt"), "old contents").unwrap();
+        fs::write(
+            current.join("completed.json"),
+            serde_json::to_vec(&Completed {
+                filename: "file.txt".into(),
+                size: 0,
+                sha256: "original hash".into(),
+                source: Some(CopySource {
+                    profile_id: "host-id".into(),
+                    host: "server".into(),
+                    path: "/folder/file.txt".into(),
+                }),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            older.join("completed.json"),
+            r#"{"filename":"old.txt","size":0,"sha256":"old"}"#,
+        )
+        .unwrap();
+
+        let copies = list_copies_at(&base).unwrap();
+        assert_eq!(copies.len(), 2);
+        let edited = copies
+            .iter()
+            .find(|copy| copy.filename == "file.txt")
+            .unwrap();
+        assert_eq!(edited.source.as_ref().unwrap().path, "/folder/file.txt");
+        assert_eq!(
+            fs::read_to_string(&edited.local_path).unwrap(),
+            "edited contents"
+        );
+        assert!(copies
+            .iter()
+            .find(|copy| copy.filename == "old.txt")
+            .unwrap()
+            .source
+            .is_none());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn cleanup_removes_expired_unedited_copies_and_preserves_edits() {
         let mut random = [0; 16];
         getrandom::fill(&mut random).unwrap();
@@ -544,6 +689,7 @@ mod tests {
             filename: "file.txt".into(),
             size: original.len() as u64,
             sha256: format!("{:x}", Sha256::digest(original)),
+            source: None,
         };
         for dir in [&unchanged, &edited, &sidecar] {
             fs::write(dir.join("file.txt"), original).unwrap();

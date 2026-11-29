@@ -1,5 +1,5 @@
 // Opened explicitly from Settings or the status bar. Background checks never take focus.
-import { useId, useRef } from "react";
+import { lazy, Suspense, useId, useRef } from "react";
 import { APP_VERSION } from "@/constants";
 import { useModalFocusTrap } from "@/hooks";
 import { isPlainEscape } from "@/hooks/ui/inputs/inputFocus";
@@ -8,6 +8,8 @@ import { useUpdateStore } from "@/modules/updateStore";
 import { PressButton } from "@/components/primitives/PressButton";
 import { DialogCloseButton } from "./DialogCloseButton";
 import { OverlayPanelHeader } from "./OverlayPanelHeader";
+
+const ReleaseNotes = lazy(() => import("./ReleaseNotes").then(module => ({ default: module.ReleaseNotes })));
 
 const actionLabels = {
   install: "Update and restart",
@@ -71,7 +73,9 @@ export const UpdateDialog = () => {
             {release.notes && (
               <section className="update-notes" aria-label="Release notes">
                 <h3>Release notes</h3>
-                <p>{release.notes}</p>
+                <Suspense fallback={<p>Loading release notes…</p>}>
+                  <ReleaseNotes notes={release.notes} />
+                </Suspense>
               </section>
             )}
           </div>

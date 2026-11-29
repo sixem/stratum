@@ -1,11 +1,16 @@
 // Network-backed folders have separate display preferences from local folders.
 import { useSettingsStore } from "@/modules/settings.store";
-import { SettingsGroup, SettingsToggleItem } from "./SettingsItem";
+import { showLocalCopies } from "@/components/remote/LocalCopies";
+import { SettingsGroup, SettingsItem, SettingsToggleItem } from "./SettingsItem";
 
 export const REMOTE_SETTINGS_ITEMS = {
   confirmOpen: {
     label: "Ask before opening remote files",
     description: "Confirm before downloading an SFTP file and opening it in its default app.",
+  },
+  localCopies: {
+    label: "Local copies",
+    description: "Find copies of remote files opened in other apps.",
   },
   thumbnails: {
     label: "Show remote thumbnails",
@@ -31,6 +36,9 @@ export const SettingsRemotesSection = () => {
     <SettingsGroup id="settings-remotes" title="Remote folders" items={Object.values(REMOTE_SETTINGS_ITEMS)}>
       <SettingsToggleItem item={REMOTE_SETTINGS_ITEMS.confirmOpen} checked={confirmRemoteOpen}
         onChange={enabled => updateSettings({ confirmRemoteOpen: enabled })} />
+      <SettingsItem item={REMOTE_SETTINGS_ITEMS.localCopies}>
+        <button type="button" className="btn" onClick={() => showLocalCopies()}>View copies</button>
+      </SettingsItem>
       <SettingsToggleItem item={REMOTE_SETTINGS_ITEMS.thumbnails} checked={remoteThumbnails}
         onChange={enabled => updateSettings({ remoteThumbnails: enabled })} />
       <SettingsToggleItem item={REMOTE_SETTINGS_ITEMS.videos} checked={remoteVideoThumbnails}

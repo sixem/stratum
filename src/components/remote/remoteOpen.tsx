@@ -33,7 +33,7 @@ export function openRemoteFile(profileId: string, sessionId: number, path: strin
   const start = () => downloadAndOpen(profileId, sessionId, path, title, preview);
   if (!useSettingsStore.getState().confirmRemoteOpen) { start(); return; }
   usePromptStore.getState().showPrompt({
-    title, content: "Download a copy and open it in your default app?", footerNote: "Edits stay local.",
+    title, content: "Download a copy and open it in your default app?", footerNote: "Edits stay local. Find copies in Settings → Remote folders.",
     confirmLabel: "Download & open", cancelLabel: "Cancel", onConfirm: start,
     actions: preview ? [{ label: "Preview", variant: "ghost", onClick: preview }] : undefined,
     aboveOverlays: true, queued: true,

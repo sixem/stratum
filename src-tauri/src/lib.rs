@@ -226,6 +226,7 @@ pub fn run() {
             services::remotes::transfer::preflight::remote_transfer_preflight_ended,
             services::remotes::open::remote_start_open,
             services::remotes::open::remote_cancel_open,
+            services::remotes::open::remote_local_copies,
             services::remotes::create_remote_preview_grant,
             services::remotes::store_remote_gallery_thumbnail,
             app::commands::get_shell_availability,

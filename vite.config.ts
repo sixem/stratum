@@ -30,6 +30,7 @@ export default defineConfig(async () => ({
         manualChunks(id) {
           const moduleId = id.replace(/\\/g, "/");
           if (moduleId.includes("/node_modules/")) {
+            if (moduleId.includes("/marked/")) return undefined;
             if (moduleId.includes("/@xterm/xterm/")) return "vendor-terminal";
             if (
               moduleId.includes("/react/") ||
