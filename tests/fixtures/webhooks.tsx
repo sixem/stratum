@@ -71,26 +71,30 @@ async function run() {
   for (const text of ["One event per file changed.", "One event per folder changed.", "One outcome per copy or move job."]) {
     check(descriptions.includes(text), `Missing event description: ${text}`);
   }
-  check(!Array.from(document.querySelectorAll("label")).find(label => label.textContent === "Enable webhook")!
-    .querySelector("input")!.checked, "New webhook should start disabled");
+  check(Array.from(document.querySelectorAll("label")).find(label => label.textContent === "Enable webhook")!
+    .querySelector("input")!.checked, "New webhook should start enabled");
   input('input[name="name"]', "Local receiver");
   input('input[name="url"]', "https://example.test/a-private-path");
   input('input[name="token"]', "fixture-bearer-secret");
   button("Created").click(); await wait();
   check(button("Created").getAttribute("aria-pressed") === "true", "Event selection is not exposed");
   button("Save").click(); await wait();
-  check(writes[0]?.enabled === false && writes[0].events.includes("file.created") && writes[0].token === "fixture-bearer-secret", "Disabled state, events, or credentials lost");
+  check(writes[0]?.enabled === true && writes[0].events.includes("file.created") && writes[0].token === "fixture-bearer-secret", "Enabled state, events, or credentials lost");
+  check(document.querySelector('.webhook-status[data-enabled="true"]')?.textContent === "Enabled", "Enabled status missing");
   button("Edit webhook").click(); await wait();
   check(Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]')).every(i => i.value === ""), "Saved secrets exposed in editor");
   Array.from(document.querySelectorAll("label")).find(label => label.textContent === "Enable webhook")!
     .querySelector("input")!.click(); await wait();
   button("Save").click(); await wait();
-  check(writes[1]?.enabled === true && writes[1].url === undefined && writes[1].token === undefined, "Enabling replaced saved credentials");
+  check(writes[1]?.enabled === false && writes[1].url === undefined && writes[1].token === undefined, "Disabling replaced saved credentials");
+  check(document.querySelector('.webhook-status[data-enabled="false"]')?.textContent === "Disabled", "Disabled status missing");
   button("Edit webhook").click(); await wait();
+  check(!Array.from(document.querySelectorAll("label")).find(label => label.textContent === "Enable webhook")!
+    .querySelector("input")!.checked, "Editing a disabled webhook should preserve its state");
   Array.from(document.querySelectorAll("label")).find(label => label.textContent === "Enable webhook")!
     .querySelector("input")!.click(); await wait();
   button("Save").click(); await wait();
-  check(writes[2]?.enabled === false && writes[2].url === undefined && writes[2].token === undefined, "Disabling replaced saved credentials");
+  check(writes[2]?.enabled === true && writes[2].url === undefined && writes[2].token === undefined, "Enabling replaced saved credentials");
   saveWorkspace("Fixture workspace", captureWorkspaceLayout());
   const selection = new Set(useWorkspaceStore.getState().workspaces.map(w => w.id));
   for (const scope of ["full", "workspaces"] as const) {

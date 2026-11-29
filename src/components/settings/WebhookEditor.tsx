@@ -20,7 +20,7 @@ export function WebhookEditor({ hook, types, busy, save, cancel }: {
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [clearToken, setClearToken] = useState(false);
-  const [enabled, setEnabled] = useState(hook?.enabled ?? false);
+  const [enabled, setEnabled] = useState(hook?.enabled ?? true);
   const [events, setEvents] = useState(hook?.events ?? ["transfer.completed", "transfer.failed", "transfer.cancelled"]);
 
   return <form className="webhook-editor" onSubmit={event => {

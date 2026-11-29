@@ -81,7 +81,9 @@ export function SettingsWebhooksSection() {
         {config?.hooks.map(hook => <div className="webhook-row" key={hook.id}>
           <div className="webhook-identity">
             <strong className="settings-label">{hook.name}</strong>
-            <span className="settings-desc">{hook.origin} · {hook.enabled ? "Enabled" : "Paused"}</span>
+            <span className="settings-desc">{hook.origin}: <span className="webhook-status" data-enabled={hook.enabled}>
+              {hook.enabled ? "Enabled" : "Disabled"}
+            </span></span>
             {tests[hook.id] && <span className="settings-desc" role="status">{tests[hook.id]}</span>}
           </div>
           {remove === hook.id ? <div className="webhook-confirm">

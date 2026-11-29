@@ -25,6 +25,8 @@
     border-block-start: var(--surface-border-width) solid var(--stroke);
   }
   .webhook-identity { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .webhook-status[data-enabled="true"] { color: #69b985; }
+  .webhook-status[data-enabled="false"] { color: #e36b6b; }
   .webhook-row .settings-actions { margin-inline-start: auto; gap: .25rem; }
   .webhook-row .lucide-pencil { fill: none; }
   .webhook-feedback { margin-block-start: .5rem; }
