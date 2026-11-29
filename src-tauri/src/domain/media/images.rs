@@ -3,7 +3,7 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ColorType, ImageEncoder, ImageFormat};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::BufWriter;
+use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 
 #[derive(Clone, Serialize)]
@@ -96,8 +96,6 @@ pub fn convert_image(
     // Decode by sniffing file bytes instead of trusting the extension table.
     // This keeps JPEG variants like `.jfif` working the same as `.jpg`/`.jpeg`.
     let image = open_decoded_image(source)?;
-    let quality = options.quality.unwrap_or(82).clamp(1, 100);
-
     let file = if overwrite {
         fs::File::create(target).map_err(|err| err.to_string())?
     } else {
@@ -107,7 +105,16 @@ pub fn convert_image(
             .open(target)
             .map_err(|err| err.to_string())?
     };
-    let mut writer = BufWriter::new(file);
+    encode_image(&image, file, &options)
+}
+
+fn encode_image(
+    image: &image::DynamicImage,
+    output: impl Write + Seek,
+    options: &ImageConvertOptions,
+) -> Result<(), String> {
+    let quality = options.quality.unwrap_or(82).clamp(1, 100);
+    let mut writer = BufWriter::new(output);
     match options.format {
         ImageTargetFormat::Png => {
             // PNG is lossless, so this "quality" value is mapped to compression level:
@@ -135,7 +142,7 @@ pub fn convert_image(
                 .map_err(|err| err.to_string())?;
         }
     }
-    Ok(())
+    writer.flush().map_err(|err| err.to_string())
 }
 
 fn map_png_quality(quality: u8) -> (CompressionType, FilterType) {
@@ -176,4 +183,25 @@ fn format_label(format: ImageFormat) -> String {
         _ => "unknown",
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn small_bmp_reports_a_failed_final_write() {
+        let image = image::DynamicImage::new_rgb8(1, 1);
+        let options = ImageConvertOptions {
+            format: ImageTargetFormat::Bmp,
+            quality: None,
+            overwrite: None,
+        };
+        let mut output = Cursor::new(Vec::new());
+        encode_image(&image, &mut output, &options).unwrap();
+        assert!(output.get_ref().starts_with(b"BM"));
+        // The complete image fits in BufWriter, but the underlying destination is full.
+        assert!(encode_image(&image, Cursor::new(&mut [][..]), &options).is_err());
+    }
 }

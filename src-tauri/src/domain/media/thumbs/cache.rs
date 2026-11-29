@@ -16,6 +16,9 @@ struct CacheEntry {
     size: u64,
 }
 
+// Leave room below the 85% scan threshold for the next renders.
+const TRIM_TARGET_PERCENT: u64 = 80;
+
 pub(super) fn resolve_cache_dir(app_handle: &AppHandle) -> PathBuf {
     app_handle
         .path()
@@ -51,9 +54,7 @@ fn maybe_trim_cache_at(
         return;
     }
     let limit_bytes = limit_mb as u64 * 1024 * 1024;
-    if limit_bytes == 0 {
-        return;
-    }
+    let target = limit_bytes * TRIM_TARGET_PERCENT / 100;
 
     let now = SystemTime::now();
     let (_maintenance, pending_for_scan) = {
@@ -73,7 +74,11 @@ fn maybe_trim_cache_at(
             Some(approx_total) => {
                 let projected_total = approx_total.saturating_add(pending_growth);
                 let threshold = limit_bytes.saturating_mul(TRIM_SCAN_THRESHOLD_PERCENT) / 100;
-                (projected_total >= threshold, projected_total >= limit_bytes)
+                // If the last trim could not free space, retry after the cooldown
+                // or another batch of growth, instead of retrying every renderer.
+                let force = projected_total >= limit_bytes
+                    && (approx_total < limit_bytes || pending_growth >= limit_bytes - target);
+                (projected_total >= threshold, force)
             }
             None => {
                 let unknown_threshold = TRIM_UNKNOWN_SCAN_GROWTH_BYTES.min(limit_bytes);
@@ -104,22 +109,16 @@ fn maybe_trim_cache_at(
     };
 
     let (mut entries, mut total) = collect_cache_entries(cache_dir);
-    if total <= limit_bytes {
-        let mut trim_state = trim.lock().expect("thumb trim lock");
-        trim_state.approx_total_bytes = Some(total);
-        trim_state.pending_growth_bytes = trim_state
-            .pending_growth_bytes
-            .saturating_sub(pending_for_scan);
-        return;
-    }
-
-    entries.sort_by_key(|entry| entry.modified);
-    for entry in entries {
-        if total <= limit_bytes {
-            break;
-        }
-        if fs::remove_file(&entry.path).is_ok() {
-            total = total.saturating_sub(entry.size);
+    if total >= limit_bytes {
+        entries.sort_unstable_by_key(|entry| entry.modified);
+        let mut oldest_first = entries.into_iter();
+        while let Some(entry) = oldest_first.next() {
+            if total <= target || (oldest_first.len() == 0 && total <= limit_bytes) {
+                break;
+            }
+            if fs::remove_file(&entry.path).is_ok() {
+                total = total.saturating_sub(entry.size);
+            }
         }
     }
 
@@ -213,6 +212,34 @@ fn visit_cache_files(cache_dir: &Path, mut visit: impl FnMut(fs::DirEntry, fs::M
 mod remote_cache_tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn one_trim_leaves_room_for_subsequent_writes() {
+        let dir = std::env::temp_dir().join(format!("stratum-cache-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let limit = 1024 * 1024;
+        let state = Mutex::new(CacheTrimState {
+            last_trim: None,
+            approx_total_bytes: Some(limit),
+            pending_growth_bytes: 0,
+        });
+        let maintenance = Mutex::new(());
+        for index in 0..1056 {
+            fs::write(dir.join(index.to_string()), [0; 1024]).unwrap();
+            if index >= 1024 {
+                maybe_trim_cache_at(&dir, &state, &maintenance, 1, 1024);
+            }
+        }
+        let (_, total) = collect_cache_entries(&dir);
+        let trim = state.lock().unwrap();
+        assert_eq!(trim.pending_growth_bytes, 31 * 1024);
+        assert_eq!(
+            total,
+            trim.approx_total_bytes.unwrap() + trim.pending_growth_bytes
+        );
+        assert!(total < limit);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn trim_counts_nested_remote_thumbnails_and_honors_limit() {
