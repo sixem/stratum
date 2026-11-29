@@ -7,6 +7,7 @@ import { ContextMoreOptionsIcon, ContextOpenFolderIcon } from "@/components/icon
 import { PATHBAR_TOOLTIP_DELAY_MS } from "@/constants";
 import { NetworkIcon } from "@/components/icons/NetworkIcon";
 import { PlusIcon, ServerIcon } from "@/components/icons";
+import loader from "@/assets/icons/loaders/ring.svg";
 import { useOverlayDismiss } from "@/components/overlay/useOverlayDismiss";
 import { ToolbarPopover } from "@/components/primitives/ToolbarPopover";
 import { toMessage } from "@/lib/fsUtils";
@@ -113,8 +114,10 @@ export function RemoteHostPicker() {
                   <ServerIcon />
                   <span className="remote-name">{profile.name}</span>
                 </div>
-                <small className="remote-state" data-status={status}>
-                  {status === "connected" ? "Connected" : status === "connecting" ? "Connecting…" : "Disconnected"}
+                <small className="remote-state" data-status={status} role="status"
+                  aria-label={status === "connecting" ? "Connecting" : undefined}>
+                  {status === "connecting" ? <img src={loader} alt="" aria-hidden="true" />
+                    : status === "connected" ? "Connected" : "Disconnected"}
                 </small>
                 <TooltipWrapper text={`Open folder on ${profile.name}`} delayMs={PATHBAR_TOOLTIP_DELAY_MS}>
                   <button type="button" className="remote-action" disabled={busy}

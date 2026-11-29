@@ -195,6 +195,7 @@ useSettingsStore.subscribe((state) => {
     thumbnailAppIcons: state.thumbnailAppIcons,
     videoAutoplay: state.videoAutoplay,
     galleryAudio: state.galleryAudio,
+    galleryUpscale: state.galleryUpscale,
     ffmpegPath: state.ffmpegPath,
   });
 });

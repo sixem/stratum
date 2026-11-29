@@ -114,5 +114,6 @@ export type Settings = {
   /** Applies to audio and video. Keep the stored key for existing profiles and backups. */
   videoAutoplay: boolean;
   galleryAudio: boolean;
+  galleryUpscale: boolean;
   ffmpegPath: string;
 };

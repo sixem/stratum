@@ -4,7 +4,7 @@ import { navigateRemoteTab } from "@/lib/remoteNavigation";
 import { useCallback, useLayoutEffect, useMemo } from "react";
 import { shallow } from "zustand/shallow";
 import type { ListDirOptions, SortState, Tab, ViewMode } from "@/types";
-import type { TabHistoryDirection, TabTransfer } from "@/types/tabs";
+import type { NavigationReveal, TabHistoryDirection, TabTransfer } from "@/types/tabs";
 import { DEFAULT_TAB_STATE, makeDebug, folderPathKey, getNextTrailPath } from "@/lib";
 import { firstUnanchoredTabIndex, reorderTabs as reorderTabList } from "@/lib/tabAnchors";
 import { useSessionStore } from "@/modules";
@@ -17,6 +17,7 @@ import type { LoadDirOptions } from "@/hooks/domain/filesystem/fileManager.types
 import { useTabHistory } from "./tabHistory";
 import { removeRecentJump, usePendingJump, useRecentJumps } from "./tabNavigation";
 import { useTabPersistence } from "./useTabPersistence";
+import { clearTabReveal, getTabReveal, queueTabReveal, transferTabReveal } from "./pendingTabReveal";
 
 type TabSessionOptions = {
   useStore?: typeof useSessionStore;
@@ -32,7 +33,7 @@ const CLOSED_TAB_LIMIT = 20;
 
 export type OpenNewTabOptions = {
   background?: boolean;
-  revealPath?: string;
+  revealPath?: NavigationReveal;
 };
 
 export const useTabSession = ({
@@ -154,10 +155,11 @@ export const useTabSession = ({
       options: LoadDirOptions | undefined,
       source: "navigate" | "switch",
       tabId: string | null,
-      details?: { linked?: LinkedNavigation; revealPath?: string; resetFilter?: boolean },
+      details?: { linked?: LinkedNavigation; revealPath?: NavigationReveal; resetFilter?: boolean },
     ) => {
       const { linked, revealPath: entryToReveal } = details ?? {};
       const target = path.trim();
+      if (tabId && source === "navigate" && !entryToReveal) clearTabReveal(tabId);
       if (!target) {
         pendingNavigationRef.current = null;
         clearDir();
@@ -290,6 +292,7 @@ export const useTabSession = ({
       if (!target) return;
       log("open in new tab -> %s", target);
       const nextTab = createSessionTab(target, { sort: sortState });
+      if (options?.revealPath) queueTabReveal(nextTab.id, target, options.revealPath);
       emptyTabIdsRef.current.delete(nextTab.id);
       setTabs((prev) => {
         const index = activeTabId ? prev.findIndex((tab) => tab.id === activeTabId) : -1;
@@ -368,7 +371,9 @@ export const useTabSession = ({
       setActiveTabId(id);
       // Let the loader decide whether the *query* is already displayed. Even a
       // tab at the same path must supersede a pending load for another folder.
-      performNavigation(selected.path, { sort: selected.sort, search: selected.search }, "switch", id);
+      performNavigation(selected.path, { sort: selected.sort, search: selected.search }, "switch", id, {
+        revealPath: getTabReveal(id, selected.path),
+      });
     },
     [clearDir, performNavigation, setActiveTabId, setTabs, tabs],
   );
@@ -404,6 +409,7 @@ export const useTabSession = ({
         if (history) restoreHistory(id, history);
         return;
       }
+      if (!receive) clearTabReveal(id);
       closeLinkedTab(pane, id);
       log("%s tab -> %s", receive ? "move" : "close", id);
       emptyTabIdsRef.current.delete(id);
@@ -422,7 +428,9 @@ export const useTabSession = ({
       }
 
       if (wasActive) {
-        performNavigation(fallback.path, { sort: fallback.sort, search: fallback.search }, "switch", fallback.id);
+        performNavigation(fallback.path, { sort: fallback.sort, search: fallback.search }, "switch", fallback.id, {
+          revealPath: getTabReveal(fallback.id, fallback.path),
+        });
       }
     },
     [clearDir, currentPath, emptyTabIdsRef, loadingPath, pane, pendingNavigationRef, performNavigation,
@@ -447,7 +455,9 @@ export const useTabSession = ({
       pendingNavigationRef.current = null;
       clearDir({ silent: true });
     } else {
-      performNavigation(tab.path, { sort: tab.sort, search: tab.search }, "switch", tab.id);
+      performNavigation(tab.path, { sort: tab.sort, search: tab.search }, "switch", tab.id, {
+        revealPath: getTabReveal(tab.id, tab.path),
+      });
     }
   }, [clearDir, emptyTabIdsRef, pendingNavigationRef, performNavigation]);
 
@@ -457,6 +467,7 @@ export const useTabSession = ({
     const idInUse = session.tabs.some(({ id }) => id === tab.id) ||
       session.closedTabs.some((closed) => closed.tab.id === tab.id);
     const incoming = idInUse ? { ...tab, id: createSessionTab(tab.path).id } : tab;
+    if (idInUse) transferTabReveal(tab.id, incoming.id);
     const nextTabs = [...session.tabs];
     nextTabs.splice(Math.min(Math.max(toIndex, firstUnanchoredTabIndex(nextTabs)), nextTabs.length), 0, incoming);
     session.updateSession({ tabs: nextTabs, activeTabId: incoming.id });

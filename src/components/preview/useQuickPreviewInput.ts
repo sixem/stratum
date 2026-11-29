@@ -5,6 +5,7 @@ import type { FileEntry } from "@/types";
 import { isEditableElement } from "@/lib";
 import { useModalFocusTrap } from "@/hooks/ui/app/useModalFocusTrap";
 import { previewSeekTime, seekPreviewMedia } from "./previewSeek";
+import { previewPageIndex } from "./previewPage";
 
 type DragState = {
   active: boolean;
@@ -17,6 +18,7 @@ type DragState = {
 
 type UseQuickPreviewInputOptions = {
   open: boolean;
+  upscale: boolean;
   playable: boolean;
   stripOpen: boolean;
   previewItems: FileEntry[];
@@ -42,6 +44,7 @@ const clamp = (value: number, min: number, max: number) => {
 
 export const useQuickPreviewInput = ({
   open,
+  upscale,
   playable,
   stripOpen,
   previewItems,
@@ -67,6 +70,7 @@ export const useQuickPreviewInput = ({
   const wheelTransformTimerRef = useRef<number | null>(null);
   const fitSizeRef = useRef<{ width: number; height: number } | null>(null);
   const minZoomRef = useRef(MIN_ZOOM);
+  const maxZoomRef = useRef(MAX_ZOOM);
   const offsetRef = useRef({ x: 0, y: 0 });
   const lastTabTapRef = useRef(0);
   const [zoom, setZoom] = useState(1);
@@ -87,6 +91,7 @@ export const useQuickPreviewInput = ({
   const resetViewport = useCallback(() => {
     fitSizeRef.current = null;
     minZoomRef.current = MIN_ZOOM;
+    maxZoomRef.current = MAX_ZOOM;
     setZoom(1);
     setOffset({ x: 0, y: 0 });
     offsetRef.current = { x: 0, y: 0 };
@@ -100,16 +105,19 @@ export const useQuickPreviewInput = ({
     const bounds = container.getBoundingClientRect();
     fitSizeRef.current = { width, height };
     if (!bounds.width || !bounds.height) return;
-    const fitZoom = Math.min(bounds.width / width, bounds.height / height, 1);
+    const fitZoom = Math.min(bounds.width / width, bounds.height / height, upscale ? Infinity : 1);
     minZoomRef.current = Math.min(fitZoom, MIN_ZOOM);
+    maxZoomRef.current = Math.max(fitZoom * MAX_ZOOM, MAX_ZOOM);
     setZoom(fitZoom);
     setOffset({ x: 0, y: 0 });
     offsetRef.current = { x: 0, y: 0 };
-  }, []);
+  }, [upscale]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!open || !stage) return;
+    const size = fitSizeRef.current;
+    if (size) fitMediaToViewport(size.width, size.height);
     const observer = new ResizeObserver(() => {
       const size = fitSizeRef.current;
       if (size) fitMediaToViewport(size.width, size.height);
@@ -171,7 +179,7 @@ export const useQuickPreviewInput = ({
     return () => window.removeEventListener("keydown", handleSeekKey);
   }, [open, playable]);
 
-  // Non-shift arrows navigate adjacent media items in the right strip.
+  // Page Up/Down jump past the currently visible thumbnails.
   useEffect(() => {
     if (!open) return;
     const handleStripArrowNav = (event: KeyboardEvent) => {
@@ -179,7 +187,9 @@ export const useQuickPreviewInput = ({
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.shiftKey) return;
       if (event.isComposing) return;
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const direction = event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "PageUp" ? -1
+        : event.key === "ArrowRight" || event.key === "ArrowDown" || event.key === "PageDown" ? 1 : 0;
+      if (!direction) return;
 
       const active = document.activeElement;
       if (isEditableElement(active)) return;
@@ -187,9 +197,9 @@ export const useQuickPreviewInput = ({
 
       if (activeIndex < 0) return;
 
-      const delta = event.key === "ArrowRight" ? 1 : -1;
-      const nextIndex = activeIndex + delta;
-      if (nextIndex < 0 || nextIndex >= previewItems.length) return;
+      const nextIndex = event.key === "PageUp" || event.key === "PageDown"
+        ? previewPageIndex(stripRef.current, activeIndex, previewItems.length, direction)
+        : activeIndex + direction;
       const nextPath = previewItems[nextIndex]?.path;
       if (!nextPath || nextPath === activePath) return;
 
@@ -246,7 +256,7 @@ export const useQuickPreviewInput = ({
     setTransforming(true);
     scheduleWheelTransformSettle();
     const factor = Math.exp(-event.deltaY * ZOOM_SPEED);
-    setZoom((value) => clamp(value * factor, minZoomRef.current, MAX_ZOOM));
+    setZoom((value) => clamp(value * factor, minZoomRef.current, maxZoomRef.current));
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {

@@ -75,7 +75,7 @@ export const useQuickPreviewMedia = ({
         loadState,
         loadedSrc: lifecycle.loadedSrc,
         mediaSize: lifecycle.mediaSize,
-        mediaVolume: volume.mediaVolume,
+        mediaVolume: volume.mediaMuted ? 0 : volume.mediaVolume,
         canUseExternalActions,
       }),
     [
@@ -90,6 +90,7 @@ export const useQuickPreviewMedia = ({
       src,
       thumbnails,
       volume.mediaVolume,
+      volume.mediaMuted,
       zoom,
     ],
   );
@@ -103,6 +104,7 @@ export const useQuickPreviewMedia = ({
     playbackKey,
     mediaPaused: lifecycle.mediaPaused,
     mediaVolume: volume.mediaVolume,
+    mediaMuted: volume.mediaMuted,
     volumePickerOpen: volume.volumePickerOpen,
     externalActionError: lifecycle.externalActionError,
     volumeRangeRef: volume.volumeRangeRef,
@@ -113,6 +115,7 @@ export const useQuickPreviewMedia = ({
     handleVolumePointerUp: volume.handleVolumePointerUp,
     handleTogglePlayback: lifecycle.handleTogglePlayback,
     handleToggleVolumePicker: volume.handleToggleVolumePicker,
+    handleToggleMute: volume.handleToggleMute,
     handleVolumeHoverStart: volume.handleVolumeHoverStart,
     handleVolumeHoverEnd: volume.handleVolumeHoverEnd,
     scheduleVolumePickerClose: volume.scheduleVolumePickerClose,

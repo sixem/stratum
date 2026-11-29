@@ -18,3 +18,18 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-startup="pending"] .app-shell {
+    opacity: 0.92;
+  }
+
+  :root[data-startup="entering"] .app-shell {
+    animation: app-startup-reveal 180ms ease-out both;
+  }
+
+  @keyframes app-startup-reveal {
+    from { opacity: 0.92; }
+    to { opacity: 1; }
+  }
+}

@@ -62,7 +62,7 @@
     transition: none;
   }
 
-  .search-field:hover:not(:focus-within) {
+  .search-field:hover:not(:has(.search-input:focus)) {
     border-color: var(--dark-hover-stroke);
   }
 

@@ -6,7 +6,8 @@ import { PATHBAR_TOOLTIP_DELAY_MS } from "@/constants";
 import { RemoteHostPicker } from "@/components/remotes/RemoteHostPicker";
 import { TransferStatusButton } from "@/components/transfer/TransferStatusButton";
 import { ToolbarIconButton } from "@/components/primitives/ToolbarIconButton";
-import { GridIcon, ListIcon, RecycleBinIcon, SettingsIcon } from "@/components/icons";
+import { RecycleBinIcon, SettingsIcon } from "@/components/icons";
+import { ViewModeButtons } from "./ViewModeButtons";
 import type { TransferDestination, ViewMode } from "@/types";
 
 const RECYCLE_BIN_LOADER_DELAY_MS = 1000;
@@ -85,24 +86,7 @@ export const PathBarActions = ({
             ) : <RecycleBinIcon />}
           </ToolbarIconButton>
         ) : null}
-        <ToolbarIconButton
-          label="List view"
-          active={viewMode === "list"}
-          pressed={viewMode === "list"}
-          tooltipDelayMs={PATHBAR_TOOLTIP_DELAY_MS}
-          onClick={() => onViewChange("list")}
-        >
-          <ListIcon />
-        </ToolbarIconButton>
-        <ToolbarIconButton
-          label="Thumbnails view"
-          active={viewMode === "thumbs"}
-          pressed={viewMode === "thumbs"}
-          tooltipDelayMs={PATHBAR_TOOLTIP_DELAY_MS}
-          onClick={() => onViewChange("thumbs")}
-        >
-          <GridIcon />
-        </ToolbarIconButton>
+        <ViewModeButtons viewMode={viewMode} onChange={onViewChange} />
         <ToolbarIconButton
           label="Settings"
           active={settingsOpen}

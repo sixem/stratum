@@ -7,6 +7,7 @@ import { initDebug } from "@/lib";
 import { hasStoredIndexingPreference, useSettingsStore } from "@/modules/settings.store";
 import { applyStartupSession } from "@/modules/startupSession";
 import { shouldShowWelcomeOnFirstLaunch } from "@/modules/welcome";
+import { restoreWindowSize } from "@/hooks/perf/resize/useWindowSize";
 
 // Initialize debug logging before the app renders.
 initDebug();
@@ -31,6 +32,13 @@ if (import.meta.hot) {
 }
 
 const startApp = async () => {
+  // Do not let an unresponsive window request prevent the app from rendering.
+  let sizeTimeout: number | undefined;
+  await Promise.race([
+    restoreWindowSize(),
+    new Promise<void>((resolve) => { sizeTimeout = window.setTimeout(resolve, 1500); }),
+  ]);
+  if (sizeTimeout !== undefined) window.clearTimeout(sizeTimeout);
   // Import the old launch file only if the settings store has no saved choice.
   if ("__TAURI_INTERNALS__" in window && !hasStoredIndexingPreference()) {
     try {

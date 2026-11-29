@@ -3,7 +3,7 @@
 // This hook is deliberately UI-adjacent: it owns refs used for keyboard
 // scrolling, but keeps backend detail loading and open-path failures out of the
 // render-only components.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import { openPath, statEntries } from "@/api";
@@ -35,6 +35,9 @@ type UseIndexedSearchSelectionParams = {
   onOpenFolder: (path: string) => void;
 };
 
+const DETAIL_CACHE_LIMIT = 128;
+const DETAIL_CACHE_TTL_MS = 5_000;
+
 export const useIndexedSearchSelection = ({
   driveStatuses,
   open,
@@ -52,6 +55,7 @@ export const useIndexedSearchSelection = ({
   const [selection, setSelection] = useState<IndexedSelection | null>(null);
   const [copySelection, setCopySelection] = useState<IndexedCopySelection | null>(null);
   const [selectedResultMeta, setSelectedResultMeta] = useState<EntryMeta | null>(null);
+  const detailCache = useRef(new Map<string, { meta: EntryMeta; expires: number }>());
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const selectedResultIndex = selection?.kind === "result" ? resultIndexes.get(selection.path) ?? -1 : -1;
   const selectedResult = results[selectedResultIndex] ?? null;
@@ -69,6 +73,7 @@ export const useIndexedSearchSelection = ({
     setSelection(null);
     setSelectedResultMeta(null);
     setSelectionError(null);
+    detailCache.current.clear();
   }, [open]);
 
   useEffect(() => {
@@ -122,7 +127,14 @@ export const useIndexedSearchSelection = ({
     void statEntries([selectedResultPath])
       .then((entries) => {
         if (!active) return;
-        setSelectedResultMeta(entries[0] ?? null);
+        const meta = entries.find(entry => entry.path === selectedResultPath) ?? null;
+        if (meta) {
+          const cache = detailCache.current;
+          cache.delete(selectedResultPath);
+          cache.set(selectedResultPath, { meta, expires: Date.now() + DETAIL_CACHE_TTL_MS });
+          if (cache.size > DETAIL_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+        }
+        setSelectedResultMeta(meta);
       })
       .catch((error) => {
         if (!active) return;
@@ -242,6 +254,8 @@ export const useIndexedSearchSelection = ({
         ) ?? null
       : null;
 
+  const cachedDetail = selectedResultPath ? detailCache.current.get(selectedResultPath) : undefined;
+
   return {
     handleOpenSelectedResult,
     handleSearchKeyDown,
@@ -251,7 +265,8 @@ export const useIndexedSearchSelection = ({
     selectedDrive,
     selectedResult,
     selectedResultIndex,
-    selectedResultMeta: selectedResultMeta?.path === selectedResultPath ? selectedResultMeta : null,
+    selectedResultMeta: selectedResultMeta?.path === selectedResultPath ? selectedResultMeta
+      : cachedDetail && cachedDetail.expires > Date.now() ? cachedDetail.meta : null,
     selectionError,
     selectDrive,
     selectResult,

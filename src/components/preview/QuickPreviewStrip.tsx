@@ -338,6 +338,7 @@ export const QuickPreviewStrip = ({
               <button
                 type="button"
                 className="quick-preview-strip-item"
+                data-preview-index={absoluteIndex}
                 data-active={isActive ? "true" : "false"}
                 aria-current={isActive ? "true" : undefined}
                 aria-label={entry.name}

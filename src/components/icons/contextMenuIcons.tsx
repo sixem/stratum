@@ -1,6 +1,7 @@
 // Lucide glyphs supplied for the custom context menu.
 import type { ReactNode } from "react";
 import type { IconProps } from "./types";
+import { TerminalIcon } from "./TerminalIcon";
 
 type ContextGlyphProps = IconProps & { name: string; children: ReactNode };
 
@@ -185,11 +186,7 @@ export const ContextUnpinIcon = ({ className }: IconProps) => (
 );
 
 export const ContextTerminalIcon = ({ className }: IconProps) => (
-  <ContextGlyph name="square-terminal" className={className}>
-    <path d="m7 11 2-2-2-2" />
-    <path d="M11 13h4" />
-    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-  </ContextGlyph>
+  <TerminalIcon className={["lucide", "lucide-terminal", className].filter(Boolean).join(" ")} />
 );
 
 export const ContextCutIcon = ({ className }: IconProps) => (

@@ -16,7 +16,6 @@ export {
   isCheckingIndexedDrive,
   isVisibleDriveInfo,
   isIndexedDriveActiveState,
-  shouldPollIndexedSearch,
 } from "./indexedSearch";
 export { handleMiddleClick } from "./mouse";
 export { getPlatformLabel } from "./platform";

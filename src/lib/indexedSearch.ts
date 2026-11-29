@@ -84,22 +84,3 @@ export const formatIndexedSearchServiceState = (
       return "No indexed entries";
   }
 };
-
-export const shouldPollIndexedSearch = (
-  status: IndexedSearchServiceStatus | null,
-  driveInfo: DriveInfo[],
-) => {
-  if (!status) {
-    return driveInfo.length > 0;
-  }
-
-  if (status.state === "disabled") {
-    return false;
-  }
-
-  if (status.state === "starting" || status.state === "scanning") {
-    return true;
-  }
-
-  return driveInfo.some((info) => isIndexedDriveActiveState(info.indexStatus?.state));
-};

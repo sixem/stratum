@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { ViewMode } from "@/types";
+import type { NavigationReveal } from "@/types/tabs";
 import type { ScrollAlignment } from "@/hooks/perf/scroll";
 import { folderPathKey } from "@/lib";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
@@ -15,7 +16,7 @@ type UseFileViewInteractionsOptions = {
   viewModel: FileViewModel;
   activeTabId: string | null;
   currentPath: string;
-  navigationRevealPath: string | null;
+  navigationRevealPath: NavigationReveal | null;
   deferredSearchValue: string;
   viewMode: ViewMode;
   previewOpenRef: RefObject<boolean>;

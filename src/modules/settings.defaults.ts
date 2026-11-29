@@ -113,5 +113,6 @@ export const DEFAULT_SETTINGS: Settings = {
   thumbnailAppIcons: true,
   videoAutoplay: true,
   galleryAudio: false,
+  galleryUpscale: false,
   ffmpegPath: "",
 };

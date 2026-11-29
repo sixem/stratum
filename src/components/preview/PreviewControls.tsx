@@ -15,9 +15,11 @@ type PreviewControlsProps = {
   volumePickerOpen: boolean;
   volumeLabel: string;
   mediaVolume: number;
+  mediaMuted: boolean;
   volumeStyle: CSSProperties;
   volumeRangeRef: RefObject<HTMLInputElement | null>;
   onTogglePlayback: () => void;
+  onToggleMute: () => void;
   onToggleVolumePicker: () => void;
   onVolumeHoverStart: () => void;
   onVolumeHoverEnd: () => void;
@@ -37,9 +39,11 @@ export const PreviewControls = ({
   volumePickerOpen,
   volumeLabel,
   mediaVolume,
+  mediaMuted,
   volumeStyle,
   volumeRangeRef,
   onTogglePlayback,
+  onToggleMute,
   onToggleVolumePicker,
   onVolumeHoverStart,
   onVolumeHoverEnd,
@@ -73,6 +77,17 @@ export const PreviewControls = ({
       >
         <PressButton
           type="button"
+          className="quick-preview-control-button quick-preview-control-mute"
+          aria-label={mediaMuted ? "Unmute" : "Mute"}
+          onClick={onToggleMute}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4Z" />
+            {mediaMuted ? <path d="m17 9 4 6m0-6-4 6" /> : <path d="M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12" />}
+          </svg>
+        </PressButton>
+        <PressButton
+          type="button"
           className="quick-preview-control-button quick-preview-control-volume-button tnum"
           onClick={onToggleVolumePicker}
           aria-expanded={volumePickerOpen ? "true" : "false"}
@@ -90,7 +105,7 @@ export const PreviewControls = ({
             min={0}
             max={1}
             step={0.01}
-            value={mediaVolume}
+            value={mediaMuted ? 0 : mediaVolume}
             onChange={onVolumeChange}
             onPointerDown={onVolumePointerDown}
             onPointerUp={onVolumePointerUp}

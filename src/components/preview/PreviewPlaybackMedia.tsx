@@ -13,6 +13,7 @@ type Props = {
   videoPoster?: string;
   mediaStyle: CSSProperties;
   mediaVolume: number;
+  mediaMuted: boolean;
   mediaRef: RefObject<HTMLMediaElement | null>;
   onMetadata: (event: SyntheticEvent<HTMLMediaElement>) => void;
   onPlay: () => void;
@@ -21,7 +22,7 @@ type Props = {
 };
 
 export const PreviewPlaybackMedia = ({
-  src, audio, analyseAudio, ready, mediaAutoplay, videoPoster, mediaStyle, mediaVolume, mediaRef,
+  src, audio, analyseAudio, ready, mediaAutoplay, videoPoster, mediaStyle, mediaVolume, mediaMuted, mediaRef,
   onMetadata, onPlay, onPause, onError,
 }: Props) => {
   const attach = useCallback((element: HTMLMediaElement | null) => {
@@ -29,8 +30,11 @@ export const PreviewPlaybackMedia = ({
   }, [mediaRef]);
 
   useLayoutEffect(() => {
-    if (mediaRef.current) mediaRef.current.volume = mediaVolume;
-  }, [mediaRef, mediaVolume]);
+    if (mediaRef.current) {
+      mediaRef.current.volume = mediaVolume;
+      mediaRef.current.muted = mediaMuted;
+    }
+  }, [mediaRef, mediaVolume, mediaMuted]);
 
   useLayoutEffect(() => {
     const element = mediaRef.current;
@@ -57,6 +61,7 @@ export const PreviewPlaybackMedia = ({
         hidden
         preload="metadata"
         autoPlay={mediaAutoplay}
+        muted={mediaMuted}
         crossOrigin={analyseAudio ? "anonymous" : undefined}
         {...events}
       />
@@ -70,6 +75,7 @@ export const PreviewPlaybackMedia = ({
       playsInline
       preload="metadata"
       autoPlay={mediaAutoplay}
+      muted={mediaMuted}
       loop
       draggable={false}
       data-ready={ready ? "true" : "false"}

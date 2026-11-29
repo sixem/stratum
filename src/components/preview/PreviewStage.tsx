@@ -27,6 +27,7 @@ type PreviewStageProps = {
   videoPoster?: string;
   mediaStyle: CSSProperties;
   mediaVolume: number;
+  mediaMuted: boolean;
   offset: { x: number; y: number };
   stageRef: RefObject<HTMLDivElement | null>;
   mediaRef: RefObject<HTMLMediaElement | null>;
@@ -58,6 +59,7 @@ export const PreviewStage = ({
   videoPoster,
   mediaStyle,
   mediaVolume,
+  mediaMuted,
   offset,
   stageRef,
   mediaRef,
@@ -109,6 +111,7 @@ export const PreviewStage = ({
             videoPoster={videoPoster}
             mediaStyle={mediaStyle}
             mediaVolume={mediaVolume}
+            mediaMuted={mediaMuted}
             mediaRef={mediaRef}
             onMetadata={onPlaybackMetadata}
             onPlay={onPlaybackPlay}

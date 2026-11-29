@@ -11,3 +11,11 @@ export function readPreviewVolume(key: string) {
     return DEFAULT_PREVIEW_VOLUME;
   }
 }
+
+export function readPreviewMuted(key: string) {
+  try {
+    return globalThis.localStorage.getItem(key) === "true";
+  } catch {
+    return false;
+  }
+}

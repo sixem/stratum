@@ -363,6 +363,7 @@ export const coerceSettings = (value: Partial<Settings> | null | undefined): Set
         : DEFAULT_SETTINGS.thumbnailAppIcons,
     videoAutoplay: typeof value?.videoAutoplay === "boolean" ? value.videoAutoplay : DEFAULT_SETTINGS.videoAutoplay,
     galleryAudio: typeof value?.galleryAudio === "boolean" ? value.galleryAudio : DEFAULT_SETTINGS.galleryAudio,
+    galleryUpscale: typeof value?.galleryUpscale === "boolean" ? value.galleryUpscale : DEFAULT_SETTINGS.galleryUpscale,
     ffmpegPath:
       typeof value?.ffmpegPath === "string" ? value.ffmpegPath : DEFAULT_SETTINGS.ffmpegPath,
   };

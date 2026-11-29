@@ -38,7 +38,10 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
     const layout = captureWorkspaceLayout();
     useWorkspaceStore.setState({ workspaces: [{ id: "workspace", name: "Project", layout }], activeId: "workspace", previous: null, drafts: [] });
     const selected = new Set(["workspace"]);
+    values.set("stratum.preview.volume", "0.45");
+    values.set("stratum.preview.muted", "true");
     const full = captureStratumBackup("full", selected);
+    assert.equal(full.profile.previewPreferences.muted, true);
     const workspaces = captureStratumBackup("workspaces", selected);
     const excluded = captureStratumBackup("workspaces", selected, false);
     assert.deepEqual(full.remoteHosts, [host, unused]);
@@ -61,6 +64,8 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
     assert.equal(values.size, 0);
     failingKey = null;
     applyStratumBackup(parsedFull, { conflicts: "copies", restorePreferences: true, openSession: true });
+    assert.equal(values.get("stratum.preview.muted"), "true");
+    assert.equal(values.get("stratum.preview.volume"), "0.45");
     assert.deepEqual(useRemoteHosts.getState().profiles, [host, unused]);
     assert.deepEqual(useSessionStore.getState().tabs[0].remote, { hostId: host.id, path: "/projects" });
     assert.deepEqual(JSON.parse(values.get("stratum.remoteHosts")), [host, unused]);

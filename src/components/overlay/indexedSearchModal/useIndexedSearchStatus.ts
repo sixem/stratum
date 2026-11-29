@@ -1,17 +1,11 @@
-// Poll the catalog revision and drive status while indexed search is open.
+// Share index status while refreshing drive capacity independently.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getIndexedSearchSnapshot, listDriveInfo, nudgeIndexedSearch, rebuildIndexedDrive } from "@/api";
+import { listDriveInfo, nudgeIndexedSearch, rebuildIndexedDrive } from "@/api";
 import { toMessage } from "@/lib";
-import type {
-  DriveInfo,
-  IndexedDriveStatus,
-  IndexedSearchServiceStatus,
-} from "@/types";
-import {
-  INDEXED_SEARCH_DRIVE_INFO_REFRESH_MS,
-  INDEXED_SEARCH_MODAL_POLL_MS,
-} from "./indexedSearchModalConfig";
+import { refreshIndexedSearchStatusAfterChange, useIndexedSearchStatusStore, watchIndexedSearchStatus } from "@/modules/indexedSearchStatus";
+import type { DriveInfo } from "@/types";
+import { INDEXED_SEARCH_DRIVE_INFO_REFRESH_MS } from "./indexedSearchModalConfig";
 
 // Schedule the next poll only after the current request settles.
 const startPolling = (
@@ -34,13 +28,11 @@ const startPolling = (
 };
 
 export const useIndexedSearchStatus = (open: boolean) => {
-  const [refreshVersion, setRefreshVersion] = useState(0);
-  const [serviceStatus, setServiceStatus] =
-    useState<IndexedSearchServiceStatus | null>(null);
-  const [driveStatuses, setDriveStatuses] = useState<IndexedDriveStatus[]>([]);
+  const serviceStatus = useIndexedSearchStatusStore(state => state.service);
+  const driveStatuses = useIndexedSearchStatusStore(state => state.drives);
+  const statusLoading = useIndexedSearchStatusStore(state => !state.loaded);
+  const statusError = useIndexedSearchStatusStore(state => state.error);
   const [visibleDriveInfo, setVisibleDriveInfo] = useState<DriveInfo[] | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [statusError, setStatusError] = useState<string | null>(null);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
   const [rebuildingDrivePath, setRebuildingDrivePath] = useState<string | null>(null);
   const pendingDriveInfo = useRef<Promise<DriveInfo[]> | null>(null);
@@ -53,43 +45,22 @@ export const useIndexedSearchStatus = (open: boolean) => {
     .join("\n");
 
   useEffect(() => {
-    if (open) void nudgeIndexedSearch().catch(() => {});
+    if (!open) return;
+    let active = true;
+    const stop = watchIndexedSearchStatus(true);
+    void nudgeIndexedSearch().then(() => {
+      if (active) return refreshIndexedSearchStatusAfterChange();
+    }).catch(() => {});
+    return () => { active = false; stop(); };
   }, [open]);
 
   useEffect(() => {
     if (open) return;
 
-    setStatusLoading(true);
-    setServiceStatus(null);
-    setDriveStatuses([]);
     setVisibleDriveInfo(null);
-    setStatusError(null);
     setRebuildError(null);
     setRebuildingDrivePath(null);
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    return startPolling(INDEXED_SEARCH_MODAL_POLL_MS, async (signal) => {
-      try {
-        const [service, drives] = await getIndexedSearchSnapshot();
-        if (signal.aborted) return;
-
-        if (service.status === "fulfilled") setServiceStatus(service.value);
-        if (drives.status === "fulfilled") setDriveStatuses(drives.value);
-        setStatusError(
-          service.status === "rejected" && drives.status === "rejected"
-            ? "Indexed-search status is currently unavailable."
-            : null,
-        );
-      } catch {
-        if (!signal.aborted) setStatusError("Indexed-search status is currently unavailable.");
-      } finally {
-        if (!signal.aborted) setStatusLoading(false);
-      }
-    });
-  }, [open, refreshVersion]);
 
   useEffect(() => {
     if (!open) return;
@@ -114,7 +85,7 @@ export const useIndexedSearchStatus = (open: boolean) => {
     setRebuildError(null);
     try {
       await rebuildIndexedDrive(drivePath);
-      setRefreshVersion((version) => version + 1);
+      await refreshIndexedSearchStatusAfterChange();
     } catch (error) {
       setRebuildError(toMessage(error, "Couldn't start refreshing the index."));
     } finally {
@@ -127,8 +98,8 @@ export const useIndexedSearchStatus = (open: boolean) => {
     handleRebuildDrive,
     rebuildingDrivePath,
     serviceStatus,
-    statusError: rebuildError ?? statusError,
-    statusLoading,
+    statusError: open ? rebuildError ?? statusError : null,
+    statusLoading: !open || statusLoading,
     visibleDriveInfo,
   };
 };

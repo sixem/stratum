@@ -15,7 +15,8 @@ import { TerminalSplitView } from "@/components/terminal/TerminalSplitView";
 import { FileView } from "../FileView";
 import { PathCrumbsBar } from "../PathCrumbsBar";
 import { TabsBar } from "@/components/navigation/TabsBar";
-import { ChevronDownIcon, ChevronUpIcon, FilterIcon, GridIcon, ListIcon, NavArrowIcon, TabCloseIcon } from "@/components/icons";
+import { ChevronDownIcon, ChevronUpIcon, FilterIcon, NavArrowIcon, TabCloseIcon } from "@/components/icons";
+import { ViewModeButtons } from "../ViewModeButtons";
 import { ContextMenu } from "@/components/overlay/ContextMenu";
 import { FileFilterHint } from "@/components/primitives/FileFilterHint";
 import { ToolbarIconButton } from "@/components/primitives/ToolbarIconButton";
@@ -226,9 +227,6 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     scrollTo: (index) => { focusFiles(); scrollTo(index); },
     handleTypeahead, handleTabJump, searchInput, clearSearchAndFocusFiles, browseFromView,
   });
-  const nextView = tabs.viewMode === "list" ? "thumbs" : "list";
-  const viewSwitchLabel = nextView === "thumbs" ? "Switch to thumbnails" : "Switch to list";
-
   return <section ref={root} className="bottom-pane" aria-label="Bottom pane" tabIndex={-1}
     onKeyDown={onKey} onFocusCapture={() => setBottomPaneActive(true)}
     onPointerDownCapture={event => {
@@ -300,13 +298,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
         />
       </label>
       {!showBreadcrumbs && tabs.activeTab?.split && <TerminalSplitControls pane="bottom" />}
-      <ToolbarIconButton
-        label={viewSwitchLabel}
-        onClick={() => tabs.setViewMode(nextView)}
-        pressOnPointerDown={false}
-      >
-        {nextView === "thumbs" ? <GridIcon /> : <ListIcon />}
-      </ToolbarIconButton>
+      <ViewModeButtons viewMode={tabs.viewMode} onChange={tabs.setViewMode} bottom />
       <PaneLinkControls mainPath={upper.loading ? "" : upper.currentPath}
         bottomPath={ready ? path : ""} bottomTabId={activeTabId} />
       {!terminal && <ToolbarIconButton

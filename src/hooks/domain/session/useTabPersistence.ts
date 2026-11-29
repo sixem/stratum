@@ -2,9 +2,11 @@ import { resolveCrumbTrailPath } from "@/lib/crumbTrail";
 // Keeps tab state synced with the current path and persisted history.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { SortState, Tab } from "@/types";
+import type { NavigationReveal } from "@/types/tabs";
 import type { LoadDirOptions } from "@/hooks/domain/filesystem/fileManager.types";
 import { folderPathKey } from "@/lib";
 import { subscribeToFolderRename } from "@/modules/renamedFolderLocations";
+import { clearTabReveal, remapTabReveals } from "./pendingTabReveal";
 
 type SetTabs = (next: Tab[] | ((prev: Tab[]) => Tab[])) => void;
 
@@ -15,7 +17,7 @@ type PendingNavigation = {
   path: string;
   sort?: SortState;
   search?: string;
-  revealPath?: string | null;
+  revealPath?: NavigationReveal | null;
   waitForListing?: boolean;
   resetFilter?: { tabId: string; previousSearch: string };
   notifyLink?: () => void;
@@ -61,12 +63,15 @@ export const useTabPersistence = ({
   );
   const restoreRequestedRef = useRef(false);
   const appliedRevisionRef = useRef(restoreRevision);
+  const knownTabIdsRef = useRef(tabs.map(tab => tab.id));
   // Hold the target until its listing commits, including any pending filter reset.
   const pendingNavigationRef = useRef<PendingNavigation | null>(null);
 
   useLayoutEffect(() => subscribeToFolderRename((mapPath) => {
+    remapTabReveals(mapPath);
     const pending = pendingNavigationRef.current;
-    if (pending?.revealPath) pending.revealPath = mapPath(pending.revealPath);
+    if (pending?.revealPath) pending.revealPath = typeof pending.revealPath === "string"
+      ? mapPath(pending.revealPath) : pending.revealPath.map(mapPath);
     const path = pending?.path ?? loadingPath ?? activeTab?.path;
     if (!path) return;
     const nextPath = mapPath(path);
@@ -81,6 +86,7 @@ export const useTabPersistence = ({
 
   useLayoutEffect(() => {
     if (appliedRevisionRef.current !== restoreRevision) {
+      for (const id of knownTabIdsRef.current) clearTabReveal(id);
       appliedRevisionRef.current = restoreRevision;
       restorePathRef.current = null;
       emptyTabIdsRef.current.clear();
@@ -117,6 +123,7 @@ export const useTabPersistence = ({
         return;
       }
       pendingNavigationRef.current = null;
+      if (pending.revealPath && pending.tabId === activeTabId) clearTabReveal(activeTabId);
     }
     setTabs((prev) => {
       const index = prev.findIndex((tab) => tab.id === activeTabId);
@@ -149,6 +156,8 @@ export const useTabPersistence = ({
     });
     pending?.notifyLink?.();
   }, [activeTab, activeTabId, clearDir, currentPath, loadDir, loadingPath, restoreRevision, setTabs, shouldSyncEmptyTab]);
+
+  useLayoutEffect(() => { knownTabIdsRef.current = tabs.map(tab => tab.id); }, [tabs]);
 
   useEffect(() => {
     // Restore the last active tab path once on startup.

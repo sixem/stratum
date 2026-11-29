@@ -46,6 +46,7 @@ export type TabHistory = {
 };
 
 export type TabHistoryDirection = keyof TabHistory;
+export type NavigationReveal = string | readonly string[];
 
 export type TabTransfer = {
   tab: Tab;
@@ -54,7 +55,7 @@ export type TabTransfer = {
     path: string;
     sort?: SortState;
     search?: string;
-    revealPath?: string;
+    revealPath?: NavigationReveal;
     resetFilter?: boolean;
   };
 };

@@ -126,6 +126,7 @@ const importProfile = (value: unknown, ids: ReadonlySet<string>): BackupProfile 
     previewPreferences: {
       volume: typeof rawVolume === "number" && Number.isFinite(rawVolume) ? clampVolume(rawVolume) : DEFAULT_PREVIEW_VOLUME,
       audioVolume: typeof audioVolume === "number" && Number.isFinite(audioVolume) ? clampVolume(audioVolume) : undefined,
+      muted: previewPreferences.muted === true,
       stripOpen: previewPreferences.stripOpen !== false,
     },
   };

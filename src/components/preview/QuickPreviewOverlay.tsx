@@ -1,7 +1,7 @@
 // Full-screen media preview overlay composed from focused hooks and view blocks.
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { PREVIEW_STRIP_OPEN_KEY } from "@/constants/settings";
-import { getFileKind, getPathName, isPreviewableEntry } from "@/lib";
+import { getFileKind, getPathName, isEditableElement, isPreviewableEntry } from "@/lib";
 import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, ThumbnailLookup } from "@/types";
 import { useSettingsStore } from "@/modules";
 import { QuickPreviewFooter } from "./QuickPreviewFooter";
@@ -65,6 +65,7 @@ const QuickPreviewOverlayContent = ({
   const stripId = useId();
   const returnButtonRef = useRef<HTMLButtonElement>(null);
   const includeAudio = useSettingsStore((state) => state.galleryAudio);
+  const galleryUpscale = useSettingsStore((state) => state.galleryUpscale);
   const fileKind = getFileKind(getPathName(path));
   const kind = fileKind === "audio" || fileKind === "video" ? fileKind : "image";
   const playable = kind !== "image";
@@ -93,6 +94,7 @@ const QuickPreviewOverlayContent = ({
     handlePointerCancel,
   } = useQuickPreviewInput({
     open,
+    upscale: galleryUpscale,
     playable,
     stripOpen,
     previewItems,
@@ -167,6 +169,17 @@ const QuickPreviewOverlayContent = ({
       }}
       onKeyDown={(event) => {
         if (
+          playable && !event.defaultPrevented && event.key.toLowerCase() === "m" && !event.altKey && !event.ctrlKey && !event.metaKey &&
+          !event.nativeEvent.isComposing &&
+          (!isEditableElement(event.target as Element) ||
+            (event.target instanceof HTMLInputElement && event.target.type === "range"))
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) preview.handleToggleMute();
+          return;
+        }
+        if (
           playable && event.key === " " && !event.shiftKey &&
           !event.altKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing
         ) {
@@ -212,6 +225,7 @@ const QuickPreviewOverlayContent = ({
         videoPoster={preview.videoPoster}
         mediaStyle={preview.mediaStyle}
         mediaVolume={preview.mediaVolume}
+        mediaMuted={preview.mediaMuted}
         offset={offset}
         stageRef={stageRef}
         mediaRef={mediaRef}
@@ -268,9 +282,11 @@ const QuickPreviewOverlayContent = ({
         volumePickerOpen={preview.volumePickerOpen}
         volumeLabel={preview.volumeLabel}
         mediaVolume={preview.mediaVolume}
+        mediaMuted={preview.mediaMuted}
         volumeStyle={preview.volumeStyle}
         volumeRangeRef={preview.volumeRangeRef}
         onTogglePlayback={preview.handleTogglePlayback}
+        onToggleMute={preview.handleToggleMute}
         onToggleVolumePicker={preview.handleToggleVolumePicker}
         onVolumeHoverStart={preview.handleVolumeHoverStart}
         onVolumeHoverEnd={preview.handleVolumeHoverEnd}

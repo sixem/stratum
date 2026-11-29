@@ -76,6 +76,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // Keep a failed or stalled WebView startup from leaving an invisible process.
+            if let Some(window) = app.get_webview_window("main") {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    if matches!(window.is_visible(), Ok(false)) {
+                        let _ = window.show();
+                    }
+                });
+            }
             #[cfg(target_os = "windows")]
             if let Err(error) = platform::windows::profile_instance::register_window(app.handle()) {
                 eprintln!("Failed to register the profile window: {error}");

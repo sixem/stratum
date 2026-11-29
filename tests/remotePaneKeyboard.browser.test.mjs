@@ -15,12 +15,18 @@ const edge = process.platform === "win32" && [
 const fixtures = {
   localMoveMenus: "Quick Move and both pane menus check the identity of case-only destinations",
   statusbar: "footer reflects indexing, remote loading, refresh and update activity",
+  indexedDriveStatus: "drive bar and indexed search share status and keep refreshing while idle",
+  interfacePolish: "refresh, pane views, drive labels, selection details and host states stay consistent",
   webhooks: "webhook settings protect credentials during export and Work can retry a failed test",
   remoteTools: "both panes inspect remote properties and Quick Move distinguishes connected hosts and sessions",
   stableBrowsing: "local and SFTP views defer offscreen removals independently in both panes, and Work retains recovery notices",
   remotePaneKeyboard: "remote breadcrumbs support keyboard shortcuts and file drops in both panes and layouts",
   remoteOpen: "SFTP opens respect confirmation settings and show responsive download progress",
   remotePreviewStrip: "SFTP gallery reuses and requests video thumbnails according to settings",
+  galleryFit: "gallery fits images and videos before revealing them and supports manual zoom",
+  galleryControls: "gallery timeline focus, navigation and persistent mute work together",
+  indexedReveal: "indexed results reveal selected files in foreground and background tabs",
+  startupWindow: "window startup restores size before showing and search focus stays accurate",
 };
 for (const [fixture, description] of Object.entries(fixtures)) test(description, {
   skip: !edge && "Microsoft Edge is not installed", timeout: 60_000,

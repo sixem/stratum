@@ -1,6 +1,6 @@
 // Tab strip for open folders with drag reordering and pane moves.
 import { FolderNetworkIcon } from "@/components/icons/FolderNetworkIcon";
-import { SquareTerminalIcon } from "@/components/icons/SquareTerminalIcon";
+import { TerminalIcon } from "@/components/icons/TerminalIcon";
 import type { MouseEvent as ReactMouseEvent, PointerEvent, ReactNode } from "react";
 import {
   Fragment,
@@ -163,7 +163,7 @@ const TabItem = ({
         >
           {showIndex ? <span className="tab-index">{index + 1}</span> : null}
           {remote && <FolderNetworkIcon />}
-          {(tab.terminal || tab.split) && <SquareTerminalIcon />}
+          {(tab.terminal || tab.split) && <TerminalIcon />}
           <span className="tab-title">{label}</span>
         </button>
       </TooltipWrapper>
@@ -373,7 +373,7 @@ export const TabsBar = ({
       <TooltipWrapper text="New PowerShell tab">
         <PressButton type="button" className="tab-new" aria-label="New PowerShell tab"
           pressOnPointerDown={false} onClick={onNewPowerShell}>
-          <SquareTerminalIcon />
+          <TerminalIcon />
         </PressButton>
       </TooltipWrapper>
       <DropTargetSubmenu

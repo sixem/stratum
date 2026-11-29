@@ -32,7 +32,7 @@ type PointerPosition = {
 };
 
 const LABEL_UPDATE_MS = 100;
-const SHIFT_ARROW_STEP_SECONDS = 5;
+const ARROW_STEP_SECONDS = 5;
 const DECODER_DRIFT_THRESHOLD = 0.2;
 const HOVER_TEXT_GAP = 6;
 const HOVER_EDGE_PADDING = 4;
@@ -261,6 +261,7 @@ export const QuickPreviewTimeline = ({
     if (!position) return;
     event.preventDefault();
     event.stopPropagation();
+    event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     dragPointerIdRef.current = event.pointerId;
     showHoverTime(position);
@@ -302,14 +303,13 @@ export const QuickPreviewTimeline = ({
     const duration = durationRef.current;
     if (duration <= 0) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (!event.shiftKey) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 
     event.preventDefault();
     event.stopPropagation();
 
     const current = displayRef.current;
-    const delta = event.key === "ArrowLeft" ? -SHIFT_ARROW_STEP_SECONDS : SHIFT_ARROW_STEP_SECONDS;
+    const delta = event.key === "ArrowLeft" ? -ARROW_STEP_SECONDS : ARROW_STEP_SECONDS;
     commitSeek(current + delta);
   };
 

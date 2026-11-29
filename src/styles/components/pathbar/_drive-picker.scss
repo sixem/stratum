@@ -55,7 +55,7 @@
     border-radius: 3px;
     border: 1px solid transparent;
     background: transparent;
-    @include control.eyebrow-label(var(--font-size-2xs), 0.08em);
+    @include control.eyebrow-label(var(--font-size-xs), 0.08em);
     cursor: pointer;
     white-space: nowrap;
     height: 100%;

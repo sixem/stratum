@@ -83,11 +83,6 @@
   cursor: default;
 }
 
-.quick-preview-timeline:focus-visible {
-  outline: 1px solid rgba(255, 255, 255, 0.45);
-  outline-offset: -1px;
-}
-
 // Scale the fill across the full transport row without changing its layout.
 .quick-preview-timeline::before {
   content: "";
@@ -136,6 +131,16 @@
 .quick-preview-control-volume-button {
   min-width: 4.75ch;
   text-align: center;
+}
+
+.quick-preview-control-mute {
+  width: var(--quick-preview-transport-height);
+  height: var(--quick-preview-transport-height);
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 .quick-preview-control-range {
