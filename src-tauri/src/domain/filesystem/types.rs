@@ -120,11 +120,34 @@ pub struct DriveInfo {
     pub label: Option<String>,
 }
 
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CopyOptions {
+    #[serde(default)]
+    pub decisions: Vec<CopyConflictChoice>,
+    pub work: Option<super::transfer::TransferManifestWork>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CopyOptions {
-    pub overwrite_paths: Option<Vec<String>>,
-    pub skip_paths: Option<Vec<String>>,
+pub struct CopyConflictChoice {
+    pub source_path: PathBuf,
+    pub destination_path: PathBuf,
+    #[serde(flatten)]
+    pub action: CopyAction,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CopyAction {
+    Skip,
+    Overwrite {
+        destination_version: Option<super::transfer::OverwriteVersion>,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -144,7 +167,15 @@ pub struct TransferOptions {
     pub mode: Option<TransferMode>,
     pub overwrite: Option<bool>,
     pub overwrite_paths: Option<HashSet<PathBuf>>,
+    pub reviewed_overwrites: Option<std::collections::HashMap<PathBuf, ReviewedDestination>>,
     pub protected_folder: Option<super::CreatedFolder>,
     // Undo requires an identity for every requested source.
     pub expected_sources: Option<std::collections::HashMap<String, super::EntryIdentity>>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewedDestination {
+    pub destination_path: PathBuf,
+    pub destination_version: super::transfer::OverwriteVersion,
 }

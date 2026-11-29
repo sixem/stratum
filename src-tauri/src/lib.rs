@@ -136,6 +136,8 @@ pub fn run() {
             app::commands::list_folder_thumb_samples_batch,
             app::commands::parent_dir,
             app::commands::plan_copy_entries,
+            app::commands::inspect_overwrite_targets,
+            app::commands::matching_drop_paths,
             app::commands::copy_entries,
             app::commands::transfer_entries,
             app::commands::list_transfer_jobs,

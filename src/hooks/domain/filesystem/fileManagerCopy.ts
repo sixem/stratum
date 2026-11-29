@@ -64,11 +64,11 @@ export const useFileManagerCopy = ({
       const finishPreparing = beginFileActivity(`Preparing ${operationLabel.toLowerCase()} in ${target}`);
       try {
         const plan = await planCopyEntries(unique, target);
-        const conflictResolution = await resolveCopyConflicts(
+        const decisions = await resolveCopyConflicts(
           plan.conflicts,
           promptStore,
         );
-        if (conflictResolution.cancelled) {
+        if (!decisions) {
           return null;
         }
         finishPreparing();
@@ -80,10 +80,7 @@ export const useFileManagerCopy = ({
         const report = await copyEntries(
           unique,
           target,
-          {
-            overwritePaths: conflictResolution.overwritePaths,
-            skipPaths: conflictResolution.skipPaths,
-          },
+          { decisions, work: plan.work },
           job.id,
         );
         if (report.failures.length > 0) {
@@ -168,11 +165,7 @@ export const useFileManagerCopy = ({
     const plan = planDropTransfer(paths, destination, "move");
     if (!plan) return;
     const prompts = usePromptStore.getState();
-    // A new selection folder has no approved replacements, even if another
-    // process writes into it before the queued move runs.
-    const resolved = createdFolder
-      ? { ...plan, overwritePaths: [], skippedByPrompt: 0 }
-      : await resolveDropTransferConflicts(plan, prompts);
+    const resolved = await resolveDropTransferConflicts(plan, prompts, Boolean(createdFolder));
     if (!resolved) return;
     finishPreparing();
     return runDropTransfer({

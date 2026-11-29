@@ -10,54 +10,49 @@ use crate::domain::filesystem::{CopyConflict, CopyConflictKind, CopyPlan};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-fn push_copy_conflict(
-    conflicts: &mut Vec<CopyConflict>,
-    src: &Path,
-    dest: &Path,
-    kind: CopyConflictKind,
-) {
-    conflicts.push(CopyConflict {
-        source_path: src.to_string_lossy().to_string(),
-        destination_path: dest.to_string_lossy().to_string(),
-        kind,
-    });
-}
-
 fn plan_manifest_entry(
     src: &Path,
     dest: &Path,
     source_kind: EntryKind,
-    conflicts: &mut Vec<CopyConflict>,
+    plan: &mut CopyPlan,
     planned: &mut HashMap<String, EntryKind>,
 ) -> Result<(), String> {
-    match source_kind {
-        EntryKind::File => match destination_kind(dest, planned)? {
-            None => {
-                planned.insert(normalize_path_key(dest), EntryKind::File);
+    let target_kind = destination_kind(dest, planned)?;
+    let kind = match (source_kind, target_kind) {
+        (EntryKind::File, Some(EntryKind::File)) => CopyConflictKind::FileToFile,
+        (EntryKind::File, Some(EntryKind::Directory)) => CopyConflictKind::FileToDirectory,
+        (EntryKind::Directory, Some(EntryKind::File)) => CopyConflictKind::DirectoryToFile,
+        _ => {
+            planned.insert(normalize_path_key(dest), source_kind);
+            return Ok(());
+        }
+    };
+    let destination_version = match super::OverwriteVersion::inspect(dest) {
+        Ok((version, meta)) => {
+            if Some(super::kind_from_metadata(dest, &meta)) != target_kind {
+                return Err(format!(
+                    "{} changed while checking conflicts. Try again.",
+                    dest.display()
+                ));
             }
-            Some(EntryKind::File) => {
-                push_copy_conflict(conflicts, src, dest, CopyConflictKind::FileToFile);
-            }
-            Some(EntryKind::Directory) => {
-                push_copy_conflict(conflicts, src, dest, CopyConflictKind::FileToDirectory);
-            }
-        },
-        EntryKind::Directory => match destination_kind(dest, planned)? {
-            Some(EntryKind::File) => {
-                push_copy_conflict(conflicts, src, dest, CopyConflictKind::DirectoryToFile);
-            }
-            Some(EntryKind::Directory) | None => {
-                planned.insert(normalize_path_key(dest), EntryKind::Directory);
-            }
-        },
-    }
-
+            Some(version)
+        }
+        // Another source in this batch may be the first to occupy this name.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(format!("Cannot inspect {}: {err}", dest.display())),
+    };
+    plan.conflicts.push(CopyConflict {
+        source_path: src.to_string_lossy().into_owned(),
+        destination_path: dest.to_string_lossy().into_owned(),
+        destination_version,
+        kind,
+    });
     Ok(())
 }
 
 pub fn plan_copy_entries(paths: Vec<String>, destination: String) -> Result<CopyPlan, String> {
     let target_path = validate_destination(&destination)?;
-    let mut conflicts = Vec::new();
+    let mut plan = CopyPlan::default();
     let mut planned = HashMap::new();
 
     for path in paths {
@@ -76,17 +71,18 @@ pub fn plan_copy_entries(paths: Vec<String>, destination: String) -> Result<Copy
             return Err("Destination is inside source".to_string());
         }
 
+        plan.work.add(manifest.file_count, manifest.byte_count);
         for entry in manifest.entries {
             let source_kind = entry_kind_for_transfer_kind(entry.kind);
             plan_manifest_entry(
                 &entry.source,
                 &entry.destination,
                 source_kind,
-                &mut conflicts,
+                &mut plan,
                 &mut planned,
             )?;
         }
     }
 
-    Ok(CopyPlan { conflicts })
+    Ok(plan)
 }

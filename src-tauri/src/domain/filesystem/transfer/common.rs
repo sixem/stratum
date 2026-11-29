@@ -2,9 +2,10 @@
 // These keep Windows-specific path safety, conflict decisions, and progress
 // plumbing in one place so the higher-level transfer code stays readable.
 use crate::domain::filesystem::{
-    CopyOptions, TransferControlCallback, TransferProgressCallback, TransferProgressUpdate,
+    CopyAction, CopyOptions, TransferControlCallback, TransferProgressCallback,
+    TransferProgressUpdate,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -71,9 +72,10 @@ pub(crate) struct CopyExecution {
     pub skipped: usize,
 }
 
-pub(crate) struct CopyDecisionSets {
-    pub overwrite_paths: HashSet<PathBuf>,
-    pub skip_paths: HashSet<PathBuf>,
+#[derive(Default)]
+pub(super) struct CopyDecisions {
+    pub by_destination: HashMap<PathBuf, HashMap<PathBuf, CopyAction>>,
+    pub published: super::OverwriteTargets,
 }
 
 pub(crate) fn path_exists(path: &Path) -> bool {
@@ -125,21 +127,34 @@ pub(crate) fn normalize_path_string(value: &str) -> String {
 }
 
 pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
-    normalize_path_key(left) == normalize_path_key(right)
+    if left == right {
+        return true;
+    }
+    if normalize_path_key(left) != normalize_path_key(right) {
+        return false;
+    }
+    // Case alone cannot distinguish two aliases from two case-sensitive entries.
+    let identify = super::super::file_identity::resolved_id;
+    match (identify(left), identify(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        (Ok(_), Err(err)) | (Err(err), Ok(_)) if err.kind() == std::io::ErrorKind::NotFound => {
+            false
+        }
+        _ => true,
+    }
 }
 
 pub(crate) fn path_is_same_or_within(path: &Path, root: &Path) -> bool {
-    let path_key = normalize_path_key(path);
-    let root_key = normalize_path_key(root);
-    if path_key == root_key {
-        return true;
-    }
-
-    let mut root_prefix = root_key;
-    if !root_prefix.ends_with('\\') && !root_prefix.ends_with('/') {
-        root_prefix.push(std::path::MAIN_SEPARATOR);
-    }
-    path_key.starts_with(&root_prefix)
+    let Some(extra) = path
+        .components()
+        .count()
+        .checked_sub(root.components().count())
+    else {
+        return false;
+    };
+    path.ancestors()
+        .nth(extra)
+        .is_some_and(|ancestor| same_path(ancestor, root))
 }
 
 pub(crate) fn is_same_directory_copy(src: &Path, destination_dir: &Path) -> bool {
@@ -252,22 +267,27 @@ pub(crate) fn destination_kind(
     }
 }
 
-pub(crate) fn build_copy_decision_sets(options: Option<&CopyOptions>) -> CopyDecisionSets {
-    // Preserve the spelling from the conflict prompt for case-sensitive directories.
-    let paths =
-        |values: Option<&Vec<String>>| values.into_iter().flatten().map(PathBuf::from).collect();
-    CopyDecisionSets {
-        overwrite_paths: paths(options.and_then(|value| value.overwrite_paths.as_ref())),
-        skip_paths: paths(options.and_then(|value| value.skip_paths.as_ref())),
+impl CopyDecisions {
+    pub fn new(options: Option<CopyOptions>) -> Self {
+        let mut decisions = Self::default();
+        for choice in options.unwrap_or_default().decisions {
+            decisions
+                .by_destination
+                .entry(choice.destination_path)
+                .or_default()
+                .insert(choice.source_path, choice.action);
+        }
+        decisions
     }
-}
 
-pub(crate) fn should_skip_copy_destination(dest: &Path, decisions: &CopyDecisionSets) -> bool {
-    decisions.skip_paths.contains(dest)
-}
-
-pub(crate) fn should_overwrite_copy_destination(dest: &Path, decisions: &CopyDecisionSets) -> bool {
-    decisions.overwrite_paths.contains(dest)
+    pub fn take(&mut self, source: &Path, destination: &Path) -> Option<CopyAction> {
+        let sources = self.by_destination.get_mut(destination)?;
+        let action = sources.remove(source);
+        if sources.is_empty() {
+            self.by_destination.remove(destination);
+        }
+        action
+    }
 }
 
 pub(crate) fn emit_transfer_progress(

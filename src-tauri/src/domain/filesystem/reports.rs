@@ -40,13 +40,15 @@ pub enum CopyConflictKind {
 pub struct CopyConflict {
     pub source_path: String,
     pub destination_path: String,
+    pub destination_version: Option<super::transfer::OverwriteVersion>,
     pub kind: CopyConflictKind,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyPlan {
     pub conflicts: Vec<CopyConflict>,
+    pub work: super::transfer::TransferManifestWork,
 }
 
 #[derive(Clone, Serialize)]

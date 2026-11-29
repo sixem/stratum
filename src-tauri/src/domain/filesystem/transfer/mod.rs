@@ -10,6 +10,7 @@ mod manifest;
 pub(crate) mod native_delete_windows;
 #[cfg(target_os = "windows")]
 mod native_windows;
+mod overwrite;
 mod plan;
 mod strategy;
 pub(crate) mod types;
@@ -31,6 +32,8 @@ pub(crate) use execute::transfer_entries;
 pub(crate) use execute::{copy_entries_reported, transfer_entries_reported};
 #[cfg(windows)]
 pub(crate) use execute::{CopiedMoveSources, PinnedMoveSource};
+pub use manifest::TransferManifestWork;
+pub use overwrite::{inspect_overwrite_targets, OverwriteTargets, OverwriteVersion};
 pub use plan::plan_copy_entries;
 
 pub(crate) const TRANSFER_CANCELLED_MESSAGE: &str = "Transfer cancelled";

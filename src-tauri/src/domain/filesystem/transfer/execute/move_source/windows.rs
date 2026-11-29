@@ -1,17 +1,14 @@
 // Verify and remove the same directory entry through one Windows handle.
 use super::{SourceSnapshot, TransferManifestEntry};
+use crate::domain::filesystem::file_identity::{file_change_time, remove_by_handle};
 use std::collections::HashMap;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
-use std::mem::{size_of, MaybeUninit};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use windows_sys::Win32::Storage::FileSystem::{
-    FileBasicInfo, FileDispositionInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
-    DELETE, FILE_BASIC_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
-    FILE_SHARE_READ,
+    DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ,
 };
 
 pub(super) struct SourceFile(File);
@@ -36,19 +33,7 @@ impl SourceFile {
     }
 
     pub(super) fn change_time(&self) -> io::Result<Option<i128>> {
-        let mut info = MaybeUninit::<FILE_BASIC_INFO>::uninit();
-        let ok = unsafe {
-            GetFileInformationByHandleEx(
-                self.0.as_raw_handle() as isize,
-                FileBasicInfo,
-                info.as_mut_ptr().cast(),
-                size_of::<FILE_BASIC_INFO>() as u32,
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let time = unsafe { info.assume_init() }.ChangeTime;
+        let time = file_change_time(&self.0)?;
         Ok((time != 0).then_some(i128::from(time)))
     }
 
@@ -57,20 +42,7 @@ impl SourceFile {
     }
 
     pub(super) fn remove(&self, _entry: &TransferManifestEntry) -> io::Result<()> {
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-        let ok = unsafe {
-            SetFileInformationByHandle(
-                self.0.as_raw_handle() as isize,
-                FileDispositionInfo,
-                (&disposition as *const FILE_DISPOSITION_INFO).cast(),
-                size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )
-        };
-        if ok == 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
+        remove_by_handle(&self.0)
     }
 }
 

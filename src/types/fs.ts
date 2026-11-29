@@ -83,19 +83,27 @@ export type CopyConflictKind =
 export type CopyConflict = {
   sourcePath: string;
   destinationPath: string;
+  destinationVersion: string | null;
   kind: CopyConflictKind;
 };
 
 export type CopyPlan = {
   conflicts: CopyConflict[];
+  work: { fileCount: number; byteCount: number };
 };
 
+export type CopyConflictChoice = Pick<CopyConflict, "sourcePath" | "destinationPath"> & (
+  | { action: "overwrite"; destinationVersion: string | null }
+  | { action: "skip" }
+);
+
 export type CopyOptions = {
-  overwritePaths?: string[];
-  skipPaths?: string[];
+  decisions: CopyConflictChoice[];
+  work?: CopyPlan["work"];
 };
 
 export type TransferMode = "copy" | "move" | "auto";
+export type ReviewedOverwrites = Record<string, { destinationPath: string; destinationVersion: string }>;
 
 export type MovedTransferEntry = {
   sourcePath: string;

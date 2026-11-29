@@ -13,6 +13,7 @@ export type {
 } from "./indexedSearch";
 export type {
   CopyConflict,
+  CopyConflictChoice,
   CopyConflictKind,
   CopyOptions,
   CopyPlan,

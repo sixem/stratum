@@ -27,10 +27,18 @@ pub(crate) struct TransferManifestRoot {
     pub byte_count: u64,
 }
 
-#[derive(Default)]
-pub(crate) struct TransferManifestWork {
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferManifestWork {
     pub file_count: usize,
     pub byte_count: u64,
+}
+
+impl TransferManifestWork {
+    pub(super) fn add(&mut self, files: usize, bytes: u64) {
+        self.file_count = self.file_count.saturating_add(files);
+        self.byte_count = self.byte_count.saturating_add(bytes);
+    }
 }
 
 pub(crate) fn validate_destination(destination: &str) -> Result<PathBuf, String> {

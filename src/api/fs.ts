@@ -1,6 +1,6 @@
 // Tauri-backed filesystem API calls.
 import { invoke } from "@tauri-apps/api/core";
-import type { CreatedFolder } from "@/types/fs";
+import type { CreatedFolder, ReviewedOverwrites } from "@/types/fs";
 import type {
   CopyOptions,
   CopyPlan,
@@ -50,6 +50,12 @@ export const listDirWithParent = (path: string, options?: ListDirOptions) =>
 export const statEntries = (paths: string[]) =>
   invoke<EntryMeta[]>("stat_entries", { paths });
 
+export const inspectOverwriteTargets = (paths: string[]) =>
+  invoke<Record<string, string>>("inspect_overwrite_targets", { paths });
+
+export const matchingDropPaths = (destination: string, paths: string[]) =>
+  invoke<string[]>("matching_drop_paths", { destination, paths });
+
 export const listFolderThumbSamplesBatch = (
   folderPaths: string[],
   options: FolderThumbSampleBatchOptions,
@@ -77,7 +83,7 @@ export const transferEntries = (
   options?: {
     mode?: TransferMode;
     overwrite?: boolean;
-    overwritePaths?: string[];
+    reviewedOverwrites?: ReviewedOverwrites;
     skippedByPrompt?: number;
     protectedFolder?: CreatedFolder;
     expectedSources?: Record<string, string>;

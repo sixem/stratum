@@ -1,18 +1,13 @@
 // Resolves copy conflicts before the backend starts copying.
 // This keeps the native copy pass simple and lets the UI apply bulk decisions cleanly.
-import { getParentPath, getPathName } from "@/lib";
 import type { PromptConfig } from "@/modules/promptStore";
-import type { CopyConflict } from "@/types";
-
-export type CopyConflictResolution = {
-  cancelled: boolean;
-  overwritePaths: string[];
-  skipPaths: string[];
-};
+import type { CopyConflict, CopyConflictChoice } from "@/types";
 
 type PromptStoreLike = {
   showPrompt: (prompt: PromptConfig) => void;
 };
+
+type LocalConflict = Omit<CopyConflict, "kind"> & { kind?: CopyConflict["kind"] };
 
 type CopyConflictDecision =
   | "overwrite"
@@ -21,22 +16,19 @@ type CopyConflictDecision =
   | "skip-all"
   | "cancel";
 
-const buildCopyConflictMessage = (conflict: CopyConflict) => {
-  const itemName = getPathName(conflict.destinationPath) || getPathName(conflict.sourcePath);
-  const parentPath = getParentPath(conflict.destinationPath) ?? "";
-
-  if (conflict.kind === "fileToFile") {
-    return `A file named "${itemName}" already exists in ${parentPath}.`;
+const buildCopyConflictMessage = (conflict: LocalConflict) => {
+  if (conflict.destinationVersion === null) {
+    return `Another selected item also targets ${conflict.destinationPath}.\nUse ${conflict.sourcePath} here?`;
   }
-  if (conflict.kind === "fileToDirectory") {
-    return `A folder named "${itemName}" already exists in ${parentPath}, but the copied item is a file.`;
-  }
-  return `A file named "${itemName}" already exists in ${parentPath}, but the copied item is a folder.`;
+  if (!conflict.kind) return `Replace ${conflict.destinationPath} with ${conflict.sourcePath}?`;
+  const targetKind = conflict.kind === "fileToDirectory" ? "folder" : "file";
+  const sourceKind = conflict.kind === "directoryToFile" ? "folder" : "file";
+  return `Replace the ${targetKind} at ${conflict.destinationPath} with the ${sourceKind} from ${conflict.sourcePath}?`;
 };
 
 const promptCopyConflictDecision = (
   promptStore: PromptStoreLike,
-  conflict: CopyConflict,
+  conflict: LocalConflict,
   remaining: number,
 ) => {
   return new Promise<CopyConflictDecision>((resolve) => {
@@ -76,65 +68,25 @@ const promptCopyConflictDecision = (
 };
 
 export const resolveCopyConflicts = async (
-  conflicts: CopyConflict[],
+  conflicts: LocalConflict[],
   promptStore: PromptStoreLike,
-): Promise<CopyConflictResolution> => {
-  const overwritePaths = new Set<string>();
-  const skipPaths = new Set<string>();
-  let applyOverwriteAll = false;
-  let applySkipAll = false;
+): Promise<CopyConflictChoice[] | null> => {
+  const decisions: CopyConflictChoice[] = [];
+  let applyToAll: "overwrite" | "skip" | undefined;
 
   for (let index = 0; index < conflicts.length; index += 1) {
     const conflict = conflicts[index];
     if (!conflict) continue;
-    const destinationKey = conflict.destinationPath;
-
-    if (overwritePaths.has(destinationKey) || skipPaths.has(destinationKey)) {
-      continue;
-    }
-    if (applyOverwriteAll) {
-      overwritePaths.add(destinationKey);
-      continue;
-    }
-    if (applySkipAll) {
-      skipPaths.add(destinationKey);
-      continue;
-    }
-
-    const decision = await promptCopyConflictDecision(
-      promptStore,
-      conflict,
-      conflicts.length - index,
-    );
-    if (decision === "cancel") {
-      return {
-        cancelled: true,
-        overwritePaths: [],
-        skipPaths: [],
-      };
-    }
-    if (decision === "overwrite") {
-      overwritePaths.add(destinationKey);
-      continue;
-    }
-    if (decision === "overwrite-all") {
-      applyOverwriteAll = true;
-      overwritePaths.add(destinationKey);
-      continue;
-    }
-    if (decision === "skip") {
-      skipPaths.add(destinationKey);
-      continue;
-    }
-    if (decision === "skip-all") {
-      applySkipAll = true;
-      skipPaths.add(destinationKey);
-    }
+    const decision: CopyConflictDecision =
+      applyToAll ?? (await promptCopyConflictDecision(promptStore, conflict, conflicts.length - index));
+    if (decision === "cancel") return null;
+    if (decision === "overwrite-all") applyToAll = "overwrite";
+    if (decision === "skip-all") applyToAll = "skip";
+    const { sourcePath, destinationPath, destinationVersion } = conflict;
+    decisions.push(decision === "overwrite" || decision === "overwrite-all"
+      ? { sourcePath, destinationPath, action: "overwrite", destinationVersion }
+      : { sourcePath, destinationPath, action: "skip" });
   }
 
-  return {
-    cancelled: false,
-    overwritePaths: [...overwritePaths],
-    skipPaths: [...skipPaths],
-  };
+  return decisions;
 };

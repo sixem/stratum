@@ -23,6 +23,8 @@ export {
   cancelTransferJob,
   getDrives,
   getHome,
+  inspectOverwriteTargets,
+  matchingDropPaths,
   getPlaces,
   listTransferJobs,
   listDir,

@@ -122,8 +122,12 @@ fn work_copy_reports_final_duplicate_names_and_skips_conflicts() {
             paths: vec![path(&file)],
             destination: path(&folder),
             options: Some(fs::CopyOptions {
-                skip_paths: Some(vec![path(&skipped)]),
-                overwrite_paths: None,
+                decisions: vec![fs::CopyConflictChoice {
+                    source_path: file.clone(),
+                    destination_path: skipped.clone(),
+                    action: fs::CopyAction::Skip,
+                }],
+                work: None,
             }),
         },
     );
@@ -166,8 +170,15 @@ fn partial_directory_merge_counts_each_skipped_conflict_without_a_directory_even
             paths: vec![path(&source)],
             destination: path(&target),
             options: Some(fs::CopyOptions {
-                skip_paths: Some(conflicts.iter().map(|p| path(p)).collect()),
-                overwrite_paths: None,
+                decisions: conflicts
+                    .iter()
+                    .map(|p| fs::CopyConflictChoice {
+                        source_path: source.join(p.file_name().unwrap()),
+                        destination_path: p.clone(),
+                        action: fs::CopyAction::Skip,
+                    })
+                    .collect(),
+                work: None,
             }),
         },
     );

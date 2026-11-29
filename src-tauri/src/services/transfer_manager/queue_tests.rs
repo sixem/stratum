@@ -6,7 +6,7 @@ use crate::services::transfer_manager::manager_state::TransferJobDescriptor;
 use std::fs as disk;
 use std::path::PathBuf;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -17,12 +17,8 @@ struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "stratum-transfer-workers-{}-{}",
-            std::process::id(),
-            nonce.as_nanos()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("stratum-transfer-workers-{}", uuid::Uuid::new_v4()));
         disk::create_dir(&path).unwrap();
         Self(path)
     }

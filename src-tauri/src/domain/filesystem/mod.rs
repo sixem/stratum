@@ -40,7 +40,10 @@ pub use transfer::plan_copy_entries;
 pub(crate) use transfer::transfer_entries;
 pub use transfer::types::TransferQueueSnapshot;
 pub use types::{
-    CopyOptions, DriveInfo, EntryMeta, FileEntry, FilePane, FolderThumbSampleBatchOptions,
-    FolderThumbSampleBatchResult, FolderThumbSampleStatus, ListDirOptions, ListDirResult,
-    ListDirWithParentResult, Place, SortDir, SortKey, SortState, TransferMode, TransferOptions,
+    CopyAction, CopyOptions, DriveInfo, EntryMeta, FileEntry, FilePane,
+    FolderThumbSampleBatchOptions, FolderThumbSampleBatchResult, FolderThumbSampleStatus,
+    ListDirOptions, ListDirResult, ListDirWithParentResult, Place, SortDir, SortKey, SortState,
+    TransferMode, TransferOptions,
 };
+#[cfg(test)]
+pub(crate) use types::{CopyConflictChoice, ReviewedDestination};

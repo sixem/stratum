@@ -1,8 +1,7 @@
 // Keep incomplete copies on the destination volume until they are ready to publish.
-use super::super::common::{remove_path_by_kind, TransferEntryKind};
+use super::super::{common::remove_path_by_kind, overwrite::OverwriteVersion};
 use super::paths::existing_entry_kind;
 use crate::domain::filesystem::staging::{rename_new, StageDirectory};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -38,11 +37,10 @@ impl TransferStage {
         &mut self,
         prepared: &Path,
         destination: &Path,
-        kind: TransferEntryKind,
-        existing: Option<TransferEntryKind>,
+        existing: Option<&OverwriteVersion>,
         cleanup_failures: &mut Vec<String>,
     ) -> io::Result<()> {
-        self.publish_item(prepared, destination, kind, existing, cleanup_failures)?;
+        self.publish_item(prepared, destination, existing, cleanup_failures)?;
         self.partial_copy = None;
         Ok(())
     }
@@ -51,27 +49,16 @@ impl TransferStage {
         &mut self,
         prepared: &Path,
         destination: &Path,
-        kind: TransferEntryKind,
-        existing: Option<TransferEntryKind>,
+        existing: Option<&OverwriteVersion>,
         cleanup_failures: &mut Vec<String>,
     ) -> io::Result<()> {
-        let Some(previous_kind) = existing else {
+        let Some(expected) = existing else {
             return rename_new(prepared, destination);
         };
-        if !kind.is_directory_like() && !previous_kind.is_directory_like() {
-            return fs::rename(prepared, destination);
-        }
-
-        // Windows cannot rename over a directory. Keep the complete old item
-        // until the second rename succeeds, and roll back a failed publication.
+        // Move only the verified item aside. A new arrival keeps its name even
+        // if it appears between this rename and publication or rollback.
         let previous = self.directory.path.join("previous");
-        match rename_new(destination, &previous) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return rename_new(prepared, destination);
-            }
-            Err(error) => return Err(error),
-        }
+        let previous_kind = expected.move_to_backup(destination, &previous)?;
         if let Err(error) = rename_new(prepared, destination) {
             if let Err(restore) = rename_new(&previous, destination) {
                 self.keep_for_recovery = true;

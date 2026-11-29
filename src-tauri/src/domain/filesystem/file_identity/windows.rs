@@ -1,14 +1,60 @@
 // Open links themselves and rename only the item described by an open handle.
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::mem::{offset_of, size_of};
-use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+use std::mem::{offset_of, size_of, MaybeUninit};
+use std::os::windows::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use std::path::Path;
 use windows_sys::Win32::Storage::FileSystem::{
-    FileRenameInfo, SetFileInformationByHandle, DELETE, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FileBasicInfo, FileDispositionInfo, FileRenameInfo, GetFileInformationByHandleEx,
+    SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
+    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE,
 };
+
+pub(crate) fn file_change_time(file: &File) -> io::Result<i64> {
+    let mut info = MaybeUninit::<FILE_BASIC_INFO>::uninit();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle() as isize,
+            FileBasicInfo,
+            info.as_mut_ptr().cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { info.assume_init() }.ChangeTime)
+}
+
+pub(crate) fn open_regular_for_removal(path: &Path, share: u32) -> io::Result<File> {
+    let file = open_entry(path, FILE_READ_DATA | FILE_READ_ATTRIBUTES | DELETE, share)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other("Expected a regular file"));
+    }
+    Ok(file)
+}
+
+pub(crate) fn remove_by_handle(file: &File) -> io::Result<()> {
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle() as isize,
+            FileDispositionInfo,
+            (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 pub(super) fn open_identity_handle(path: &Path, for_rename: bool) -> io::Result<File> {
     let (access, sharing) = if for_rename {
@@ -16,6 +62,14 @@ pub(super) fn open_identity_handle(path: &Path, for_rename: bool) -> io::Result<
     } else {
         (0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
     };
+    open_entry(path, access, sharing)
+}
+
+pub(in crate::domain::filesystem) fn open_entry(
+    path: &Path,
+    access: u32,
+    sharing: u32,
+) -> io::Result<File> {
     OpenOptions::new()
         .access_mode(access)
         .share_mode(sharing)

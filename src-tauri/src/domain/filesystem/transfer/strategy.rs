@@ -16,6 +16,7 @@ pub(crate) struct TransferRootStrategy {
     pub destination: PathBuf,
     pub should_move: bool,
     pub overwrite: bool,
+    pub reviewed_version: Option<super::OverwriteVersion>,
     pub use_fast_move: bool,
 }
 
@@ -56,11 +57,19 @@ pub(crate) fn classify_transfer_root(
         TransferMode::Move => true,
         TransferMode::Auto => same_drive(&source, target_path),
     };
-    // A list from the conflict prompt authorizes only destinations the user saw.
-    // Older callers can still explicitly request a whole-job overwrite.
-    let overwrite = match options.and_then(|value| value.overwrite_paths.as_ref()) {
-        Some(paths) => paths.contains(&destination),
-        None => options.and_then(|value| value.overwrite).unwrap_or(false),
+    // Each reviewed version belongs to a specific incoming source and destination.
+    let reviewed = options.and_then(|value| value.reviewed_overwrites.as_ref());
+    let reviewed_version = reviewed
+        .and_then(|choices| choices.get(&source))
+        .filter(|choice| choice.destination_path == destination)
+        .map(|choice| choice.destination_version.clone());
+    let overwrite = if reviewed.is_some() {
+        reviewed_version.is_some()
+    } else {
+        match options.and_then(|value| value.overwrite_paths.as_ref()) {
+            Some(paths) => paths.contains(&destination),
+            None => options.and_then(|value| value.overwrite).unwrap_or(false),
+        }
     };
     let use_fast_move =
         should_move && same_drive(&source, target_path) && !overwrite && !path_exists(&destination);
@@ -71,6 +80,7 @@ pub(crate) fn classify_transfer_root(
         destination,
         should_move,
         overwrite,
+        reviewed_version,
         use_fast_move,
     }))
 }

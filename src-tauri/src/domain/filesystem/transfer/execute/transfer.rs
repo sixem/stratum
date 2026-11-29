@@ -88,6 +88,7 @@ pub(super) fn execute_transfer_root(
     overwrite: bool,
     should_move: bool,
     expected: Option<&EntryIdentity>,
+    reviewed: Option<&super::super::OverwriteVersion>,
     processed: usize,
     total: usize,
     on_progress: &mut Option<&mut TransferProgressCallback>,
@@ -103,16 +104,29 @@ pub(super) fn execute_transfer_root(
     if existing.is_some() && !overwrite {
         return Err("destination already exists".to_string());
     }
+    let previous = if overwrite {
+        super::super::overwrite::approved_version(&root.destination, existing.is_some(), reviewed)?
+    } else {
+        None
+    };
 
     let mut stage = TransferStage::new(&root.destination)?;
-    if expected.is_none() && should_move && same_drive(&root.source, &root.destination) {
+    if expected.is_none()
+        && should_move
+        && same_drive(&root.source, &root.destination)
+        && (previous.is_none()
+            || crate::domain::filesystem::file_identity::same_volume(
+                &root.source,
+                &root.destination,
+            )
+            .unwrap_or(false))
+    {
         check_transfer_control(on_control)?;
         let original = ObservedEntry::capture(&root.source);
         match stage.publish(
             &root.source,
             &root.destination,
-            root.kind,
-            existing,
+            previous.as_ref(),
             cleanup_failures,
         ) {
             Ok(()) => {
@@ -150,8 +164,7 @@ pub(super) fn execute_transfer_root(
         .publish(
             &incoming,
             &root.destination,
-            root.kind,
-            existing,
+            previous.as_ref(),
             cleanup_failures,
         )
         .map_err(|err| err.to_string())?;

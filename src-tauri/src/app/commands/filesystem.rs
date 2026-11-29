@@ -312,6 +312,27 @@ pub async fn parent_dir(path: String) -> Option<String> {
 }
 
 #[tauri::command]
+pub async fn matching_drop_paths(
+    destination: std::path::PathBuf,
+    paths: Vec<std::path::PathBuf>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::file_identity::matching_drop_paths(&destination, paths)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn inspect_overwrite_targets(
+    paths: Vec<std::path::PathBuf>,
+) -> Result<fs::transfer::OverwriteTargets, String> {
+    tauri::async_runtime::spawn_blocking(move || fs::transfer::inspect_overwrite_targets(paths))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub async fn plan_copy_entries(
     paths: Vec<String>,
     destination: String,

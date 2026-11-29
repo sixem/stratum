@@ -42,37 +42,35 @@ pub(crate) fn plan_root_only_job(paths: &[String]) -> PlannedTransferJob {
 pub(crate) fn plan_copy_job(
     paths: &[String],
     destination: &str,
-    _options: Option<&CopyOptions>,
+    options: Option<&CopyOptions>,
     mut on_control: Option<&mut TransferControlCallback>,
 ) -> Result<PlannedTransferJob, String> {
     validate_destination(destination)?;
     let roots_total = requested_roots(paths);
-    let mut files_total = 0usize;
-    let mut bytes_total = 0u64;
-
-    for raw_path in paths {
-        check_transfer_control(&mut on_control)?;
-        let trimmed = raw_path.trim();
-        if trimmed.is_empty() {
-            continue;
+    check_transfer_control(&mut on_control)?;
+    // Preflight totals are display hints. Execution still builds a fresh manifest.
+    let work = match options.and_then(|options| options.work) {
+        Some(reviewed) => reviewed,
+        None => {
+            let mut total = super::TransferManifestWork::default();
+            for raw_path in paths {
+                let source = Path::new(raw_path.trim());
+                if source.file_name().is_some() {
+                    let work = estimate_manifest_work(source, &mut on_control)?;
+                    total.add(work.file_count, work.byte_count);
+                }
+            }
+            total
         }
-
-        let source = Path::new(trimmed);
-        if source.file_name().is_none() {
-            continue;
-        }
-        let work = estimate_manifest_work(source, &mut on_control)?;
-        files_total = files_total.saturating_add(work.file_count);
-        bytes_total = bytes_total.saturating_add(work.byte_count);
-    }
+    };
 
     Ok(PlannedTransferJob {
         work: TransferWorkEstimate {
             roots_total,
             roots_completed: 0,
-            files_total: Some(files_total),
+            files_total: Some(work.file_count),
             files_completed: 0,
-            bytes_total: Some(bytes_total),
+            bytes_total: Some(work.byte_count),
             bytes_completed: 0,
         },
         progress_kind: TransferProgressKind::Files,

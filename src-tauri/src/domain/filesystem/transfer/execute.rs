@@ -19,7 +19,7 @@ use self::progress::{emit_path_progress, emit_root_completion};
 use self::transfer::{
     execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
 };
-use super::common::{build_copy_decision_sets, check_transfer_control};
+use super::common::{check_transfer_control, CopyDecisions};
 use super::manifest::{build_manifest_root, requested_roots, validate_destination};
 use super::strategy::{classify_transfer_root, TransferRootStrategy};
 use super::TRANSFER_CANCELLED_MESSAGE;
@@ -72,7 +72,7 @@ pub(crate) fn copy_entries_reported(
     on_root: &mut RootReporter<'_>,
 ) -> Result<CopyReport, String> {
     let target_path = validate_destination(&destination)?;
-    let decisions = build_copy_decision_sets(options.as_ref());
+    let mut decisions = CopyDecisions::new(options);
 
     let mut report = CopyReport {
         copied: 0,
@@ -118,7 +118,7 @@ pub(crate) fn copy_entries_reported(
             total,
             &mut on_progress,
             &mut on_control,
-            &decisions,
+            &mut decisions,
             &mut report.failures,
             &mut || on_root(&manifest.source, RootOutcome::Skipped),
         ) {
@@ -318,6 +318,7 @@ fn transfer_roots(
             strategy.overwrite,
             strategy.should_move,
             expected,
+            strategy.reviewed_version.as_ref(),
             processed,
             total,
             &mut on_progress,

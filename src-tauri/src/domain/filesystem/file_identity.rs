@@ -1,11 +1,17 @@
 // Identify an open file even if its directory entry is renamed or replaced.
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::rename_pinned_file;
+pub(crate) use windows::{file_change_time, open_regular_for_removal, remove_by_handle};
+#[cfg(windows)]
+pub(super) use windows::{open_entry, rename_pinned_file};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -79,6 +85,51 @@ pub(super) fn rename_verified(
         expected.verify(unix_path_id(source)?)?;
         super::staging::rename_new(source, destination)
     }
+}
+
+pub(super) fn same_volume(left: &Path, right: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    let volume = |path: &Path| file_id(&windows::open_identity_handle(path, false)?).map(|id| id.0);
+    #[cfg(unix)]
+    let volume = |path: &Path| unix_path_id(path).map(|id| id.0);
+    Ok(volume(left)? == volume(right)?)
+}
+
+// A drop targets the folder reached through a junction or symbolic link.
+pub(super) fn resolved_id(path: &Path) -> io::Result<(u64, u128)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let file = File::options()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        file_id(&file)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        Ok((meta.dev(), meta.ino().into()))
+    }
+}
+
+pub(crate) fn matching_drop_paths(
+    destination: &Path,
+    paths: Vec<PathBuf>,
+) -> Result<Vec<PathBuf>, String> {
+    let identify = |path: &Path| {
+        resolved_id(path).map_err(|err| format!("Could not compare {}: {err}", path.display()))
+    };
+    let target = identify(destination)?;
+    let mut matches = Vec::new();
+    for path in paths {
+        if identify(&path)? == target {
+            matches.push(path);
+        }
+    }
+    Ok(matches)
 }
 
 #[cfg(unix)]
