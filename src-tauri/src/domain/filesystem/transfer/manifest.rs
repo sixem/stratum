@@ -155,12 +155,19 @@ fn walk_manifest(
     Ok((root.kind, work))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static DIRECTORY_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn walk_directory_entries(
     src_dir: &Path,
     dest_dir: Option<&Path>,
     visit: &mut impl FnMut(&Path, Option<&Path>, TransferEntryKind, &fs::Metadata),
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    DIRECTORY_WALKS.set(DIRECTORY_WALKS.get() + 1);
     for entry in fs::read_dir(src_dir).map_err(|err| err.to_string())? {
         check_transfer_control(on_control)?;
         let entry = entry.map_err(|err| err.to_string())?;

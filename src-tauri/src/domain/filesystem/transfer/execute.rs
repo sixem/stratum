@@ -16,10 +16,8 @@ use self::progress::{emit_path_progress, emit_root_completion};
 use self::transfer::{
     execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
 };
-use super::common::{check_transfer_control, CopyDecisions};
-use super::manifest::{
-    build_copy_manifest, build_manifest_root, requested_roots, validate_destination,
-};
+use super::common::{check_transfer_control, entry_kind_for_transfer_kind, CopyDecisions};
+use super::manifest::{build_copy_manifest, requested_roots, validate_destination};
 use super::recovery::OverwriteJournal;
 use super::strategy::{classify_transfer_root, TransferRootStrategy};
 use super::TRANSFER_CANCELLED_MESSAGE;
@@ -281,7 +279,8 @@ fn transfer_roots(
         // or copying over a name that appeared while the move was queued.
         let grouped_move = strategy.should_move
             && options.is_some_and(|options| options.protected_folder.is_some());
-        if strategy.use_fast_move || grouped_move {
+        let item_kind = entry_kind_for_transfer_kind(strategy.kind);
+        if (strategy.use_fast_move && !strategy.overwrite) || grouped_move {
             emit_path_progress(&strategy.source, processed, total, &mut on_progress);
             match execute_fast_move_root(
                 &strategy.source,
@@ -293,7 +292,7 @@ fn transfer_roots(
                     record_move(report, &strategy, identity);
                     on_root(
                         &strategy.source,
-                        RootOutcome::Moved(strategy.kind, &strategy.destination),
+                        RootOutcome::Moved(item_kind, &strategy.destination),
                     );
                     emit_root_completion(raw_path, true, completed, total, &mut on_progress);
                     continue;
@@ -317,24 +316,11 @@ fn transfer_roots(
             }
         }
 
-        let manifest =
-            match build_manifest_root(&strategy.source, &strategy.destination, &mut on_control) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                    continue;
-                }
-            };
-
         let failures_before = report.failures.len();
         let source_removed = match execute_transfer_root(
             journal,
-            &manifest,
-            strategy.overwrite,
-            strategy.should_move,
+            &strategy,
             expected,
-            strategy.reviewed_version.as_ref(),
             processed,
             total,
             &mut on_progress,
@@ -348,7 +334,7 @@ fn transfer_roots(
                     if failures_before != report.failures.len() {
                         RootOutcome::Failed
                     } else {
-                        RootOutcome::Moved(strategy.kind, &strategy.destination)
+                        RootOutcome::Moved(item_kind, &strategy.destination)
                     },
                 );
                 true
@@ -360,7 +346,7 @@ fn transfer_roots(
                 let outcome = if strategy.should_move || failures_before != report.failures.len() {
                     RootOutcome::Failed
                 } else {
-                    RootOutcome::Copied(strategy.kind, &strategy.destination)
+                    RootOutcome::Copied(item_kind, &strategy.destination)
                 };
                 on_root(&strategy.source, outcome);
                 false

@@ -2,6 +2,51 @@
 use super::*;
 use crate::domain::filesystem::plan_copy_entries;
 
+#[test]
+fn same_volume_folder_overwrite_never_enumerates_the_source() {
+    use crate::domain::filesystem::transfer::{
+        job_plan::{plan_transfer_job, TransferProgressKind},
+        manifest::DIRECTORY_WALKS,
+    };
+    let f = Fixture::new();
+    fs::create_dir(&f.source).unwrap();
+    fs::create_dir(&f.destination).unwrap();
+    fs::write(f.destination.join("old"), b"original").unwrap();
+    for n in 0..512 {
+        fs::write(f.source.join(n.to_string()), b"file").unwrap();
+    }
+    let paths = vec![f.source.to_str().unwrap().to_owned()];
+    let target = f.target.to_str().unwrap();
+    let options = TransferOptions {
+        mode: Some(TransferMode::Move),
+        reviewed_overwrites: Some(
+            [(
+                f.source.clone(),
+                ReviewedDestination {
+                    destination_path: f.destination.clone(),
+                    destination_version: OverwriteVersion::read(&f.destination).unwrap(),
+                },
+            )]
+            .into(),
+        ),
+        ..Default::default()
+    };
+    DIRECTORY_WALKS.set(0);
+    let plan = plan_transfer_job(&paths, target, Some(&options), None).unwrap();
+    assert!(plan.progress_kind == TransferProgressKind::Roots);
+    assert_eq!(plan.work.files_total, None);
+    assert_eq!(DIRECTORY_WALKS.get(), 0);
+    let report = transfer_entries(paths, target.into(), Some(options), None, None).unwrap();
+    assert_eq!(DIRECTORY_WALKS.get(), 0);
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(report.moved, 1);
+    assert_eq!(fs::read_dir(&f.destination).unwrap().count(), 512);
+    assert_eq!(
+        fs::read(report.folder_backups[0].join("old")).unwrap(),
+        b"original"
+    );
+    assert!(!f.source.exists());
+}
 fn alias(link: &Path, directory: &Path) {
     #[cfg(windows)]
     {

@@ -85,23 +85,3 @@ pub(super) fn emit_file_bytes(
         },
     );
 }
-
-pub(super) fn emit_manifest_move_completion(
-    root: &super::super::manifest::TransferManifestRoot,
-    processed: usize,
-    total: usize,
-    on_progress: &mut Option<&mut TransferProgressCallback>,
-) {
-    emit_transfer_progress(
-        on_progress,
-        TransferProgressUpdate {
-            processed,
-            total,
-            completed_file_work: Some(CompletedFileWork {
-                files: root.file_count,
-                bytes: root.byte_count,
-            }),
-            ..Default::default()
-        },
-    );
-}

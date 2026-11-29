@@ -239,6 +239,64 @@ fn cross_volume_test_dirs() -> (TestDir, TestDir) {
 #[cfg(windows)]
 #[test]
 #[ignore = "requires STRATUM_TEST_MOVE_DESTINATION on a second volume"]
+fn cross_volume_replacement_walks_once_when_a_root_rename_cannot_publish() {
+    use super::super::transfer::{execute_transfer_root, TransferOutcome};
+    use crate::domain::filesystem::{
+        transfer::{
+            manifest::DIRECTORY_WALKS, recovery::OverwriteJournal, strategy::classify_transfer_root,
+        },
+        TransferMode, TransferOptions, TransferReport,
+    };
+    let (temp, target) = cross_volume_test_dirs();
+    let source = temp.0.join("folder");
+    let destination = target.0.join("folder");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&destination).unwrap();
+    fs::write(source.join("incoming"), b"new").unwrap();
+    fs::write(destination.join("old"), b"old").unwrap();
+    let options = TransferOptions {
+        mode: Some(TransferMode::Move),
+        overwrite: Some(true),
+        ..Default::default()
+    };
+    let mut strategy = classify_transfer_root(
+        source.to_str().unwrap(),
+        &target.0,
+        Some(&options),
+        &mut None,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!strategy.use_fast_move);
+    // Simulate a mount or redirector that reports the same volume but rejects the rename.
+    strategy.use_fast_move = true;
+    let mut report = TransferReport::default();
+    DIRECTORY_WALKS.set(0);
+    let result = execute_transfer_root(
+        &OverwriteJournal::new(temp.0.join("journal")),
+        &strategy,
+        None,
+        0,
+        1,
+        &mut None,
+        &mut None,
+        &mut report,
+    )
+    .unwrap();
+    assert!(matches!(result, TransferOutcome::Moved(_)));
+    assert!(report.failures.is_empty());
+    assert_eq!(DIRECTORY_WALKS.get(), 1);
+    assert!(!source.exists());
+    assert_eq!(fs::read(destination.join("incoming")).unwrap(), b"new");
+    assert_eq!(
+        fs::read(report.folder_backups[0].join("old")).unwrap(),
+        b"old"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires STRATUM_TEST_MOVE_DESTINATION on a second volume"]
 fn cross_volume_move_retains_new_source_files() {
     use crate::domain::filesystem::transfer::execute::transfer_entries;
     use crate::domain::filesystem::{TransferMode, TransferOptions, TransferProgressUpdate};

@@ -103,6 +103,7 @@ pub(crate) fn plan_transfer_job(
         };
 
         if strategy.use_fast_move {
+            // A root rename has no file or byte work, including an approved replacement.
             continue;
         }
 

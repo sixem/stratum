@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub(crate) struct TransferRootStrategy {
-    pub kind: super::common::EntryKind,
+    pub kind: super::common::TransferEntryKind,
     pub source: PathBuf,
     pub destination: PathBuf,
     pub should_move: bool,
@@ -103,11 +103,19 @@ pub(crate) fn classify_transfer_root(
             None => options.and_then(|value| value.overwrite).unwrap_or(false),
         }
     };
-    let use_fast_move =
-        should_move && same_drive(&source, target_path) && !overwrite && !path_exists(&destination);
+    let use_fast_move = should_move
+        && if path_exists(&destination) {
+            // Moving the approved target aside is safe only when the source can be
+            // renamed on its volume. A mount point can cross a drive-letter boundary.
+            overwrite
+                && crate::domain::filesystem::file_identity::same_volume(&source, &destination)
+                    .unwrap_or(false)
+        } else {
+            same_drive(&source, target_path)
+        };
 
     Ok(Some(TransferRootStrategy {
-        kind: super::common::entry_kind_for_transfer_kind(inspection.kind),
+        kind: inspection.kind,
         source,
         destination,
         should_move,
