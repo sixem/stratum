@@ -10,7 +10,7 @@
 
 <p align="center">
   <picture>
-    <img style="border-radius:15px;" width="1200" alt="" src="https://github.com/user-attachments/assets/ffa71c4e-a2b2-4668-82b5-89e719eae452" />
+    <img style="border-radius:10px;" alt="image" src="https://github.com/user-attachments/assets/b5ec720c-0aec-4f93-9aee-3c6e5c5c34be" />
   </picture>
 </p>
 
@@ -29,7 +29,7 @@
 Stratum is designed to make file management feel calm, fast, and dependable. It stays out of your way for everyday tasks, but gives you powerful tools when you need to move quickly. It’s open-source, free of bloat, and focused on doing one thing really well: managing files.
 
 <picture>
-  <img style="border-radius:15px;" width="1200" alt="" src="https://github.com/user-attachments/assets/13c34138-ca3b-434e-9a75-9a2d91baaf18" />
+  <img style="border-radius:10px;" alt="image" src="https://github.com/user-attachments/assets/b9dc8f16-353e-4477-b9fe-89defe77b28f" />
 </picture>
 
 ## Status
