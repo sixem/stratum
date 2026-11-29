@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tauri::{Emitter, Manager, Webview};
-use tokio::{io::AsyncWriteExt, sync::watch};
+use tokio::sync::watch;
 
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_JOBS: usize = 4;
@@ -202,8 +202,6 @@ async fn run(
     let mut done = 0u64;
     let mut total = 0u64;
     let result: Result<PathBuf, String> = async {
-        let metadata = remotes.read_range(&profile, session, &path, 0, 0).await?;
-        total = metadata.size;
         let base = root(&app)?;
         tokio::fs::create_dir_all(&base)
             .await
@@ -225,61 +223,42 @@ async fn run(
             .await
             .map_err(|e| format!("Could not create local copy: {e}"))?;
         let mut hash = Sha256::new();
-        emit(
-            &app,
-            Update {
-                id: id.clone(),
-                state: "downloading",
-                done,
-                total,
-                error: None,
+        file::download_to(
+            &remotes,
+            &profile,
+            session,
+            &path,
+            &mut file,
+            file::ModifiedTime::IfAvailable,
+            || {
+                if *cancel.borrow() {
+                    Err("Cancelled".into())
+                } else {
+                    Ok(())
+                }
             },
-        );
-        while done < total {
-            if *cancel.borrow_and_update() {
-                return Err("Cancelled".into());
-            }
-            let length = (total - done).min(file::MAX_READ as u64) as usize;
-            let chunk = remotes
-                .read_range(&profile, session, &path, done, length)
-                .await?;
-            if chunk.size != metadata.size
-                || chunk.modified != metadata.modified
-                || chunk.bytes.len() != length
-            {
-                return Err("The remote file changed while downloading.".into());
-            }
-            file.write_all(&chunk.bytes)
-                .await
-                .map_err(|e| format!("Could not write local copy: {e}"))?;
-            hash.update(&chunk.bytes);
-            done += chunk.bytes.len() as u64;
-            emit(
-                &app,
-                Update {
-                    id: id.clone(),
-                    state: "downloading",
-                    done,
-                    total,
-                    error: None,
-                },
-            );
-        }
+            |written, size, bytes| {
+                hash.update(bytes);
+                done = written;
+                total = size;
+                if done == total || done.is_multiple_of(file::MAX_READ as u64) {
+                    emit(
+                        &app,
+                        Update {
+                            id: id.clone(),
+                            state: "downloading",
+                            done,
+                            total,
+                            error: None,
+                        },
+                    );
+                }
+            },
+        )
+        .await?;
         if *cancel.borrow_and_update() {
             return Err("Cancelled".into());
         }
-        let final_metadata = remotes
-            .read_range(&profile, session, &path, total, 0)
-            .await?;
-        if final_metadata.size != metadata.size || final_metadata.modified != metadata.modified {
-            return Err("The remote file changed while downloading.".into());
-        }
-        if *cancel.borrow_and_update() {
-            return Err("Cancelled".into());
-        }
-        file.flush()
-            .await
-            .map_err(|e| format!("Could not finish local copy: {e}"))?;
         drop(file);
         let target = directory.join(&filename);
         tokio::fs::rename(&partial, &target)

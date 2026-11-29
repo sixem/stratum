@@ -12,6 +12,7 @@ export MSYS2_ENV_CONV_EXCL='STRATUM_SFTP_TEST_FOLDER;STRATUM_SFTP_OPERATIONS_DIR
 export STRATUM_SFTP_TEST_HOST=stratum-disposable
 export STRATUM_SFTP_TEST_SUBSYSTEM="$(cygpath -w "$server")"
 export STRATUM_SFTP_TEST_FOLDER="$fixture/transfers"
+export STRATUM_SFTP_TEST_LOCAL_FOLDER="$(cygpath -w "$fixture/transfers")"
 export STRATUM_SFTP_OPERATIONS_DIR="$fixture/operations"
 export STRATUM_SFTP_TEST_RANGE="$fixture/range.bin"
 export STRATUM_SFTP_LINK_FIXTURE="$fixture/recovery"

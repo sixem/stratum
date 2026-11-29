@@ -135,6 +135,8 @@ pub(super) struct Wire {
     output: BufReader<ChildStdout>,
     seq: u32,
     initialized: bool,
+    #[cfg(test)]
+    pub(super) request_counts: [usize; 256],
 }
 impl Wire {
     pub fn new(input: ChildStdin, output: ChildStdout) -> Self {
@@ -143,9 +145,15 @@ impl Wire {
             output: BufReader::new(output),
             seq: 0,
             initialized: false,
+            #[cfg(test)]
+            request_counts: [0; 256],
         }
     }
     async fn send(&mut self, kind: u8, number: u32, payload: &[u8]) -> Result<()> {
+        #[cfg(test)]
+        {
+            self.request_counts[kind as usize] += 1;
+        }
         let mut packet = Vec::with_capacity(9 + payload.len());
         packet.extend_from_slice(&((5 + payload.len()) as u32).to_be_bytes());
         packet.push(kind);

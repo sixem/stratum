@@ -1,4 +1,7 @@
 // Bounded, positional reads on the shared SFTP connection.
+mod download;
+pub(super) use download::{download_to, ModifiedTime};
+
 use super::wire::{put_string, Attrs, Error, Fields, Reply, Request, Result, Wire};
 
 pub(crate) const MAX_READ: usize = 1024 * 1024;

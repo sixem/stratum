@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{Emitter, Manager};
-use tokio::io::AsyncWriteExt;
 
 pub(crate) mod batch_move;
 mod destination_stage;
@@ -509,9 +508,6 @@ pub(crate) async fn remote_transfer_file(
         .map_err(|_| "Could not run the remote transfer.".to_owned())?
 }
 
-// Yield the shared SFTP connection frequently enough for browsing and previews.
-const CHUNK: usize = 256 * 1024;
-
 struct DownloadStage {
     _directory: StageDirectory,
     partial: PathBuf,
@@ -614,12 +610,6 @@ pub(crate) async fn download_file(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("Could not check the destination: {error}")),
     }
-    let metadata = remotes
-        .read_range(profile, session, remote_path, 0, 0)
-        .await?;
-    if metadata.modified.is_none() {
-        return Err("The server did not provide a modification time for this file.".into());
-    }
     let stage = DownloadStage::beside(&target)?;
     let result: Result<(), String> = async {
         let file = fs::OpenOptions::new()
@@ -628,33 +618,17 @@ pub(crate) async fn download_file(
             .open(&stage.partial)
             .map_err(|error| format!("Could not create the download: {error}"))?;
         let mut file = tokio::fs::File::from_std(file);
-        let mut done = 0u64;
-        progress(done, metadata.size);
-        while done < metadata.size {
-            checkpoint()?;
-            let count = (metadata.size - done).min(CHUNK as u64) as usize;
-            let part = remotes
-                .read_range(profile, session, remote_path, done, count)
-                .await?;
-            if part.size != metadata.size
-                || part.modified != metadata.modified
-                || part.bytes.len() != count
-            {
-                return Err("The remote file changed while downloading.".into());
-            }
-            file.write_all(&part.bytes)
-                .await
-                .map_err(|error| format!("Could not write the download: {error}"))?;
-            done += count as u64;
-            progress(done, metadata.size);
-        }
-        checkpoint()?;
-        let final_metadata = remotes
-            .read_range(profile, session, remote_path, done, 0)
-            .await?;
-        if final_metadata.size != metadata.size || final_metadata.modified != metadata.modified {
-            return Err("The remote file changed while downloading.".into());
-        }
+        super::file::download_to(
+            remotes,
+            profile,
+            session,
+            remote_path,
+            &mut file,
+            super::file::ModifiedTime::Required,
+            &mut *checkpoint,
+            |done, total, _| progress(done, total),
+        )
+        .await?;
         file.sync_all()
             .await
             .map_err(|error| format!("Could not finish the download: {error}"))?;
