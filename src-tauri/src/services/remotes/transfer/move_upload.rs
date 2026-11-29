@@ -2,21 +2,10 @@
 // held. The handle denies writers and renames throughout upload and deletion.
 use super::{tree::upload_move_tree, upload::upload_open_file, Remotes, TransferResult};
 use super::{EntryKind, ItemCompletion};
+use crate::domain::filesystem::file_identity::{open_regular_for_removal, remove_by_handle};
 use crate::domain::filesystem::transfer::CopiedMoveSources;
-use std::{
-    fs,
-    mem::size_of,
-    os::windows::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
-    },
-    path::Path,
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-    FILE_SHARE_READ,
-};
+use std::{fs, os::windows::fs::MetadataExt, path::Path};
+use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ};
 
 pub(crate) async fn move_file(
     remotes: &Remotes,
@@ -57,16 +46,8 @@ pub(crate) async fn move_file(
             },
         ));
     }
-    let file = fs::OpenOptions::new()
-        .access_mode(FILE_READ_DATA | FILE_READ_ATTRIBUTES | DELETE)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(source)
+    let file = open_regular_for_removal(source, FILE_SHARE_READ)
         .map_err(|e| format!("Could not lock the source for moving: {e}"))?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("Only regular files can be moved to a remote folder currently.".into());
-    }
     let reader = file
         .try_clone()
         .map_err(|e| format!("Could not read the source: {e}"))?;
@@ -75,23 +56,8 @@ pub(crate) async fn move_file(
     )
     .await?;
     Ok(finish_move(path, EntryKind::File, checkpoint, |target| {
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-        let removed = unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle() as isize,
-                FileDispositionInfo,
-                (&disposition as *const FILE_DISPOSITION_INFO).cast(),
-                size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )
-        };
-        if removed == 0 {
-            Err(format!(
-                "Copied to {target}, but the original was kept: {}",
-                std::io::Error::last_os_error()
-            ))
-        } else {
-            Ok(())
-        }
+        remove_by_handle(&file)
+            .map_err(|error| format!("Copied to {target}, but the original was kept: {error}"))
     }))
 }
 

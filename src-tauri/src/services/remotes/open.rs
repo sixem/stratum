@@ -1,12 +1,13 @@
 // Materialize an explicitly opened remote file without modifying the server.
 use super::{browse::check_path, file, manager, Remotes};
+use crate::domain::filesystem::file_identity::{open_regular_for_removal, remove_by_handle};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::Read,
-    path::PathBuf,
+    io::{self, Read},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
@@ -77,6 +78,26 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+// Describe the configured SSH host without credentials. Escape remote filename
+// bytes so Windows cannot interpret a literal #, ?, %, or backslash as URL syntax.
+fn attachment_source(host: &str, path: &str) -> String {
+    use std::fmt::Write;
+    let host = host.rsplit('@').next().unwrap_or(host).replace('%', "%25");
+    let mut url = if host.matches(':').count() > 1 && !host.starts_with('[') {
+        format!("sftp://[{host}]")
+    } else {
+        format!("sftp://{host}")
+    };
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            write!(url, "%{byte:02X}").expect("writing to a string");
+        }
+    }
+    url
 }
 
 fn local_name(path: &str) -> String {
@@ -262,6 +283,7 @@ async fn run(
         tokio::fs::rename(&partial, &target)
             .await
             .map_err(|e| format!("Could not finish local copy: {e}"))?;
+        let source_url = attachment_source(&host, &path);
         let record = Completed {
             filename,
             size: total,
@@ -289,10 +311,16 @@ async fn run(
                 error: None,
             },
         );
-        let open_path = target.to_string_lossy().into_owned();
-        tokio::task::spawn_blocking(move || crate::services::opener::open_path(open_path))
-            .await
-            .map_err(|_| "Could not open the local copy.".to_owned())??;
+        let window = app
+            .get_webview_window("main")
+            .ok_or("The file manager window closed.")?;
+        let local_path = target.clone();
+        tokio::task::spawn_blocking(move || {
+            let owner = window.hwnd().map_err(|e| e.to_string())?;
+            crate::platform::windows::attachment::open(&local_path, &source_url, owner)
+        })
+        .await
+        .map_err(|_| "Could not open the local copy.".to_owned())??;
         staging.retained = true;
         Ok(target)
     }
@@ -463,7 +491,29 @@ pub(crate) fn cleanup(app: &tauri::AppHandle) {
     cleanup_at(&base, SystemTime::now());
 }
 
-fn cleanup_at(base: &std::path::Path, now: SystemTime) {
+// Keep the same exclusive handle from the first byte checked through deletion.
+fn remove_unchanged_copy(path: &Path, record: &Completed) -> io::Result<bool> {
+    let mut file = open_regular_for_removal(path, 0)?;
+    if file.metadata()?.len() != record.size {
+        return Ok(false);
+    }
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    if format!("{:x}", hash.finalize()) != record.sha256 {
+        return Ok(false);
+    }
+    remove_by_handle(&file)?;
+    Ok(true)
+}
+
+fn cleanup_at(base: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(base) else {
         return;
     };
@@ -510,35 +560,7 @@ fn cleanup_at(base: &std::path::Path, now: SystemTime) {
                 continue;
             }
             let path = dir.join(&record.filename);
-            let Ok(metadata) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.len() != record.size
-            {
-                continue;
-            }
-            let Ok(mut file) = fs::File::open(&path) else {
-                continue;
-            };
-            let mut hash = Sha256::new();
-            let mut buffer = [0u8; 65536];
-            loop {
-                match file.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(count) => hash.update(&buffer[..count]),
-                    Err(_) => {
-                        hash = Sha256::new();
-                        break;
-                    }
-                }
-            }
-            if format!("{:x}", hash.finalize()) != record.sha256 {
-                continue;
-            }
-            drop(file);
-            if fs::remove_file(path).is_ok() {
+            if matches!(remove_unchanged_copy(&path, &record), Ok(true)) {
                 let _ = fs::remove_file(marker);
                 let _ = fs::remove_dir(dir);
             }
@@ -557,6 +579,19 @@ fn cleanup_at(base: &std::path::Path, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_origin_preserves_remote_names_without_the_login() {
+        assert_eq!(
+            attachment_source("user@my-alias", "/目录/a #?%\\.txt"),
+            "sftp://my-alias/%E7%9B%AE%E5%BD%95/a%20%23%3F%25%5C.txt"
+        );
+        assert_eq!(
+            attachment_source("user@fe80::1%4", "/a"),
+            "sftp://[fe80::1%254]/a"
+        );
+        assert_eq!(attachment_source("[::1]", "/a"), "sftp://[::1]/a");
+    }
 
     #[test]
     fn download_and_open_reports_only_a_retained_local_copy() {
@@ -681,7 +716,8 @@ mod tests {
         let edited = base.join("22222222-2222-2222-2222-222222222222");
         let partial = base.join("33333333-3333-3333-3333-333333333333");
         let sidecar = base.join("44444444-4444-4444-4444-444444444444");
-        for dir in [&unchanged, &edited, &partial, &sidecar] {
+        let busy = base.join("55555555-5555-5555-5555-555555555555");
+        for dir in [&unchanged, &edited, &partial, &sidecar, &busy] {
             fs::create_dir_all(dir).unwrap();
         }
         let original = b"original";
@@ -691,7 +727,7 @@ mod tests {
             sha256: format!("{:x}", Sha256::digest(original)),
             source: None,
         };
-        for dir in [&unchanged, &edited, &sidecar] {
+        for dir in [&unchanged, &edited, &sidecar, &busy] {
             fs::write(dir.join("file.txt"), original).unwrap();
             fs::write(
                 dir.join("completed.json"),
@@ -702,6 +738,10 @@ mod tests {
         fs::write(edited.join("file.txt"), b"modified").unwrap();
         fs::write(sidecar.join("notes.txt"), b"keep this").unwrap();
         fs::write(partial.join("download.partial"), b"partial").unwrap();
+        let editor = fs::File::options()
+            .write(true)
+            .open(busy.join("file.txt"))
+            .unwrap();
         cleanup_at(
             &base,
             SystemTime::now() + RETENTION + Duration::from_secs(5),
@@ -710,6 +750,14 @@ mod tests {
         assert!(!partial.exists());
         assert_eq!(fs::read(edited.join("file.txt")).unwrap(), b"modified");
         assert_eq!(fs::read(sidecar.join("notes.txt")).unwrap(), b"keep this");
+        assert_eq!(fs::read(busy.join("file.txt")).unwrap(), original);
+        assert!(busy.join("completed.json").is_file());
+        drop(editor);
+        cleanup_at(
+            &base,
+            SystemTime::now() + RETENTION + Duration::from_secs(5),
+        );
+        assert!(!busy.exists());
         fs::remove_dir_all(base).unwrap();
     }
 }

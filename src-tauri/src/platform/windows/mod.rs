@@ -1,4 +1,5 @@
 // Windows-only platform helpers.
+pub(crate) mod attachment;
 pub mod com;
 pub mod console;
 pub mod dragdrop;
