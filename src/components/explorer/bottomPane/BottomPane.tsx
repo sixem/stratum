@@ -117,12 +117,14 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   }, [ready, viewVisit]);
   const selectEntry = selection.setSelection;
   const bottomGallery = useMemo<PreviewGallerySource>(() => ({
+    origin: tabs.activeTabId ? { pane: "bottom", tabId: tabs.activeTabId,
+      tabPath: tabs.activeTab?.path ?? path, folderPath: path, search: tabs.searchValue } : undefined,
     items: dir.entries,
     entryByPath: model.entryByPath,
     onSelectPath: (selectedPath) => {
       if (viewVisit.current) selectEntry([selectedPath], selectedPath);
     },
-  }), [dir.entries, model.entryByPath, selectEntry, viewVisit]);
+  }), [dir.entries, model.entryByPath, selectEntry, viewVisit, tabs.activeTabId, tabs.activeTab?.path, tabs.searchValue, path]);
   const registerPreviewSource = bottomPreview.registerSource;
   const { getSelectionSnapshot } = selection;
   useLayoutEffect(() => {

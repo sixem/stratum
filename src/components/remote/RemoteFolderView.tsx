@@ -5,6 +5,7 @@ import { useSettingsStore } from "@/modules/settings.store";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { useRemoteStatus } from "@/modules/remoteStatus";
+import { clearRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
 import { useRemotePaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
 import { useStatusLabels } from "@/hooks/domain/metadata/useStatusLabels";
 import type { PanePreviewBindings } from "@/hooks/ui/view/useQuickPreview";
@@ -41,6 +42,12 @@ type Props = {
 };
 
 export function RemoteFolderView(props: Props) {
+  const reveal = useGalleryReveal(state => state.remote);
+  useEffect(() => {
+    if (reveal?.tabId === props.tabId && (reveal.hostId !== props.hostId || reveal.tabPath !== props.path)) {
+      clearRemoteGalleryReveal(reveal);
+    }
+  }, [reveal, props.tabId, props.hostId, props.path]);
   const { profile, connection, sessionId, data, loading, cachedOnly, error, refresh, reconnect } = useRemoteListing(props.hostId, props.path, props.refreshVersion);
   const transferLocation = useMemo(() => sessionId !== undefined && data ? ({
     kind: "remote" as const, profileId: props.hostId, sessionId, path: data.path, displayedPath: props.path, refresh,
@@ -92,7 +99,7 @@ export function RemoteFolderView(props: Props) {
   else if (connection?.status === "disconnected") content = <EmptyState title="Disconnected" subtitle={connection.error} actions={[{ label: "Reconnect", onClick: reconnect }]} />;
   else if (error) content = <EmptyState title="Couldn't open folder" subtitle={error} actions={[{ label: "Retry", onClick: refresh }]} />;
   else if (!data) content = <div className="remote-loading" role="status">{connected ? "Loading folder…" : "Connecting…"}</div>;
-  else content = <RemoteEntries {...props} cachedOnly={cachedOnly} directoryPath={data.path} onSelection={setSelected} key={JSON.stringify([props.hostId, data.sessionId, connection?.epoch, props.path])} entries={entries} sessionId={data.sessionId} sessionEpoch={connection?.epoch ?? 0}
+  else content = <RemoteEntries {...props} cachedOnly={cachedOnly} revealReady={!loading && !cachedOnly} directoryPath={data.path} onSelection={setSelected} key={JSON.stringify([props.hostId, data.sessionId, connection?.epoch, props.path])} entries={entries} sessionId={data.sessionId} sessionEpoch={connection?.epoch ?? 0}
     scrollTop={remoteScrollCache.get(scrollKey) ?? props.scrollTop} onScrollTop={top => { remoteScrollCache.set(scrollKey, top, 1); props.onScrollTop?.(top); }} />;
   return <section className="remote-folder" aria-label={`Remote folder ${props.path}`}
     data-remote-host={props.hostId} data-remote-folder-path={data?.path ?? props.path}

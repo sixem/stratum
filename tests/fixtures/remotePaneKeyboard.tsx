@@ -20,6 +20,7 @@ import { TransferStatusItemActions } from "@/components/transfer/TransferStatusI
 import { DropTargetSubmenu } from "@/components/overlay/DropTargetSubmenu";
 import { pasteIntoRemote, pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
 import { useClipboardStore } from "@/modules/clipboardStore";
+import { queueRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
 import { exerciseRemotePlaces } from "./remotePlaces";
 
 type Pane = "main" | "bottom";
@@ -510,6 +511,14 @@ async function run() {
   await waitFor(() => document.querySelectorAll(".remote-entries").length === 2, "Remote entries did not mount");
   await waitFor(() => useRemoteStatus.getState().main?.countLabel && useRemoteStatus.getState().bottom?.countLabel,
     "Remote listings did not load");
+  for (const pane of ["main", "bottom"] as const) {
+    queueRemoteGalleryReveal({ tabId: `${pane}-tab`, hostId: pane, tabPath: displayedPath(pane), path: `/${pane}/beta.txt` });
+    await waitFor(() => !useGalleryReveal.getState().remote, `${pane}: remote gallery reveal did not finish`);
+    await waitFor(() => document.querySelector(`[data-file-pane="${pane}"] [data-remote-path="/${pane}/beta.txt"][aria-selected="true"]`),
+      `${pane}: remote gallery reveal did not select the requested file`);
+    press(crumb(pane), "Escape");
+    await waitFor(() => !selected(pane), `${pane}: remote reveal selection did not clear`);
+  }
   for (const layout of ["default", "full"]) {
     for (const pane of ["main", "bottom"] as const) await exercise(pane, layout);
     await exerciseDrops(layout);

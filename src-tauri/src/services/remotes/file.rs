@@ -90,6 +90,28 @@ pub(super) async fn metadata(wire: &mut Wire, handle: &[u8]) -> Result<(u64, Opt
     Ok((size, attrs.modified))
 }
 
+// Check the path and open handle in one round trip before a copy window.
+pub(super) async fn source_metadata(
+    wire: &mut Wire,
+    path: &str,
+    handle: &[u8],
+) -> Result<(Attrs, Attrs)> {
+    let mut path_payload = Vec::new();
+    put_string(&mut path_payload, path.as_bytes());
+    let mut handle_payload = Vec::new();
+    put_string(&mut handle_payload, handle);
+    let replies = wire
+        .window(
+            &[
+                (Request::Lstat, path_payload),
+                (Request::Fstat, handle_payload),
+            ],
+            Reply::Attrs,
+        )
+        .await?;
+    Ok((Fields(&replies[0]).attrs()?, Fields(&replies[1]).attrs()?))
+}
+
 pub(super) async fn read_window(
     wire: &mut Wire,
     handle: &[u8],
@@ -110,11 +132,11 @@ pub(super) async fn read_window(
                 put_string(&mut payload, handle);
                 payload.extend_from_slice(&(offset + range.start as u64).to_be_bytes());
                 payload.extend_from_slice(&(range.len() as u32).to_be_bytes());
-                payload
+                (Request::Read, payload)
             })
             .collect::<Vec<_>>();
         let replies = wire
-            .window(Request::Read, &requests, Reply::Data)
+            .window(&requests, Reply::Data)
             .await
             .map_err(|e| match e {
                 Error::Eof => Error::Request("The remote file changed during reading.".into()),

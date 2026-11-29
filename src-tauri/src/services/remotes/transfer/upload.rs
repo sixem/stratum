@@ -67,11 +67,10 @@ impl UploadStage {
                                 &(offset + (index * CHUNK) as u64).to_be_bytes(),
                             );
                             put_string(&mut payload, chunk);
-                            payload
+                            (Request::Write, payload)
                         })
                         .collect::<Vec<_>>();
-                    wire.window(Request::Write, &requests, Reply::Status)
-                        .await?;
+                    wire.window(&requests, Reply::Status).await?;
                     Ok(())
                 },
                 60,

@@ -27,6 +27,8 @@ type QuickPreviewStripProps = {
   onRequestThumbs: RequestScopedThumbnails;
   thumbResetKey?: string;
   onSelect: (path: string) => void;
+  onOpenContextMenu: (entry: FileEntry, point: { x: number; y: number; focusFirstItem?: boolean }) => void;
+  contextMenuOpen: boolean;
   stripRef?: MutableRefObject<HTMLDivElement | null>;
 };
 
@@ -67,6 +69,8 @@ export const QuickPreviewStrip = ({
   onRequestThumbs,
   thumbResetKey,
   onSelect,
+  onOpenContextMenu,
+  contextMenuOpen,
   stripRef: externalStripRef,
 }: QuickPreviewStripProps) => {
   const internalStripRef = useRef<HTMLDivElement | null>(null);
@@ -336,7 +340,7 @@ export const QuickPreviewStrip = ({
             <TooltipWrapper
               key={entry.path}
               text={tooltipText}
-              disabled={dragging}
+              disabled={dragging || contextMenuOpen}
               delayMs={FILE_TOOLTIP_DELAY_MS}
             >
               <button
@@ -347,6 +351,18 @@ export const QuickPreviewStrip = ({
                 aria-current={isActive ? "true" : undefined}
                 aria-label={entry.name}
                 onClick={() => handleSelect(entry.path)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenContextMenu(entry, { x: event.clientX, y: event.clientY });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onOpenContextMenu(entry, { x: rect.left, y: rect.bottom, focusFirstItem: true });
+                }}
                 style={{ opacity }}
               >
                 {thumbUrl ? (

@@ -101,47 +101,156 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the disposable SFTP range file and transfer folder"]
-    fn pipelined_copy_on_one_session_preserves_every_byte() {
+    #[ignore = "requires the disposable SFTP transfer folder"]
+    fn pipelined_copies_preserve_every_byte_on_one_or_two_sessions() {
         tauri::async_runtime::block_on(async {
             let host = std::env::var("STRATUM_SFTP_TEST_HOST").unwrap();
-            let source = std::env::var("STRATUM_SFTP_TEST_RANGE").unwrap();
             let folder = std::env::var("STRATUM_SFTP_TEST_FOLDER").unwrap();
+            let local =
+                std::path::PathBuf::from(std::env::var("STRATUM_SFTP_TEST_LOCAL_FOLDER").unwrap());
+            let source = format!("{folder}/copy-window-source.bin");
+            let bytes = (0..super::file::WINDOW_BYTES * 8 + 37)
+                .map(|i| (i % 251) as u8)
+                .collect::<Vec<_>>();
+            std::fs::write(local.join("copy-window-source.bin"), &bytes).unwrap();
             let remotes = super::Remotes::default();
-            let profile = "copy-window";
+            let source_session = remotes
+                .connect("copy-source", &host, &folder, std::sync::Arc::new(|_| {}))
+                .await
+                .unwrap();
+            let destination_session = remotes
+                .connect(
+                    "copy-destination",
+                    &host,
+                    &folder,
+                    std::sync::Arc::new(|_| {}),
+                )
+                .await
+                .unwrap();
+            for (name, profile, id) in [
+                ("same", "copy-source", source_session.session_id),
+                ("other", "copy-destination", destination_session.session_id),
+            ] {
+                let local_destination = local.join(format!("copy-window-{name}"));
+                std::fs::create_dir(&local_destination).unwrap();
+                let destination = format!("{folder}/copy-window-{name}");
+                let mut progress = Vec::new();
+                let target = super::copy_file(
+                    &remotes,
+                    ("copy-source", source_session.session_id),
+                    (profile, id),
+                    &source,
+                    &destination,
+                    &mut || Ok(()),
+                    &mut |done, _| progress.push(done),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    std::fs::read(local_destination.join("copy-window-source.bin")).unwrap(),
+                    bytes
+                );
+                assert_eq!(progress.last().copied(), Some(bytes.len() as u64));
+                assert!(progress.len() >= 10);
+                assert!(progress.windows(2).all(|pair| pair[1] > pair[0]
+                    && pair[1] - pair[0] <= super::file::WINDOW_BYTES as u64));
+                super::remote_remove(&remotes.current(profile, Some(id)).unwrap(), &target, false)
+                    .await
+                    .unwrap();
+                std::fs::remove_dir(local_destination).unwrap();
+            }
+            remotes.disconnect("copy-source").await;
+            remotes.disconnect("copy-destination").await;
+            std::fs::remove_file(local.join("copy-window-source.bin")).unwrap();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires the disposable SFTP transfer folder"]
+    fn copy_cancellation_and_source_changes_clean_up_the_stage() {
+        tauri::async_runtime::block_on(async {
+            use std::{cell::Cell, io::Write};
+            let host = std::env::var("STRATUM_SFTP_TEST_HOST").unwrap();
+            let folder = std::env::var("STRATUM_SFTP_TEST_FOLDER").unwrap();
+            let local =
+                std::path::PathBuf::from(std::env::var("STRATUM_SFTP_TEST_LOCAL_FOLDER").unwrap());
+            let source_path = local.join("copy-check-source.bin");
+            let destination_path = local.join("copy-check-destination");
+            let source = format!("{folder}/copy-check-source.bin");
+            let destination = format!("{folder}/copy-check-destination");
+            std::fs::write(&source_path, vec![7u8; super::file::WINDOW_BYTES * 8 + 1]).unwrap();
+            std::fs::create_dir(&destination_path).unwrap();
+            let remotes = super::Remotes::default();
             let connected = remotes
-                .connect(profile, &host, &folder, std::sync::Arc::new(|_| {}))
+                .connect("copy-check", &host, &folder, std::sync::Arc::new(|_| {}))
                 .await
                 .unwrap();
             let id = connected.session_id;
-            let mut progress = Vec::new();
-            let target = super::copy_file(
+            let done = Cell::new(0u64);
+            let cancelled = super::copy_file(
                 &remotes,
-                (profile, id),
-                (profile, id),
+                ("copy-check", id),
+                ("copy-check", id),
                 &source,
-                &folder,
-                &mut || Ok(()),
-                &mut |done, _| progress.push(done),
+                &destination,
+                &mut || {
+                    if done.get() >= super::file::WINDOW_BYTES as u64 {
+                        Err("Cancelled".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                &mut |value, _| done.set(value),
             )
-            .await
-            .unwrap();
-            let expected = remotes
-                .read_range(profile, id, &source, 0, super::file::MAX_READ)
-                .await
-                .unwrap();
-            assert!(expected.size > super::file::WINDOW_BYTES as u64);
-            assert_eq!(progress.last().copied(), Some(expected.size));
-            let actual = remotes
-                .read_range(profile, id, &target, 0, super::file::MAX_READ)
-                .await
-                .unwrap();
-            assert_eq!(actual.size, expected.size);
-            assert_eq!(actual.bytes, expected.bytes);
-            super::remote_remove(&remotes.current(profile, Some(id)).unwrap(), &target, false)
-                .await
-                .unwrap();
-            remotes.disconnect(profile).await;
+            .await;
+            assert!(cancelled.unwrap_err().contains("Cancelled"));
+            assert_eq!(std::fs::read_dir(&destination_path).unwrap().count(), 0);
+
+            let changed = Cell::new(false);
+            let result = super::copy_file(
+                &remotes,
+                ("copy-check", id),
+                ("copy-check", id),
+                &source,
+                &destination,
+                &mut || Ok(()),
+                &mut |value, _| {
+                    if value > 0 && !changed.replace(true) {
+                        std::fs::OpenOptions::new()
+                            .append(true)
+                            .open(&source_path)
+                            .unwrap()
+                            .write_all(b"changed")
+                            .unwrap();
+                    }
+                },
+            )
+            .await;
+            assert!(changed.get());
+            assert!(result.unwrap_err().contains("source changed"));
+            assert_eq!(std::fs::read_dir(&destination_path).unwrap().count(), 0);
+            let session = remotes.current("copy-check", Some(id)).unwrap();
+            {
+                let mut wire = session.wire.lock().await;
+                let handle = session
+                    .complete(super::file::open_regular(&mut wire, &source), 60)
+                    .await
+                    .unwrap();
+                let missing = format!("{folder}/copy-check-missing.bin");
+                assert!(matches!(
+                    super::file::source_metadata(&mut wire, &missing, &handle).await,
+                    Err(crate::services::remotes::wire::Error::NotFound)
+                ));
+                assert!(session
+                    .complete(super::file::metadata(&mut wire, &handle), 60)
+                    .await
+                    .is_ok());
+                session.complete(wire.close(&handle), 60).await.unwrap();
+            }
+            assert!(remotes.list("copy-check", &folder, Some(id)).await.is_ok());
+            remotes.disconnect("copy-check").await;
+            std::fs::remove_file(source_path).unwrap();
+            std::fs::remove_dir(destination_path).unwrap();
         });
     }
 }
@@ -184,20 +293,19 @@ async fn copy_file(
             progress(0, size);
             loop {
                 checkpoint()?;
-                let attrs = remotes.stat(src.0, src.1, source).await?;
-                if attrs.kind() != 0o100000
-                    || attrs.size != Some(size)
-                    || attrs.modified != initial.modified
-                {
-                    return Err("The remote source changed while copying.".into());
-                }
+                remotes.current(src.0, Some(src.1))?;
                 let count = (size - offset).min(file::WINDOW_BYTES as u64) as usize;
                 let bytes = {
                     let mut wire = reader.wire.lock().await;
-                    if reader
-                        .complete(file::metadata(&mut wire, &handle), 60)
-                        .await?
-                        != (size, initial.modified)
+                    let (path_attrs, handle_attrs) = reader
+                        .complete(file::source_metadata(&mut wire, source, &handle), 60)
+                        .await?;
+                    if path_attrs.kind() != 0o100000
+                        || path_attrs.size != Some(size)
+                        || path_attrs.modified != initial.modified
+                        || handle_attrs.kind() != 0o100000
+                        || handle_attrs.size != Some(size)
+                        || handle_attrs.modified != initial.modified
                     {
                         return Err("The remote source changed while copying.".into());
                     }

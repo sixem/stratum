@@ -9,6 +9,7 @@ import { useFileViewModel } from "@/hooks/ui/view/useFileViewModel";
 import { useNavigationReveal } from "@/hooks/ui/view/useNavigationReveal";
 import { createSessionTab, useSessionStore } from "@/modules/sessionStore";
 import { useSettingsStore } from "@/modules/settings.store";
+import { revealGalleryItem } from "@/modules/galleryReveal";
 import type { FileEntry, IndexedPathMatch } from "@/types";
 
 const wait = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
@@ -123,6 +124,14 @@ async function run() {
   await wait(250);
   const single = api.tabs.activeTabId;
   check(selections.some(item => item.tabId === single && item.paths.join() === results[3].path), "A single file should be selected");
+
+  const tabCount = api.tabs.tabs.length;
+  flushSync(() => revealGalleryItem(results[0].path));
+  await wait(250);
+  check(api.tabs.tabs.length === tabCount && api.tabs.activeTabId === one.id,
+    "Gallery reveal should focus the existing folder tab");
+  check(selections.at(-1)?.paths.join() === results[0].path, "Gallery reveal should select the requested item");
+  check(scrolls.at(-1) === 0, "Gallery reveal should scroll the requested item into view");
 
   chosenPaths = new Set([results[2].path]);
   flushSync(() => root.render(<Fixture />));

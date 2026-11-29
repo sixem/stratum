@@ -37,7 +37,7 @@ export const refreshFileClipboard = async () => {
   return selection;
 };
 
-const writeClipboard = async (publish: () => Promise<void>, errorTitle: string) => {
+const writeClipboard = async (publish: () => Promise<void>, errorTitle: string, aboveOverlays = false) => {
   // A quick Copy followed by Cut must leave Cut as the final Windows operation.
   readGeneration++;
   const write = (pendingWrite ?? Promise.resolve())
@@ -52,6 +52,7 @@ const writeClipboard = async (publish: () => Promise<void>, errorTitle: string) 
       content: toMessage(error, "Windows could not update the clipboard."),
       confirmLabel: "OK",
       cancelLabel: null,
+      aboveOverlays,
     });
     return;
   } finally {
@@ -60,22 +61,23 @@ const writeClipboard = async (publish: () => Promise<void>, errorTitle: string) 
   if (!pendingWrite) await refreshFileClipboard().catch(() => {});
 };
 
-export const writeFileClipboard = async (paths: string[], mode: FileClipboardMode) => {
+export const writeFileClipboard = async (paths: string[], mode: FileClipboardMode, aboveOverlays = false) => {
   if (!paths.length) return;
   await writeClipboard(
     () => setFileClipboard(paths, mode),
     mode === "move" ? "Couldn't cut items" : "Couldn't copy items",
+    aboveOverlays,
   );
 };
 
-export const writeTextClipboard = async (text: string) => {
+export const writeTextClipboard = async (text: string, aboveOverlays = false) => {
   if (!text) return;
-  await writeClipboard(async () => { await setTextClipboard(text); }, "Couldn't copy text");
+  await writeClipboard(async () => { await setTextClipboard(text); }, "Couldn't copy text", aboveOverlays);
 };
 
 // Remote paths are text on the Windows clipboard, never fake local file paths.
 // The sequence binds the in-app selection to that exact clipboard write.
-export async function writeRemoteClipboard(input: Omit<RemoteClipboard, "sequence">, expectedSequence?: number) {
+export async function writeRemoteClipboard(input: Omit<RemoteClipboard, "sequence">, expectedSequence?: number, aboveOverlays = false) {
   if (!input.entries.length && expectedSequence === undefined) return;
   await writeClipboard(async () => {
     const text = input.entries.map(entry => `${input.host}:${entry.path}`).join("\r\n");
@@ -86,7 +88,7 @@ export async function writeRemoteClipboard(input: Omit<RemoteClipboard, "sequenc
     }
     if (!sequence) throw new Error("Windows did not provide a clipboard sequence.");
     useClipboardStore.setState({ remote: { ...input, entries: [...input.entries], sequence }, clipboard: null });
-  }, expectedSequence !== undefined ? "Couldn't update the cut selection" : input.mode === "move" ? "Couldn't cut items" : "Couldn't copy items");
+  }, expectedSequence !== undefined ? "Couldn't update the cut selection" : input.mode === "move" ? "Couldn't cut items" : "Couldn't copy items", aboveOverlays);
 }
 
 export async function readRemoteClipboard() {

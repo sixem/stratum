@@ -1,4 +1,6 @@
-import { applyRemoteChange } from "@/modules/remoteTabs";
+import { applyRemoteChange, openRemoteTab } from "@/modules/remoteTabs";
+import { clearGalleryReveal, queueRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
+import { setBottomPaneActive } from "@/modules/bottomPaneStore";
 import { navigateRemoteTab } from "@/lib/remoteNavigation";
 // Orchestrates tab state, view settings, and navigation flows.
 import { useCallback, useLayoutEffect, useMemo } from "react";
@@ -45,6 +47,7 @@ export const useTabSession = ({
   keepFilterOnNavigation,
 }: TabSessionOptions) => {
   const pane = useStore === useBottomSessionStore ? "bottom" : "main";
+  const galleryReveal = useGalleryReveal(state => state.request?.pane === pane ? state.request : null);
   const defaultViewMode = useSettingsStore(resolveDefaultViewMode);
   const recentJumpsLimit = useSettingsStore((state) => state.sidebarRecentLimit);
   const newTabSort = useSettingsStore((state) => state.newTabSort);
@@ -316,6 +319,46 @@ export const useTabSession = ({
     (path: string) => openInNewTab(path, { background: true }),
     [openInNewTab],
   );
+
+  useLayoutEffect(() => {
+    if (!galleryReveal) return;
+    clearGalleryReveal(galleryReveal);
+    const session = useStore.getState();
+    const candidate = session.tabs.find(tab => tab.id === galleryReveal.tabId);
+    const tab = candidate && (galleryReveal.hostId
+      ? candidate.kind === "remote" && candidate.remote.hostId === galleryReveal.hostId && candidate.remote.path === galleryReveal.tabPath
+      : candidate.kind === "folder" && folderPathKey(candidate.path) === folderPathKey(galleryReveal.tabPath ?? ""))
+      ? candidate : undefined;
+
+    if (session.activeTabId && session.activeTabId !== tab?.id) {
+      const root = document.querySelector<HTMLElement>(`[data-file-pane="${pane}"]`);
+      const viewport = root?.querySelector<HTMLElement>(".list-body, .thumb-viewport");
+      if (viewport) session.setTabScrollTop(session.activeTabId, viewport.scrollTop);
+    }
+
+    if (galleryReveal.hostId) {
+      const tabId = tab?.kind === "remote" ? tab.id : openRemoteTab(galleryReveal.hostId, galleryReveal.folder, pane);
+      const tabPath = tab?.kind === "remote" ? tab.remote.path : galleryReveal.folder;
+      queueRemoteGalleryReveal({ tabId, hostId: galleryReveal.hostId, tabPath, path: galleryReveal.path });
+      const current = useStore.getState();
+      current.setTabs(tabs => tabs.map(item => item.id === tabId && item.kind === "remote"
+        ? { ...item, search: galleryReveal.keepSearch && item.search === galleryReveal.expectedSearch ? item.search : "",
+          refreshVersion: (item.refreshVersion ?? 0) + 1 } : item));
+      current.setActiveTabId(tabId);
+    } else if (tab?.kind === "folder") {
+      const search = galleryReveal.keepSearch && tab.search === galleryReveal.expectedSearch ? tab.search : "";
+      session.setTabSearch(tab.id, search);
+      session.setActiveTabId(tab.id);
+      performNavigation(tab.path, { sort: tab.sort, search }, "switch", tab.id,
+        { revealPath: [galleryReveal.path] });
+    } else {
+      openInNewTab(galleryReveal.folder, { revealPath: [galleryReveal.path] });
+    }
+    requestAnimationFrame(() => {
+      setBottomPaneActive(pane === "bottom");
+      document.querySelector<HTMLElement>(`[data-file-pane="${pane}"]`)?.focus({ preventScroll: true });
+    });
+  }, [galleryReveal, openInNewTab, pane, performNavigation, useStore]);
 
   const getActiveHistoryPaths = useCallback((direction: TabHistoryDirection) => (
     activeTab?.kind === "remote" ? activeTab.remoteHistory?.[direction].slice().reverse() ?? [] : activeTabId ? getHistoryPaths(activeTabId, direction) : []

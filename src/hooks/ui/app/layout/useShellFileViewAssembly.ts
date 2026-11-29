@@ -202,6 +202,7 @@ export const useShellFileViewAssembly = ({
       previewMeta: interactionModel.previewMeta,
       galleryItems: interactionModel.previewGallery?.items ?? EMPTY_GALLERY,
       remotePreview: interactionModel.previewGallery?.remote,
+      galleryOrigin: interactionModel.previewGallery?.origin,
       entryMeta: interactionModel.previewGallery?.remote ? interactionModel.previewGallery.entryByPath : fileManager.entryMeta,
       thumbnailsEnabled: settings.thumbnailsEnabled,
       requestMeta: interactionModel.previewGallery?.remote ? async () => [] : fileManager.requestEntryMeta,

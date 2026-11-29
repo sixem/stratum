@@ -55,8 +55,8 @@ function RemoteProperties({ item, host }: { item: RemoteItem; host: string }) {
   </>;
 }
 
-export function showRemoteProperties(item: RemoteItem) {
+export function showRemoteProperties(item: RemoteItem, aboveOverlays = false) {
   const profile = useRemoteHosts.getState().profiles.find(host => host.id === item.profileId);
-  usePromptStore.getState().showPrompt({ title: "Remote properties", confirmLabel: "Close", cancelLabel: null, queued: true,
+  usePromptStore.getState().showPrompt({ title: "Remote properties", confirmLabel: "Close", cancelLabel: null, queued: true, aboveOverlays,
     content: <RemoteProperties key={JSON.stringify(item)} item={item} host={profile?.destination ?? "Unavailable"} /> });
 }

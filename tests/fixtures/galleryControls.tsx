@@ -16,7 +16,13 @@ const press = (target: Element, key: string, options: KeyboardEventInit = {}) =>
 
 async function run() {
   const videoData = "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHyEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uElTDZ1OsggEjTbuMU6uEHFO7a1OsggHc7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDBXQYxMYXZmNjEuNy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxEGyF6eG0JucgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JCwgWS6gTKagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAwc3PWY8CLY8WIxEGyF6eG0JtnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1tOeBAKOvgQAAgJADAJ0BKmQAMgAARwiFhYiZhIgCAgAGRiMUSrzTWdOnTp06dN8A/v+rUIAcU7trkbuPs4EAt4r3gQHxggGj8IED";
-  mockIPC(command => command === "create_preview_grant" ? "gallery-test" : null);
+  const copied: string[] = [];
+  mockIPC((command, args) => {
+    if (command === "create_preview_grant") return "gallery-test";
+    if (command === "set_clipboard_text") { copied.push(String(args.text)); return; }
+    if (command === "get_file_clipboard") return { paths: [], mode: "copy", sequence: 1 };
+    return null;
+  });
   window.__TAURI_INTERNALS__.convertFileSrc = () => videoData;
   Object.defineProperty(document, "hasFocus", { value: () => true });
   localStorage.setItem("stratum.preview.volume", "0.45");
@@ -72,6 +78,33 @@ async function run() {
   const thumbnails = [...strip.querySelectorAll<HTMLElement>("[data-preview-index]")];
   check(thumbnails.some(item => item.dataset.previewIndex === "10") && thumbnails.some(item => item.dataset.previewIndex === "12"),
     "Expected thumbnails were not rendered");
+  const menuTarget = thumbnails.find(item => item.dataset.previewIndex === "10")!;
+  const selectionBeforeMenu = selected;
+  flushSync(() => menuTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 800, clientY: 300 })));
+  const menu = document.querySelector<HTMLElement>('.quick-preview .context-menu[data-open="true"]');
+  check(menu && menu.textContent?.includes("Reveal in Stratum") && menu.textContent?.includes("Show in File Explorer"),
+    "Local gallery actions should open on right-click");
+  check(selected === selectionBeforeMenu, "Opening the menu should not change the active preview");
+  const copyText = [...menu.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Copy as text"));
+  check(copyText, "Copy as text submenu missing");
+  flushSync(() => copyText.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
+  check(document.querySelector('.quick-preview .context-menu[data-open="true"]'), "Pointer press closed the menu before activation");
+  flushSync(() => copyText.click());
+  const copyPath = [...menu.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Full path"));
+  check(copyPath, "Full path action missing");
+  flushSync(() => copyPath.click());
+  await wait();
+  check(copied.at(-1) === items[10].path, "Gallery menu must target the right-clicked item");
+  check(!document.querySelector('.quick-preview .context-menu[data-open="true"]'), "Gallery menu did not close after the action");
+  flushSync(() => menuTarget.focus());
+  press(menuTarget, "ContextMenu");
+  const keyboardMenu = document.querySelector<HTMLElement>('.quick-preview .context-menu[data-open="true"]');
+  check(keyboardMenu, "Keyboard context menu did not open");
+  const previousSelection = selected;
+  press(document.activeElement!, "ArrowDown");
+  check(selected === previousSelection, "Menu arrows should not navigate the gallery");
+  press(document.activeElement!, "Escape");
+  check(!document.querySelector('.quick-preview .context-menu[data-open="true"]'), "Escape did not dismiss the menu");
   for (const item of thumbnails) {
     const top = (Number(item.dataset.previewIndex) - 10) * 72 + 4;
     item.getBoundingClientRect = () => ({ top, bottom: top + 64 } as DOMRect);

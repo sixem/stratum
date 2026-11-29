@@ -203,20 +203,19 @@ impl Wire {
     // Drain ordinary request errors too, so the next caller sees its own frame.
     pub async fn window(
         &mut self,
-        kind: Request,
-        payloads: &[Vec<u8>],
+        requests: &[(Request, Vec<u8>)],
         expected: Reply,
     ) -> Result<Vec<Vec<u8>>> {
-        if payloads.len() > MAX_IN_FLIGHT {
+        if requests.len() > MAX_IN_FLIGHT {
             return Err(Error::Request("SFTP window is too large.".into()));
         }
         let first = self.seq.wrapping_add(1);
-        for payload in payloads {
+        for (kind, payload) in requests {
             self.seq = self.seq.wrapping_add(1);
-            self.send(kind as u8, self.seq, payload).await?;
+            self.send(*kind as u8, self.seq, payload).await?;
         }
-        let mut replies: Vec<Option<Result<Vec<u8>>>> = (0..payloads.len()).map(|_| None).collect();
-        for _ in payloads {
+        let mut replies: Vec<Option<Result<Vec<u8>>>> = (0..requests.len()).map(|_| None).collect();
+        for _ in requests {
             let reply = self.receive().await?;
             let index =
                 u32::from_be_bytes(reply[1..5].try_into().unwrap()).wrapping_sub(first) as usize;

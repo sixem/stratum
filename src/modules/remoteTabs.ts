@@ -16,6 +16,7 @@ export function openRemoteTab(hostId: string, path: string, pane: LinkedPane) {
   tabs.splice(position, 0, tab);
   store.updateSession({ tabs, activeTabId: tab.id });
   setBottomPaneActive(pane === "bottom");
+  return tab.id;
 }
 
 export function updateRemoteTab(pane: LinkedPane, id: string, change: (tab: RemoteTab) => RemoteTab) {

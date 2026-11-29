@@ -137,6 +137,9 @@ export const useShellViewInteractions = ({
   // when a background reload replaces the files shown in the pane.
   const currentMainGallery = useRef<PreviewGallerySource | null>(null);
   const mainGallery = useMemo<PreviewGallerySource>(() => ({
+    origin: tabSession.activeTabId ? { pane: "main", tabId: tabSession.activeTabId,
+      tabPath: tabSession.activeTab?.path ?? resolvedView.viewPath, folderPath: resolvedView.viewPath,
+      search: tabSession.searchValue } : undefined,
     items: dataPipeline.sortedEntries,
     entryByPath: viewModel.entryByPath,
     onSelectPath: (path) => {
@@ -144,7 +147,8 @@ export const useShellViewInteractions = ({
         setSelection([path], path);
       }
     },
-  }), [dataPipeline.sortedEntries, setSelection, viewModel.entryByPath, viewVisit]);
+  }), [dataPipeline.sortedEntries, setSelection, viewModel.entryByPath, viewVisit,
+    tabSession.activeTabId, tabSession.activeTab?.path, tabSession.searchValue, resolvedView.viewPath]);
   const registerMainPreview = mainPreview.registerSource;
   const mainRef = viewState.mainRef;
   const mainLoading = resolvedView.viewLoading;

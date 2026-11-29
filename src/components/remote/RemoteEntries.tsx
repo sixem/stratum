@@ -36,6 +36,7 @@ import type { ContextMenuItem } from "@/types";
 import { useRemoteOperations } from "./useRemoteOperations";
 import { moveRemoteEntries } from "./remoteMove";
 import { useClipboardStore, writeRemoteClipboard } from "@/modules/clipboardStore";
+import { clearRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 import { usePlacesStore } from "@/modules/placesStore";
 import { pasteIntoRemote } from "@/modules/remoteClipboard";
@@ -51,6 +52,7 @@ type Props = {
   hostId: string; sessionId: number; viewMode: ViewMode; sort: SortState;
   sessionEpoch: number;
   cachedOnly: boolean;
+  revealReady: boolean;
   tabId: string;
   directoryPath: string;
   onSelection: (selected: Set<string>) => void;
@@ -147,8 +149,9 @@ export function RemoteEntries(props: Props) {
   useLayoutEffect(() => { onSelection(selection.selected); }, [onSelection, selection.selected]);
   const gallery = useMemo<PreviewGallerySource>(() => ({
     remote: { profileId: hostId, sessionId }, items: entries.filter(entry => !entry.isSymlink), entryByPath,
+    origin: { pane: props.pane, tabId: props.tabId, tabPath: props.path, folderPath: props.directoryPath, search: props.search },
     onSelectPath: path => selection.setSelection([path], path),
-  }), [hostId, sessionId, entries, entryByPath, selection.setSelection]);
+  }), [hostId, sessionId, entries, entryByPath, selection.setSelection, props.pane, props.tabId, props.path, props.directoryPath, props.search]);
   const register = props.preview.registerSource;
   const getSelectionSnapshot = selection.getSelectionSnapshot;
   useLayoutEffect(() => {
@@ -164,6 +167,17 @@ export function RemoteEntries(props: Props) {
 
   const columns = useRef(1);
   const { scrollRequest, requestScrollToIndex } = useScrollRequest();
+  const reveal = useGalleryReveal(state => state.remote);
+  useLayoutEffect(() => {
+    if (!reveal || reveal.tabId !== props.tabId || reveal.hostId !== hostId || !props.revealReady) return;
+    if (reveal.tabPath !== path) { clearRemoteGalleryReveal(reveal); return; }
+    const index = paths.indexOf(reveal.path);
+    clearRemoteGalleryReveal(reveal);
+    if (index < 0 || !entryByPath.has(reveal.path)) return;
+    selection.setSelection([reveal.path], reveal.path);
+    requestScrollToIndex(index, undefined, props.viewMode === "list" ? "center" : "nearest");
+  }, [reveal, props.tabId, props.revealReady, props.viewMode, hostId, path, paths, entryByPath,
+    selection.setSelection, requestScrollToIndex]);
   const handleTypeahead = useTypeaheadSelection({
     items,
     resetKeys: [key, props.search, props.viewMode],

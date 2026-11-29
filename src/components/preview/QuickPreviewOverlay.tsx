@@ -3,6 +3,8 @@ import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { PREVIEW_STRIP_OPEN_KEY } from "@/constants/settings";
 import { getFileKind, getPathName, isEditableElement, isPreviewableEntry } from "@/lib";
 import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, ThumbnailLookup } from "@/types";
+import type { GalleryOrigin } from "@/lib/galleryReveal";
+import { ContextMenu } from "@/components/overlay/ContextMenu";
 import { useSettingsStore } from "@/modules";
 import { QuickPreviewFooter } from "./QuickPreviewFooter";
 import { QuickPreviewStrip } from "./QuickPreviewStrip";
@@ -13,6 +15,7 @@ import { PreviewStage } from "./PreviewStage";
 import { useQuickPreviewInput } from "./useQuickPreviewInput";
 import { useQuickPreviewMedia } from "./useQuickPreviewMedia";
 import { createPreviewPositionLookup } from "./previewPosition";
+import { useGalleryContextMenu } from "./useGalleryContextMenu";
 
 const readPreviewStripOpen = () => {
   try {
@@ -26,6 +29,7 @@ export type QuickPreviewOverlayProps = {
   open: boolean;
   path: string | null;
   remote?: { profileId: string; sessionId: number };
+  origin?: GalleryOrigin;
   meta?: EntryMeta | null;
   items: FileEntry[];
   entryMeta: EntryMetaLookup;
@@ -48,6 +52,7 @@ const QuickPreviewOverlayContent = ({
   open,
   path,
   remote,
+  origin,
   meta,
   items,
   entryMeta,
@@ -73,6 +78,7 @@ const QuickPreviewOverlayContent = ({
     () => items.filter((entry) => isPreviewableEntry(entry, includeAudio)),
     [includeAudio, items],
   );
+  const menu = useGalleryContextMenu({ items: previewItems, remote, origin, closePreview: onClose });
   const getPreviewPosition = useMemo(() => createPreviewPositionLookup(previewItems), [previewItems]);
   const activePreviewIndex = useMemo(() => getPreviewPosition(path), [getPreviewPosition, path]);
 
@@ -157,6 +163,7 @@ const QuickPreviewOverlayContent = ({
       aria-label={preview.label}
       tabIndex={-1}
       onPointerDownCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest(".context-menu")) return;
         if (event.button === 0 && event.currentTarget !== document.activeElement) {
           event.currentTarget.focus({ preventScroll: true });
         }
@@ -168,6 +175,11 @@ const QuickPreviewOverlayContent = ({
         }
       }}
       onKeyDown={(event) => {
+        if (event.target instanceof Element && event.target.closest(".context-menu")) {
+          if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); menu.close(); }
+          event.stopPropagation();
+          return;
+        }
         if (
           playable && !event.defaultPrevented && event.key.toLowerCase() === "m" && !event.altKey && !event.ctrlKey && !event.metaKey &&
           !event.nativeEvent.isComposing &&
@@ -268,10 +280,14 @@ const QuickPreviewOverlayContent = ({
             onRequestThumbs={onRequestThumbs}
             thumbResetKey={thumbResetKey}
             onSelect={onSelectPreview}
+            onOpenContextMenu={menu.openAt}
+            contextMenuOpen={menu.open}
             stripRef={stripRef}
           />
         ) : null}
       </div>
+      <ContextMenu open={menu.open} x={menu.x} y={menu.y} items={menu.items} onClose={menu.close}
+        focusFirstItem={menu.focusFirstItem} scrollContainer={stripRef} />
       <PreviewControls
         open={open}
         visible={playable}

@@ -30,6 +30,7 @@ const fixtures = {
   remoteThumbnailScheduling: "SFTP previews prioritize visible items and share requests safely",
   galleryFit: "gallery fits images and videos before revealing them and supports manual zoom",
   galleryControls: "gallery timeline focus, navigation and persistent mute work together",
+  galleryRemoteReveal: "remote gallery actions reveal the correct item in an existing pane tab",
   indexedReveal: "indexed results reveal selected files in foreground and background tabs",
   startupWindow: "window startup restores size before showing and search focus stays accurate",
   settingsPills: "settings choice groups use available space without wrapping or losing alignment",
