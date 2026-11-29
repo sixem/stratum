@@ -2,10 +2,9 @@
 // The planner walks the same manifest shape that execution uses so conflict
 // detection stays aligned with Windows reparse-point handling.
 use super::common::{
-    destination_kind, entry_kind_for_transfer_kind, normalize_path_key, path_is_same_or_within,
-    EntryKind,
+    destination_kind, entry_kind_for_transfer_kind, normalize_path_key, EntryKind,
 };
-use super::manifest::{build_copy_destination, build_manifest_root, validate_destination};
+use super::manifest::{build_copy_manifest, validate_destination};
 use crate::domain::filesystem::{CopyConflict, CopyConflictKind, CopyPlan};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,14 +61,7 @@ pub fn plan_copy_entries(paths: Vec<String>, destination: String) -> Result<Copy
         }
 
         let source = PathBuf::from(trimmed);
-        let destination = build_copy_destination(&source, &target_path)
-            .ok_or_else(|| "Unable to resolve source name".to_string())?;
-        let manifest = build_manifest_root(&source, &destination, &mut None)?;
-        if manifest.kind.is_traversable_directory()
-            && path_is_same_or_within(&manifest.destination, &manifest.source)
-        {
-            return Err("Destination is inside source".to_string());
-        }
+        let manifest = build_copy_manifest(&source, &target_path, &mut None)?;
 
         plan.work.add(manifest.file_count, manifest.byte_count);
         for entry in manifest.entries {

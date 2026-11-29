@@ -112,11 +112,12 @@ impl OverwriteVersion {
     }
 
     // On Windows the verified handle owns the rename and excludes writers until it finishes.
-    pub(super) fn move_to_backup(
+    pub(super) fn move_to_backup<T>(
         &self,
         path: &Path,
         backup: &Path,
-    ) -> io::Result<super::common::TransferEntryKind> {
+        before_rename: impl FnOnce(crate::domain::filesystem::EntryIdentity) -> io::Result<T>,
+    ) -> io::Result<(super::common::TransferEntryKind, T)> {
         #[cfg(windows)]
         {
             let file = open_target(path, true)?;
@@ -125,8 +126,11 @@ impl OverwriteVersion {
                 return Err(changed(path));
             }
             let kind = super::common::transfer_entry_kind(path, &meta);
+            let record = before_rename(crate::domain::filesystem::EntryIdentity::from_parts(
+                crate::domain::filesystem::file_identity::file_id(&file)?,
+            ))?;
             crate::domain::filesystem::file_identity::rename_pinned_file(&file, backup)?;
-            Ok(kind)
+            Ok((kind, record))
         }
         #[cfg(unix)]
         {
@@ -137,6 +141,10 @@ impl OverwriteVersion {
                 return Err(changed(path));
             }
             let kind = super::common::transfer_entry_kind(path, &before);
+            let record = before_rename(crate::domain::filesystem::EntryIdentity::from_parts((
+                before.dev(),
+                before.ino().into(),
+            )))?;
             rename_new(path, backup)?;
             // A rename updates ctime. Check the identity and data timestamps of the staged item.
             let data =
@@ -151,7 +159,7 @@ impl OverwriteVersion {
                 })?;
                 return Err(changed(path));
             }
-            Ok(kind)
+            Ok((kind, record))
         }
     }
 }

@@ -5,6 +5,7 @@ import type { TransferJob } from "@/modules/transferStore.types";
 import type { TransferDestination } from "@/types";
 import { TransferStatusItem } from "./TransferStatusItem";
 import { RecoveryDetails } from "./RecoveryDetails";
+import { OverwriteRecovery } from "./OverwriteRecovery";
 import { WebhookFailures } from "./WebhookFailures";
 import { sortWorkListJobs } from "./transferStatusView";
 
@@ -19,6 +20,7 @@ export const TransferStatusList = ({ jobs, onOpenDestination }: TransferStatusLi
 
   return (
     <div className="toolbar-popover-list transfer-list" role="list" data-window-drag-ignore="true">
+      <OverwriteRecovery />
       <RecoveryDetails />
       <WebhookFailures />
       {orderedJobs.map((job) => (

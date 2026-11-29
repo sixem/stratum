@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod folders;
+
 struct Fixture {
     root: PathBuf,
     source: PathBuf,
@@ -449,6 +451,77 @@ fn each_source_needs_its_own_overwrite_or_skip_at_the_same_destination() {
 }
 
 #[test]
+fn reviewed_drag_batch_keeps_superseded_move_sources_and_rechecks_the_winner() {
+    for (mode, edited) in [
+        (TransferMode::Copy, false),
+        (TransferMode::Move, false),
+        (TransferMode::Move, true),
+    ] {
+        let f = Fixture::new();
+        let other = f.root.join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(&f.destination, b"before").unwrap();
+        let name =
+            if matches!(mode, TransferMode::Move) && !edited && f.target.join("Item").exists() {
+                "Item"
+            } else {
+                "item"
+            };
+        let winner = other.join(name);
+        fs::write(&f.source, b"first").unwrap();
+        fs::write(&winner, b"second").unwrap();
+        let reviewed = OverwriteVersion::read(&f.destination).unwrap();
+        let sources = [&f.source, &winner];
+        let reviews = sources
+            .iter()
+            .map(|&source| {
+                (
+                    source.clone(),
+                    ReviewedDestination {
+                        destination_path: f.target.join(source.file_name().unwrap()),
+                        destination_version: reviewed.clone(),
+                    },
+                )
+            })
+            .collect();
+        if edited {
+            fs::write(&f.destination, b"editor saved afterwards").unwrap();
+        }
+        let report = transfer_entries(
+            sources
+                .iter()
+                .map(|p| p.to_str().unwrap().to_owned())
+                .collect(),
+            f.target.to_str().unwrap().into(),
+            Some(TransferOptions {
+                mode: Some(mode),
+                reviewed_overwrites: Some(reviews),
+                ..Default::default()
+            }),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.failures.len(), usize::from(edited));
+        assert_eq!(report.moved + report.copied, usize::from(!edited));
+        assert_eq!(fs::read(&f.source).unwrap(), b"first");
+        assert_eq!(
+            winner.exists(),
+            edited || matches!(mode, TransferMode::Copy)
+        );
+        assert_eq!(
+            fs::read(&f.destination).unwrap(),
+            if edited {
+                &b"editor saved afterwards"[..]
+            } else {
+                b"second"
+            }
+        );
+    }
+}
+
+#[test]
 fn drop_overwrite_is_bound_to_the_incoming_source() {
     let f = Fixture::new();
     let other = f.root.join("other");
@@ -673,7 +746,11 @@ fn successful_copy_replaces_file_with_directory_and_directory_with_file() {
     assert_eq!(report.copied, 1);
     assert!(report.failures.is_empty());
     assert_eq!(fs::read(&f.destination).unwrap(), b"new file");
-    f.assert_no_stage();
+    assert_eq!(report.folder_backups, [f.target.join("item (backup)")]);
+    assert_eq!(
+        fs::read(report.folder_backups[0].join("child")).unwrap(),
+        b"new tree"
+    );
 }
 
 #[test]
@@ -714,12 +791,33 @@ fn failed_directory_publication_restores_original_tree() {
     let f = Fixture::new();
     fs::create_dir(&f.destination).unwrap();
     fs::write(f.destination.join("keep"), b"original").unwrap();
-    let mut stage = TransferStage::new(&f.destination).unwrap();
-    let missing = stage.payload().unwrap();
+    let journal = super::OverwriteJournal::for_test();
+    let mut stage = TransferStage::new(
+        &journal,
+        &f.source,
+        super::super::common::TransferEntryKind::File,
+        &f.destination,
+    )
+    .unwrap();
+    let incoming = stage.payload().unwrap();
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        fs::write(&incoming, b"incoming").unwrap();
+        // The intent can verify this file, but its publication rename must fail.
+        fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&incoming)
+            .unwrap()
+    };
     let approved = OverwriteVersion::read(&f.destination).unwrap();
     assert!(stage
-        .publish(&missing, &f.destination, Some(&approved), &mut Vec::new())
+        .publish(&incoming, Some(&approved), &mut Vec::new(), &mut Vec::new())
         .is_err());
+    #[cfg(windows)]
+    drop(lock);
     drop(stage);
     assert_eq!(fs::read(f.destination.join("keep")).unwrap(), b"original");
     f.assert_no_stage();
@@ -994,5 +1092,6 @@ fn replaced_directory_cleanup_leaves_junction_target_alone() {
     assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(fs::read(external.join("keep")).unwrap(), b"junction target");
     assert_eq!(fs::read(&f.destination).unwrap(), b"replacement");
-    f.assert_no_stage();
+    assert_eq!(report.folder_backups.len(), 1);
+    assert!(fs::symlink_metadata(report.folder_backups[0].join("link")).is_ok());
 }

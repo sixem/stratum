@@ -18,6 +18,21 @@ async function loadFileManagerModules(t) {
   return server;
 }
 
+test("a folder replacement shows its recovery path alongside any transfer failures", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { showTransferResult } = await server.ssrLoadModule("/src/hooks/domain/filesystem/runDropTransfer.ts");
+  const prompts = [];
+  const store = { showPrompt: prompt => prompts.push(prompt) };
+  const backup = "C:\\to\\item (backup 2)";
+  showTransferResult(store, "Copy", { failures: [] });
+  showTransferResult(store, "Copy", { failures: [], folderBackups: [backup] });
+  showTransferResult(store, "Move", { failures: ["The next item was locked"], folderBackups: [backup] });
+  assert.deepEqual(prompts.map(({ title, content }) => [title, content]), [
+    ["Copy completed", `Original folder kept at\n${backup}`],
+    ["Move completed with issues", `The next item was locked\n\nOriginal folder kept at\n${backup}`],
+  ]);
+});
+
 test("paste reviews each incoming file and submits its decision and progress estimate to Work", async (t) => {
   const server = await loadFileManagerModules(t);
   const { useFileManagerCopy } = await server.ssrLoadModule("/src/hooks/domain/filesystem/fileManagerCopy.ts");
@@ -128,4 +143,80 @@ test("drops compare ambiguous parents once and keep distinct case-sensitive dest
   assert.equal(await resolveDropTransferConflicts(plan, prompts), null);
   assert.equal(comparisons, 2);
   assert.equal(planDropTransfer([to + "\\already.txt"], to), null);
+});
+
+test("Overwrite all submits only the winning drag source and counts superseded items as skipped", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const { runDropTransfer } = await server.ssrLoadModule("/src/hooks/domain/filesystem/runDropTransfer.ts");
+  const folder = "D:\\to", target = folder + "\\report.txt";
+  const sources = ["C:\\one\\report.txt", "C:\\one\\keep.txt", "C:\\two\\report.txt"];
+  let submitted, recorded, prompts = 0;
+  for (const mode of ["copy", "move"]) {
+    mockIPC((command, args) => {
+      if (command === "inspect_overwrite_targets") return { [target]: "reviewed version" };
+      assert.equal(command, "transfer_entries");
+      submitted = args;
+      return { copied: mode === "copy" ? 2 : 0, moved: mode === "move" ? 2 : 0, skipped: 0, failures: [], movedEntries: [] };
+    });
+    const store = { showPrompt(prompt) {
+      prompts++;
+      assert.match(prompt.content, /last approved item/);
+      prompt.actions.find(action => action.label === "Overwrite all").onClick();
+    } };
+    const plan = await resolveDropTransferConflicts(planDropTransfer(sources, folder, mode), store);
+    const transferStore = {
+      registerTransferJob: () => ({ id: "drop", finish() {} }), updateTransferLabel() {},
+      recordTransferJobOutcome: (_id, outcome) => { recorded = outcome; },
+    };
+    await runDropTransfer({ plan, promptStore: store, transferStore, currentPathKey: "" });
+    assert.deepEqual(submitted.paths, sources.slice(1));
+    assert.equal(submitted.options.skippedByPrompt, 1);
+    assert.deepEqual(submitted.options.reviewedOverwrites, {
+      [sources[2]]: { destinationPath: target, destinationVersion: "reviewed version" },
+    });
+    assert.equal(recorded.skipped, 1);
+    assert.equal(recorded.failures, 0);
+  }
+  assert.equal(prompts, 2);
+});
+
+test("duplicates targeting a free name can be skipped, approved or cancelled before transfer", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const folder = "C:\\new", sources = ["C:\\one\\a", "C:\\two\\a", "C:\\three\\a"];
+  const plan = planDropTransfer(sources, folder, "move");
+  mockIPC(command => { assert.equal(command, "inspect_overwrite_targets"); return {}; });
+  for (const newFolder of [true, false]) {
+    for (const [answer, winner] of [["Overwrite all", 2], ["Skip all", 0], ["Cancel", null]]) {
+      let count = 0;
+      const resolved = await resolveDropTransferConflicts(plan, { showPrompt(prompt) {
+        count++;
+        if (answer === "Cancel") prompt.onCancel();
+        else prompt.actions.find(action => action.label === answer).onClick();
+      } }, newFolder);
+      assert.equal(count, 1);
+      if (winner === null) { assert.equal(resolved, null); continue; }
+      assert.deepEqual(resolved.items.map(item => item.candidate.path), [sources[winner]]);
+      assert.deepEqual(resolved.reviewedOverwrites, {});
+      assert.equal(resolved.skippedByPrompt, 2);
+    }
+  }
+});
+
+test("case-only drag names follow their destination folder's comparisons", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const folder = "C:\\to", sources = ["C:\\one\\Report", "C:\\two\\report"];
+  for (const sensitive of [false, true]) {
+    mockIPC((command, args) => {
+      assert.equal(command, "equivalent_drop_names");
+      assert.deepEqual(args, { directory: folder, names: ["Report", "report"] });
+      return sensitive ? {} : { report: "Report" };
+    });
+    const plan = await resolveDropTransferConflicts(planDropTransfer(sources, folder, "move"), {
+      showPrompt(prompt) { assert.equal(sensitive, false); prompt.onConfirm(); },
+    }, true);
+    assert.deepEqual(plan.items.map(item => item.candidate.path), sensitive ? sources : [sources[1]]);
+  }
 });

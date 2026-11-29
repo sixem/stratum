@@ -6,8 +6,8 @@ use crate::domain::filesystem::{
     TransferProgressUpdate,
 };
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::ffi::OsStrExt;
@@ -144,22 +144,17 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     }
 }
 
-pub(crate) fn path_is_same_or_within(path: &Path, root: &Path) -> bool {
-    let Some(extra) = path
-        .components()
-        .count()
-        .checked_sub(root.components().count())
-    else {
-        return false;
-    };
-    path.ancestors()
-        .nth(extra)
-        .is_some_and(|ancestor| same_path(ancestor, root))
+pub(super) fn same_directory(left: &Path, right: &Path) -> io::Result<bool> {
+    if left == right {
+        return Ok(true);
+    }
+    let identify = super::super::file_identity::resolved_id;
+    Ok(identify(left)? == identify(right)?)
 }
 
 pub(crate) fn is_same_directory_copy(src: &Path, destination_dir: &Path) -> bool {
     match src.parent() {
-        Some(parent) => same_path(parent, destination_dir),
+        Some(parent) => same_directory(parent, destination_dir).unwrap_or(false),
         None => false,
     }
 }
@@ -245,6 +240,15 @@ pub(crate) fn inspect_path(path: &Path) -> Result<PathInspection, String> {
     let metadata = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
     let kind = transfer_entry_kind(path, &metadata);
     Ok(PathInspection { metadata, kind })
+}
+
+// Only a missing directory entry is a free destination.
+pub(super) fn existing_entry_kind(path: &Path) -> io::Result<Option<TransferEntryKind>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(transfer_entry_kind(path, &metadata))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn entry_kind_for_transfer_kind(kind: TransferEntryKind) -> EntryKind {

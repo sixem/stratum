@@ -324,6 +324,43 @@ pub async fn matching_drop_paths(
 }
 
 #[tauri::command]
+pub(crate) async fn equivalent_drop_names(
+    directory: std::path::PathBuf,
+    names: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::transfer::drop_names::equivalent(&directory, names)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn local_overwrite_recovery(
+    journal: tauri::State<'_, fs::transfer::recovery::OverwriteJournal>,
+) -> Result<Vec<fs::transfer::recovery::OverwriteNotice>, String> {
+    let journal = journal.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || journal.recover())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn acknowledge_local_overwrite(
+    journal: tauri::State<'_, fs::transfer::recovery::OverwriteJournal>,
+    id: String,
+) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let journal = journal.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || journal.acknowledge(id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn inspect_overwrite_targets(
     paths: Vec<std::path::PathBuf>,
 ) -> Result<fs::transfer::OverwriteTargets, String> {

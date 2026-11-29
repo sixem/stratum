@@ -80,6 +80,17 @@ pub(crate) fn build_transfer_destination(src: &Path, target_path: &Path) -> Opti
     Some(target_path.join(name))
 }
 
+pub(super) fn build_copy_manifest(
+    source: &Path,
+    target: &Path,
+    on_control: &mut Option<&mut TransferControlCallback>,
+) -> Result<TransferManifestRoot, String> {
+    let destination = build_copy_destination(source, target)
+        .ok_or_else(|| "Unable to resolve source name".to_string())?;
+    super::overlap::check(source, inspect_path(source)?.kind, &destination)?;
+    build_manifest_root(source, &destination, on_control)
+}
+
 pub(crate) fn build_manifest_root(
     src: &Path,
     dest: &Path,

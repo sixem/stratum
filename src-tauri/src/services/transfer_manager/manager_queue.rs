@@ -28,8 +28,17 @@ impl TransferManagerHandle {
         Self::with_events(Default::default())
     }
 
+    #[cfg(test)]
     pub(crate) fn with_events(events: crate::services::operation_events::OperationEvents) -> Self {
+        Self::with_recovery(events, fs::transfer::recovery::OverwriteJournal::for_test())
+    }
+
+    pub(crate) fn with_recovery(
+        events: crate::services::operation_events::OperationEvents,
+        overwrites: fs::transfer::recovery::OverwriteJournal,
+    ) -> Self {
         let inner = Arc::new(TransferManagerInner {
+            overwrites,
             events,
             state: Mutex::new(TransferManagerState::default()),
             queue_signal: Condvar::new(),

@@ -712,6 +712,7 @@ fn execute_copy_job(
         let mut on_control = move || control.checkpoint();
         super::local_events::run_transfer(&inner.events, job_id, &paths, 0, |on_root| {
             let result = fs::transfer::copy_entries_reported(
+                &inner.overwrites,
                 &paths,
                 destination,
                 options,
@@ -744,6 +745,7 @@ fn execute_transfer_job(
         let skipped = options.as_ref().map_or(0, |o| o.skipped_by_prompt);
         super::local_events::run_transfer(&inner.events, job_id, &paths, skipped, |on_root| {
             match fs::transfer::transfer_entries_reported(
+                &inner.overwrites,
                 &paths,
                 destination,
                 options,

@@ -7,6 +7,8 @@ use std::{
 };
 
 #[cfg(windows)]
+pub(crate) mod streams;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(crate) use windows::{file_change_time, open_regular_for_removal, remove_by_handle};
@@ -18,6 +20,14 @@ pub(super) use windows::{open_entry, rename_pinned_file};
 pub struct EntryIdentity(String);
 
 impl EntryIdentity {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        let id = file_id(&windows::open_identity_handle(path, false)?)?;
+        #[cfg(unix)]
+        let id = unix_path_id(path)?;
+        Ok(Self::from_parts(id))
+    }
+
     pub(super) fn from_parts((volume, file): (u64, u128)) -> Self {
         Self(format!("{volume:016x}:{file:032x}"))
     }

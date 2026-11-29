@@ -122,6 +122,9 @@ impl PinnedMoveSource {
         };
         let guard = SourceFile::open(path, false)
             .map_err(|error| format!("Could not lock {}: {error}", path.display()))?;
+        guard
+            .ensure_uploadable()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         let snapshot = SourceSnapshot::read(&guard, &entry)
             .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
         if snapshot.kind != entry.kind {
@@ -168,7 +171,7 @@ impl CopiedMoveSources {
             file_count: 0,
             byte_count: 0,
         };
-        remove_manifest_source(&root, &snapshots)
+        remove_copied_sources(&root, &snapshots, SourceFile::remove_after_upload)
     }
 }
 
@@ -182,6 +185,7 @@ pub(super) fn pin_expected_source(path: &Path, expected: &EntryIdentity) -> io::
 }
 
 struct MoveCleanup<'a> {
+    remove: fn(&SourceFile, &TransferManifestEntry) -> io::Result<()>,
     #[cfg(windows)]
     aliases: windows::LinkedSources,
     // A reader protecting another hard link can defer deletion of its directory
@@ -234,7 +238,7 @@ impl<'a> MoveCleanup<'a> {
         {
             self.remove_entry_tree(child, snapshot, remaining)?;
         }
-        match file.remove(entry) {
+        match (self.remove)(&file, entry) {
             Ok(()) => Ok(()),
             #[cfg(windows)]
             Err(err)
@@ -254,10 +258,19 @@ pub(super) fn remove_manifest_source(
     root: &TransferManifestRoot,
     snapshots: &[SourceSnapshot],
 ) -> Result<(), String> {
+    remove_copied_sources(root, snapshots, SourceFile::remove)
+}
+
+fn remove_copied_sources(
+    root: &TransferManifestRoot,
+    snapshots: &[SourceSnapshot],
+    remove: fn(&SourceFile, &TransferManifestEntry) -> io::Result<()>,
+) -> Result<(), String> {
     if snapshots.len() != root.entries.len() {
         return Err("Incomplete move source record".to_string());
     }
     let mut cleanup = MoveCleanup {
+        remove,
         #[cfg(windows)]
         aliases: windows::LinkedSources::new(snapshots),
         pending_dirs: Vec::new(),
@@ -272,7 +285,7 @@ pub(super) fn remove_manifest_source(
     #[cfg(windows)]
     drop(cleanup.aliases);
     for (directory, entry) in cleanup.pending_dirs {
-        directory.remove(entry).map_err(|err| {
+        remove(&directory, entry).map_err(|err| {
             copied(format!(
                 "Could not finish move cleanup at {}: {err}",
                 entry.source.display()

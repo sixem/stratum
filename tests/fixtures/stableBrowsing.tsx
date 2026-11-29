@@ -35,10 +35,18 @@ useRemoteHosts.setState({ profiles: [{ id: "host", name: "Test", destination: "t
   connections: { host: { epoch: 1, status: "connected", sessionId: 7, path: "/test" } } });
 let journal: RecoveryDetail[] = [{ id: "notice", kind: "delete", host: "test.example", original: "/test/folder",
   sourceHost: "test.example", location: "/test/folder", state: "restored_partial" }];
+const overwrite = { id: "overwrite", destination: "C:\\to\\report.txt", previous: "C:\\stage\\previous",
+  incoming: "C:\\stage\\incoming\\item", message: "The destination is occupied." };
+let overwrites = [overwrite];
 mockIPC((command, args) => {
   if (command === "webhook_work") return { failures: [], total: 0, missed: 0, error: null };
   if (command === "remote_list") return { path: "/test", sessionId: 7, entries: entries("/test", "/"), omittedEntries: 0 };
   if (command === "remote_recovery_details") return [...journal];
+  if (command === "local_overwrite_recovery") return [...overwrites];
+  if (command === "acknowledge_local_overwrite") {
+    check(args.id === overwrite.id, "Wrong local overwrite record");
+    overwrites = [];
+  }
   if (command === "remote_finish_interrupted_transfers") return { restored: [], warnings: ["Partial deletion of /test/folder"] };
   if (command === "remote_recovery_acknowledge") {
     check(args.host === journal[0].host && args.kind === "delete" && args.id === journal[0].id && args.state === journal[0].state, "Wrong recovery record");
@@ -171,10 +179,18 @@ async function run() {
   await next();
   button(".transfer-button").click();
   await next();
-  const details = document.querySelector(".recovery-details")?.textContent ?? "";
+  const local = '[aria-label="Local overwrite recovery"]';
+  const remote = '[aria-label="SFTP recovery"]';
+  const localText = document.querySelector(local)?.textContent ?? "";
+  check([overwrite.destination, overwrite.previous, overwrite.incoming].every(path => localText.includes(path)), "Missing overwrite locations");
+  const details = document.querySelector(remote)?.textContent ?? "";
   check(details.includes("test.example") && details.includes("/test/folder") && details.includes("already have been deleted"), "Recovery details missing after remount");
-  button(".recovery-item button").click();
+  button(remote + " .recovery-item button").click();
   await next();
+  check(!journal.length && document.querySelector(local), "Closing SFTP recovery hid the local overwrite");
+  button(local + " .recovery-actions button:last-child").click();
+  await next();
+  check(!overwrites.length, "The local overwrite was not acknowledged");
   check(!journal.length && !document.querySelector(".recovery-details"), "Acknowledgement did not retire the notice");
 }
 run().then(() => { document.documentElement.dataset.testResult = "passed"; }).catch(error => {

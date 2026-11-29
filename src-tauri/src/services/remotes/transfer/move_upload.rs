@@ -2,7 +2,9 @@
 // held. The handle denies writers and renames throughout upload and deletion.
 use super::{tree::upload_move_tree, upload::upload_open_file, Remotes, TransferResult};
 use super::{EntryKind, ItemCompletion};
-use crate::domain::filesystem::file_identity::{open_regular_for_removal, remove_by_handle};
+use crate::domain::filesystem::file_identity::{
+    open_regular_for_removal, remove_by_handle, streams::ensure_unnamed_only,
+};
 use crate::domain::filesystem::transfer::CopiedMoveSources;
 use std::{fs, os::windows::fs::MetadataExt, path::Path};
 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ};
@@ -48,6 +50,7 @@ pub(crate) async fn move_file(
     }
     let file = open_regular_for_removal(source, FILE_SHARE_READ)
         .map_err(|e| format!("Could not lock the source for moving: {e}"))?;
+    ensure_unnamed_only(&file).map_err(|e| format!("{}: {e}", source.display()))?;
     let reader = file
         .try_clone()
         .map_err(|e| format!("Could not read the source: {e}"))?;
@@ -56,7 +59,8 @@ pub(crate) async fn move_file(
     )
     .await?;
     Ok(finish_move(path, EntryKind::File, checkpoint, |target| {
-        remove_by_handle(&file)
+        ensure_unnamed_only(&file)
+            .and_then(|()| remove_by_handle(&file))
             .map_err(|error| format!("Copied to {target}, but the original was kept: {error}"))
     }))
 }
@@ -100,6 +104,71 @@ mod tests {
     use super::*;
     use crate::services::remotes::transfer::tree::remote_remove;
     use std::sync::Arc;
+
+    #[test]
+    fn cleanup_rechecks_directory_streams_after_upload() {
+        use crate::domain::filesystem::transfer::PinnedMoveSource;
+        let directory =
+            std::env::temp_dir().join(format!("stratum-late-stream-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let mut copied = CopiedMoveSources::default();
+        copied.record(PinnedMoveSource::open(&directory, true).unwrap());
+        let mut stream = directory.as_os_str().to_owned();
+        stream.push(":notes");
+        fs::write(&stream, b"added after upload").unwrap();
+        let error = copied.remove("/uploaded").unwrap_err();
+        assert!(error.contains("named data streams"), "{error}");
+        assert_eq!(fs::read(stream).unwrap(), b"added after upload");
+        fs::remove_dir(&directory).unwrap();
+    }
+
+    #[test]
+    #[ignore = "uses the disposable SFTP fixture and a local NTFS volume"]
+    fn sftp_moves_leave_files_and_folders_with_named_streams_intact() {
+        tauri::async_runtime::block_on(async {
+            let remotes = Remotes::default();
+            let host = std::env::var("STRATUM_SFTP_TEST_HOST").unwrap();
+            let folder = std::env::var("STRATUM_SFTP_TEST_FOLDER").unwrap();
+            let profile = "move-streams";
+            let session = remotes
+                .connect(profile, &host, "", Arc::new(|_| {}))
+                .await
+                .unwrap()
+                .session_id;
+            let root =
+                std::env::temp_dir().join(format!("stratum-move-streams-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&root).unwrap();
+            let file = root.join("streamed.txt");
+            let tree = root.join("streamed-tree");
+            fs::create_dir(&tree).unwrap();
+            fs::write(&file, b"file").unwrap();
+            fs::write(tree.join("child"), b"child").unwrap();
+            for (source, stream) in [
+                (&file, root.join("streamed.txt:notes")),
+                (&tree, root.join("streamed-tree:notes")),
+                (&tree, tree.join("child:notes")),
+            ] {
+                fs::write(&stream, b"local notes").unwrap();
+                let error = move_file(
+                    &remotes,
+                    profile,
+                    session,
+                    source,
+                    &folder,
+                    &mut || Ok(()),
+                    &mut |_, _| {},
+                )
+                .await
+                .unwrap_err();
+                assert!(error.contains("named data streams"), "{error}");
+                assert_eq!(fs::read(&stream).unwrap(), b"local notes");
+                let remote = format!("{folder}/{}", source.file_name().unwrap().to_str().unwrap());
+                assert!(!remotes.exists(profile, session, &remote).await.unwrap());
+                fs::remove_file(stream).unwrap();
+            }
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
 
     #[test]
     #[ignore = "set STRATUM_SFTP_TEST_HOST and STRATUM_SFTP_TEST_FOLDER to an empty test directory"]

@@ -343,6 +343,7 @@ fn cancellation_keeps_completed_copy_counts_when_the_caller_gets_an_error() {
     };
     local_events::run_transfer(&events, "cancel", &sources, 0, |report| {
         let result = fs::transfer::copy_entries_reported(
+            &fs::transfer::recovery::OverwriteJournal::for_test(),
             &sources,
             path(&target),
             None,

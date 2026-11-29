@@ -21,6 +21,26 @@ type PromptStoreLike = {
   showPrompt: (prompt: PromptConfig) => void;
 };
 
+export function showTransferResult(
+  promptStore: PromptStoreLike,
+  label: string,
+  report: { failures: string[]; folderBackups?: string[]; cancelled?: boolean },
+) {
+  const backups = report.folderBackups ?? [];
+  if (!report.failures.length && !backups.length) return;
+  const messages = [formatFailures(report.failures)];
+  if (backups.length) {
+    const heading = backups.length === 1 ? "Original folder kept at" : "Original folders kept at";
+    messages.push(`${heading}\n${backups.join("\n")}`);
+  }
+  promptStore.showPrompt({
+    title: `${label} ${report.cancelled ? "cancelled" : "completed"}${report.failures.length ? " with issues" : ""}`,
+    content: messages.filter(Boolean).join("\n\n"),
+    confirmLabel: "OK",
+    cancelLabel: null,
+  });
+}
+
 type TransferJobStoreLike = {
   registerTransferJob: (input: { label: string; items: string[]; kind: "transfer" }) => FileJobRegistration;
   updateTransferLabel: (id: string, label: string) => void;
@@ -128,14 +148,7 @@ export const runDropTransfer = async ({
       );
     }
 
-    if (report.failures.length > 0) {
-      promptStore.showPrompt({
-        title: `${label} ${report.cancelled ? "cancelled" : "completed"} with issues`,
-        content: formatFailures(report.failures),
-        confirmLabel: "OK",
-        cancelLabel: null,
-      });
-    }
+    showTransferResult(promptStore, label, report);
 
     if (report.cancelled || report.moved > 0 || report.copied > 0) {
       // A move can publish its copy and keep newly changed entries at the source.

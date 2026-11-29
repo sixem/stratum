@@ -256,6 +256,8 @@ mod tests {
     fn pending_item_completions_flush_during_a_pause_in_callbacks() {
         tauri::async_runtime::block_on(async {
             let inner = Arc::new(TransferManagerInner {
+                overwrites:
+                    crate::domain::filesystem::transfer::recovery::OverwriteJournal::for_test(),
                 events: Default::default(),
                 state: Default::default(),
                 queue_signal: Default::default(),

@@ -99,9 +99,19 @@ pub fn run() {
             app.manage(services::watch::DirWatchHandle::default());
             let events = services::operation_events::OperationEvents::default();
             app.manage(services::webhooks::Webhooks::init(app.handle(), events.clone()));
-            app.manage(
-                services::transfer_manager::TransferManagerHandle::with_events(events.clone()),
+            let journal = domain::filesystem::transfer::recovery::OverwriteJournal::new(
+                app.path().app_local_data_dir()?.join("overwrite-recovery"),
             );
+            app.manage(services::transfer_manager::TransferManagerHandle::with_recovery(
+                events.clone(),
+                journal.clone(),
+            ));
+            app.manage(journal.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = journal.recover() {
+                    eprintln!("Could not recover local overwrites: {error}");
+                }
+            });
             app.manage(events);
             app.manage(services::indexed_search::IndexedSearchHandle::init(
                 app.handle().clone(),
@@ -137,6 +147,9 @@ pub fn run() {
             app::commands::parent_dir,
             app::commands::plan_copy_entries,
             app::commands::inspect_overwrite_targets,
+            app::commands::equivalent_drop_names,
+            app::commands::local_overwrite_recovery,
+            app::commands::acknowledge_local_overwrite,
             app::commands::matching_drop_paths,
             app::commands::copy_entries,
             app::commands::transfer_entries,

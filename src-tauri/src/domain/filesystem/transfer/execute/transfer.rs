@@ -1,15 +1,16 @@
 // Move and cross-drive transfer execution.
 // This layer coordinates overwrite handling and move-vs-copy policy once the
 // manifest has already been built.
-use super::super::common::{check_transfer_control, same_drive};
+use super::super::common::{check_transfer_control, existing_entry_kind, same_drive};
 use super::super::manifest::TransferManifestRoot;
 use super::move_source::{pin_expected_source, remove_manifest_source, SourceSnapshot};
-use super::paths::existing_entry_kind;
 use super::progress::emit_manifest_move_completion;
 use super::staging::TransferStage;
 use crate::domain::filesystem::file_identity::{rename_verified, ObservedEntry};
 use crate::domain::filesystem::staging::rename_new;
-use crate::domain::filesystem::{EntryIdentity, TransferControlCallback, TransferProgressCallback};
+use crate::domain::filesystem::{
+    EntryIdentity, TransferControlCallback, TransferProgressCallback, TransferReport,
+};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -84,6 +85,7 @@ fn execute_transfer_manifest_root(
 }
 
 pub(super) fn execute_transfer_root(
+    journal: &super::super::recovery::OverwriteJournal,
     root: &TransferManifestRoot,
     overwrite: bool,
     should_move: bool,
@@ -93,14 +95,14 @@ pub(super) fn execute_transfer_root(
     total: usize,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
-    cleanup_failures: &mut Vec<String>,
+    report: &mut TransferReport,
 ) -> Result<TransferOutcome, String> {
     check_transfer_control(on_control)?;
 
     if expected.is_some() && (!should_move || overwrite) {
         return Err("Undo requires moving without replacing the destination.".into());
     }
-    let existing = existing_entry_kind(&root.destination)?;
+    let existing = existing_entry_kind(&root.destination).map_err(|err| err.to_string())?;
     if existing.is_some() && !overwrite {
         return Err("destination already exists".to_string());
     }
@@ -110,7 +112,7 @@ pub(super) fn execute_transfer_root(
         None
     };
 
-    let mut stage = TransferStage::new(&root.destination)?;
+    let mut stage = TransferStage::new(journal, &root.source, root.kind, &root.destination)?;
     if expected.is_none()
         && should_move
         && same_drive(&root.source, &root.destination)
@@ -125,9 +127,9 @@ pub(super) fn execute_transfer_root(
         let original = ObservedEntry::capture(&root.source);
         match stage.publish(
             &root.source,
-            &root.destination,
             previous.as_ref(),
-            cleanup_failures,
+            &mut report.failures,
+            &mut report.folder_backups,
         ) {
             Ok(()) => {
                 emit_manifest_move_completion(root, processed, total, on_progress);
@@ -163,16 +165,16 @@ pub(super) fn execute_transfer_root(
     stage
         .publish(
             &incoming,
-            &root.destination,
             previous.as_ref(),
-            cleanup_failures,
+            &mut report.failures,
+            &mut report.folder_backups,
         )
         .map_err(|err| err.to_string())?;
     let published = staged_entry.and_then(|entry| entry.published(&root.destination));
     drop(verified_root);
     if should_move {
         if let Err(warning) = remove_manifest_source(root, &snapshots) {
-            cleanup_failures.push(warning);
+            report.failures.push(warning);
             return Ok(TransferOutcome::Copied);
         }
         return Ok(TransferOutcome::Moved(published));

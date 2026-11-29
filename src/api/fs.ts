@@ -53,6 +53,9 @@ export const statEntries = (paths: string[]) =>
 export const inspectOverwriteTargets = (paths: string[]) =>
   invoke<Record<string, string>>("inspect_overwrite_targets", { paths });
 
+export const equivalentDropNames = (directory: string, names: string[]) =>
+  invoke<Record<string, string>>("equivalent_drop_names", { directory, names });
+
 export const matchingDropPaths = (destination: string, paths: string[]) =>
   invoke<string[]>("matching_drop_paths", { destination, paths });
 

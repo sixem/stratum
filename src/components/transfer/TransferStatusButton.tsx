@@ -1,6 +1,7 @@
 // Compact work-log status button with a lightweight popover list.
 // Uses a small view-model layer so the UI stays readable.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { refreshOverwrites, useOverwriteRecovery } from "@/modules/overwriteRecovery";
 import { useSettingsStore, useTransferJobs, useTransferStore } from "@/modules";
 import { WorkLogClearIcon } from "@/components/icons";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
@@ -26,13 +27,17 @@ export const TransferStatusButton = ({
   const popoverId = useId();
   const summary = useMemo(() => buildTransferSummary(jobs), [jobs]);
   const canClear = summary.hasFinished;
-  const recoveryCount = useRecovery(s => s.details.length);
-  const recoveryError = useRecovery(s => Boolean(s.error));
+  const remoteCount = useRecovery(s => s.details.length);
+  const localCount = useOverwriteRecovery(s => s.notices.length);
+  const recoveryCount = remoteCount + localCount;
+  const remoteError = useRecovery(s => Boolean(s.error));
+  const localError = useOverwriteRecovery(s => Boolean(s.error));
+  const recoveryError = remoteError || localError;
   const webhookCount = useWebhookWork(s => s.total);
   const webhookNotice = useWebhookWork(s => Boolean(s.missed || s.error));
   const hasWork = jobs.length > 0 || recoveryCount > 0 || recoveryError || webhookCount > 0 || webhookNotice;
   useEffect(watchWebhookWork, []);
-  useEffect(() => { void refreshRecovery(); }, [open]);
+  useEffect(() => { void refreshRecovery(); void refreshOverwrites(); }, [open]);
   const clearTooltipText = canClear
     ? `Clear ${summary.finishedCount} finished job${summary.finishedCount === 1 ? "" : "s"}`
     : "No finished jobs to clear";

@@ -2,11 +2,9 @@
 // The executor walks a manifest built during planning so it never has to
 // rediscover reparse-point behavior in the hot copy loop.
 mod copy;
-mod manifest_roots;
 mod move_source;
 #[cfg(windows)]
 pub(crate) use move_source::{CopiedMoveSources, PinnedMoveSource};
-mod paths;
 mod progress;
 #[cfg(test)]
 mod replace_tests;
@@ -14,13 +12,15 @@ mod staging;
 mod transfer;
 
 use self::copy::execute_copy_manifest_root;
-use self::manifest_roots::build_copy_manifest_for_path;
 use self::progress::{emit_path_progress, emit_root_completion};
 use self::transfer::{
     execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
 };
 use super::common::{check_transfer_control, CopyDecisions};
-use super::manifest::{build_manifest_root, requested_roots, validate_destination};
+use super::manifest::{
+    build_copy_manifest, build_manifest_root, requested_roots, validate_destination,
+};
+use super::recovery::OverwriteJournal;
 use super::strategy::{classify_transfer_root, TransferRootStrategy};
 use super::TRANSFER_CANCELLED_MESSAGE;
 use crate::domain::filesystem::{
@@ -54,6 +54,7 @@ pub(super) fn copy_entries(
     on_control: Option<&mut TransferControlCallback>,
 ) -> Result<CopyReport, String> {
     copy_entries_reported(
+        &OverwriteJournal::for_test(),
         &paths,
         destination,
         options,
@@ -64,6 +65,7 @@ pub(super) fn copy_entries(
 }
 
 pub(crate) fn copy_entries_reported(
+    journal: &OverwriteJournal,
     paths: &[String],
     destination: String,
     options: Option<CopyOptions>,
@@ -78,6 +80,7 @@ pub(crate) fn copy_entries_reported(
         copied: 0,
         skipped: 0,
         failures: Vec::new(),
+        folder_backups: Vec::new(),
         destination: Default::default(),
     };
 
@@ -101,25 +104,26 @@ pub(crate) fn copy_entries_reported(
         let processed = index;
         let completed = index + 1;
 
-        let manifest = match build_copy_manifest_for_path(&raw_path, &target_path, &mut on_control)
-        {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
-                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                continue;
-            }
-        };
+        let manifest =
+            match build_copy_manifest(Path::new(&raw_path), &target_path, &mut on_control) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
+                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                    continue;
+                }
+            };
 
         let failures_before = report.failures.len();
         match execute_copy_manifest_root(
+            journal,
             &manifest,
             processed,
             total,
             &mut on_progress,
             &mut on_control,
             &mut decisions,
-            &mut report.failures,
+            &mut report,
             &mut || on_root(&manifest.source, RootOutcome::Skipped),
         ) {
             Ok(outcome) => {
@@ -160,6 +164,7 @@ pub(crate) fn transfer_entries(
     on_control: Option<&mut TransferControlCallback>,
 ) -> Result<TransferReport, String> {
     transfer_entries_reported(
+        &OverwriteJournal::for_test(),
         &paths,
         destination,
         options,
@@ -170,6 +175,7 @@ pub(crate) fn transfer_entries(
 }
 
 pub(crate) fn transfer_entries_reported(
+    journal: &OverwriteJournal,
     paths: &[String],
     destination: String,
     options: Option<TransferOptions>,
@@ -187,6 +193,7 @@ pub(crate) fn transfer_entries_reported(
 
     // A later cancellation must still return the committed paths needed by Undo.
     match transfer_roots(
+        journal,
         paths,
         &target_path,
         options.as_ref(),
@@ -202,6 +209,7 @@ pub(crate) fn transfer_entries_reported(
 }
 
 fn transfer_roots(
+    journal: &OverwriteJournal,
     paths: &[String],
     target_path: &std::path::Path,
     options: Option<&TransferOptions>,
@@ -224,12 +232,19 @@ fn transfer_roots(
         })
         .collect::<Vec<_>>();
     let total = requested_roots(&requested);
+    let superseded = super::strategy::superseded_reviews(&requested, target_path, options)?;
 
     for (index, raw_path) in requested.into_iter().enumerate() {
         check_transfer_control(&mut on_control)?;
         let processed = index;
         let completed = index + 1;
 
+        if superseded.contains(&index) {
+            report.skipped += 1;
+            on_root(Path::new(&raw_path), RootOutcome::Skipped);
+            emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+            continue;
+        }
         let expected =
             if let Some(sources) = options.and_then(|value| value.expected_sources.as_ref()) {
                 let Some(identity) = sources.get(&raw_path) else {
@@ -314,6 +329,7 @@ fn transfer_roots(
 
         let failures_before = report.failures.len();
         let source_removed = match execute_transfer_root(
+            journal,
             &manifest,
             strategy.overwrite,
             strategy.should_move,
@@ -323,7 +339,7 @@ fn transfer_roots(
             total,
             &mut on_progress,
             &mut on_control,
-            &mut report.failures,
+            report,
         ) {
             Ok(TransferOutcome::Moved(identity)) => {
                 record_move(report, &strategy, identity);

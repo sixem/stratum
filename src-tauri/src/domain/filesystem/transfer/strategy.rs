@@ -1,12 +1,10 @@
 // Root-level transfer strategy classification.
 // This keeps cheap move/copy decisions separate from recursive manifest work so
 // simple same-volume moves do not pay a full tree walk up front.
-use super::common::{
-    check_transfer_control, inspect_path, path_exists, path_is_same_or_within, same_drive,
-    same_path,
-};
+use super::common::{check_transfer_control, inspect_path, path_exists, same_drive};
 use super::manifest::build_transfer_destination;
 use crate::domain::filesystem::{TransferControlCallback, TransferMode, TransferOptions};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -18,6 +16,48 @@ pub(crate) struct TransferRootStrategy {
     pub overwrite: bool,
     pub reviewed_version: Option<super::OverwriteVersion>,
     pub use_fast_move: bool,
+}
+
+// A queued plan may already contain two approvals for the original destination.
+// Resolve these before the first root executes, including for direct Work callers.
+pub(super) fn superseded_reviews(
+    paths: &[String],
+    target: &Path,
+    options: Option<&TransferOptions>,
+) -> Result<HashSet<usize>, String> {
+    let mut skipped = HashSet::new();
+    let Some(reviews) = options
+        .and_then(|o| o.reviewed_overwrites.as_ref())
+        .filter(|r| r.len() > 1)
+    else {
+        return Ok(skipped);
+    };
+    let approved: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| {
+            let source = Path::new(path);
+            let name = source.file_name()?.to_str()?;
+            let review = reviews.get(source)?;
+            (review.destination_path.parent() == Some(target)
+                && review.destination_path.file_name() == source.file_name())
+            .then_some((index, name))
+        })
+        .collect();
+    let names = approved
+        .iter()
+        .map(|(_, name)| (*name).to_owned())
+        .collect();
+    let aliases = super::drop_names::equivalent(target, names)
+        .map_err(|err| format!("Could not compare names in {}: {err}", target.display()))?;
+    let mut last = HashMap::new();
+    for (index, name) in approved {
+        let key = aliases.get(name).map_or(name, String::as_str);
+        if let Some(earlier) = last.insert(key, index) {
+            skipped.insert(earlier);
+        }
+    }
+    Ok(skipped)
 }
 
 pub(crate) fn classify_transfer_root(
@@ -39,15 +79,7 @@ pub(crate) fn classify_transfer_root(
         None => return Ok(None),
     };
     let inspection = inspect_path(&source)?;
-    if same_path(&source, &destination) {
-        return Err("source and destination are the same".to_string());
-    }
-    if inspection.kind.is_traversable_directory() && path_is_same_or_within(&destination, &source) {
-        return Err("destination is inside source".to_string());
-    }
-    if path_is_same_or_within(&source, &destination) {
-        return Err("destination contains the source".to_string());
-    }
+    super::overlap::check(&source, inspection.kind, &destination)?;
 
     let should_move = match options
         .and_then(|value| value.mode)

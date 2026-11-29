@@ -73,6 +73,7 @@ export type CopyReport = {
   copied: number;
   skipped: number;
   failures: string[];
+  folderBackups?: string[];
 };
 
 export type CopyConflictKind =
@@ -119,6 +120,7 @@ export type TransferReport = {
   skipped: number;
   cancelled: boolean;
   failures: string[];
+  folderBackups?: string[];
   movedEntries: MovedTransferEntry[];
 };
 

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use super::transfer::destination::DestinationSummary;
 use super::transfer::EntryKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // Success and failure describe the selected root. Skips count each conflict
 // decision, including individual entries skipped while merging a directory.
@@ -23,6 +23,8 @@ pub struct CopyReport {
     pub copied: usize,
     pub skipped: usize,
     pub failures: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folder_backups: Vec<PathBuf>,
     #[serde(skip)]
     pub(crate) destination: DestinationSummary,
 }
@@ -67,6 +69,8 @@ pub struct TransferReport {
     pub skipped: usize,
     pub cancelled: bool,
     pub failures: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folder_backups: Vec<PathBuf>,
     pub moved_entries: Vec<MovedTransferEntry>,
     #[serde(skip)]
     pub(crate) destination: DestinationSummary,

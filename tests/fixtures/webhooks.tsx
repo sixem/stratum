@@ -47,7 +47,7 @@ async function run() {
     }
     if (cmd === "webhook_work") return { failures, total: failures.length, missed: 0, error: null };
     if (cmd === "webhook_retry") { check(args.id === failure.id, "Wrong delivery retried"); retried = true; failures = []; }
-    if (cmd === "remote_recovery_details") return [];
+    if (cmd === "remote_recovery_details" || cmd === "local_overwrite_recovery") return [];
   }, { shouldMockEvents: true });
   const root = createRoot(document.getElementById("root")!);
   function Fixture() {

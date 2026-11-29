@@ -14,6 +14,15 @@ use windows_sys::Win32::Storage::FileSystem::{
 pub(super) struct SourceFile(File);
 
 impl SourceFile {
+    pub(super) fn ensure_uploadable(&self) -> io::Result<()> {
+        crate::domain::filesystem::file_identity::streams::ensure_unnamed_only(&self.0)
+    }
+
+    pub(super) fn remove_after_upload(&self, entry: &TransferManifestEntry) -> io::Result<()> {
+        self.ensure_uploadable()?;
+        self.remove(entry)
+    }
+
     pub(super) fn open(path: &Path, for_cleanup: bool) -> io::Result<Self> {
         let access = if for_cleanup {
             FILE_READ_ATTRIBUTES | DELETE

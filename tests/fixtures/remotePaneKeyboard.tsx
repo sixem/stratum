@@ -57,7 +57,7 @@ const preview = { registerSource: () => noop, onPress: () => false, open: noop }
     }
     if (command === "remote_disconnect") { disconnects++; finishConnection?.(); return; }
     if (command === "remote_finish_interrupted_transfers") return { restored: [], warnings: [], deleteNoticeIds: [] };
-    if (command === "remote_recovery_details") return [];
+    if (command === "remote_recovery_details" || command === "local_overwrite_recovery") return [];
     if (command === "remote_list") {
       const pane = args.profileId as Pane;
       reads[pane]++;

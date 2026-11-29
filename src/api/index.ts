@@ -24,6 +24,7 @@ export {
   getDrives,
   getHome,
   inspectOverwriteTargets,
+  equivalentDropNames,
   matchingDropPaths,
   getPlaces,
   listTransferJobs,

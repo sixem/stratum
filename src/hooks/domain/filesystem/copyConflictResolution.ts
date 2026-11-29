@@ -30,6 +30,7 @@ const promptCopyConflictDecision = (
   promptStore: PromptStoreLike,
   conflict: LocalConflict,
   remaining: number,
+  lastApprovedWins: boolean,
 ) => {
   return new Promise<CopyConflictDecision>((resolve) => {
     const actions: NonNullable<PromptConfig["actions"]> = [
@@ -57,7 +58,7 @@ const promptCopyConflictDecision = (
 
     promptStore.showPrompt({
       title: "Item already exists",
-      content: buildCopyConflictMessage(conflict),
+      content: buildCopyConflictMessage(conflict) + (lastApprovedWins ? "\nOnly the last approved item for each name will transfer." : ""),
       confirmLabel: "Overwrite",
       cancelLabel: "Cancel",
       actions,
@@ -70,6 +71,7 @@ const promptCopyConflictDecision = (
 export const resolveCopyConflicts = async (
   conflicts: LocalConflict[],
   promptStore: PromptStoreLike,
+  lastApprovedWins = false,
 ): Promise<CopyConflictChoice[] | null> => {
   const decisions: CopyConflictChoice[] = [];
   let applyToAll: "overwrite" | "skip" | undefined;
@@ -78,7 +80,7 @@ export const resolveCopyConflicts = async (
     const conflict = conflicts[index];
     if (!conflict) continue;
     const decision: CopyConflictDecision =
-      applyToAll ?? (await promptCopyConflictDecision(promptStore, conflict, conflicts.length - index));
+      applyToAll ?? (await promptCopyConflictDecision(promptStore, conflict, conflicts.length - index, lastApprovedWins));
     if (decision === "cancel") return null;
     if (decision === "overwrite-all") applyToAll = "overwrite";
     if (decision === "skip-all") applyToAll = "skip";

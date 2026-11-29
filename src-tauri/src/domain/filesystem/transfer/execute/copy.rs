@@ -1,15 +1,14 @@
 // Merge copy manifests one conflict at a time. Each new file or subtree is
 // complete before its final destination name is published.
 use super::super::common::{
-    check_transfer_control, path_is_same_or_within, CopyDecisions, CopyExecution, TransferEntryKind,
+    check_transfer_control, existing_entry_kind, CopyDecisions, CopyExecution, TransferEntryKind,
 };
 use super::super::manifest::{TransferManifestEntry, TransferManifestRoot};
 use super::super::overwrite::{verify_version, BatchOutput};
-use super::paths::existing_entry_kind;
 use super::progress::{emit_file_bytes, emit_file_start, emit_path_progress};
 use super::staging::TransferStage;
 use crate::domain::filesystem::{
-    CompletedFileWork, CopyAction, TransferControlCallback, TransferProgressCallback,
+    CompletedFileWork, CopyAction, CopyReport, TransferControlCallback, TransferProgressCallback,
 };
 use std::fs;
 use std::path::Path;
@@ -115,13 +114,14 @@ pub(super) fn copy_staged_entry(
 }
 
 pub(super) fn execute_copy_manifest_root(
+    journal: &super::super::recovery::OverwriteJournal,
     root: &TransferManifestRoot,
     processed: usize,
     total: usize,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
     decisions: &mut CopyDecisions,
-    cleanup_failures: &mut Vec<String>,
+    report: &mut CopyReport,
     on_skip: &mut dyn FnMut(),
 ) -> Result<CopyExecution, String> {
     let mut outcome = CopyExecution {
@@ -131,7 +131,7 @@ pub(super) fn execute_copy_manifest_root(
     let mut remaining = root.entries.as_slice();
     while let Some((entry, rest)) = remaining.split_first() {
         check_transfer_control(on_control)?;
-        let existing = existing_entry_kind(&entry.destination)?;
+        let existing = existing_entry_kind(&entry.destination).map_err(|err| err.to_string())?;
         let action = decisions.take(&entry.source, &entry.destination);
         let skip = matches!(action, Some(CopyAction::Skip));
         let expected = if let Some(CopyAction::Overwrite {
@@ -179,15 +179,12 @@ pub(super) fn execute_copy_manifest_root(
             if expected.is_none() {
                 return Err("destination already exists".to_string());
             }
-            if existing == Some(TransferEntryKind::Directory)
-                && (path_is_same_or_within(&root.source, &entry.destination)
-                    || path_is_same_or_within(&entry.destination, &root.source))
-            {
-                return Err("destination contains the source".to_string());
+            if existing == Some(TransferEntryKind::Directory) {
+                super::super::overlap::check(&root.source, root.kind, &entry.destination)?;
             }
         }
 
-        let mut stage = TransferStage::new(&entry.destination)?;
+        let mut stage = TransferStage::new(journal, &root.source, root.kind, &entry.destination)?;
         let incoming = stage.payload()?;
         for child in subtree {
             // Descendant decisions require a merge. A reviewed parent disappeared
@@ -237,9 +234,9 @@ pub(super) fn execute_copy_manifest_root(
         stage
             .publish(
                 &incoming,
-                &entry.destination,
                 expected.as_ref(),
-                cleanup_failures,
+                &mut report.failures,
+                &mut report.folder_backups,
             )
             .map_err(|err| err.to_string())?;
         for (path, observed) in batch_outputs {

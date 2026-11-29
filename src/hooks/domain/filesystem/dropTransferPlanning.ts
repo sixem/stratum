@@ -1,6 +1,6 @@
 // Plans drag-and-drop transfers before the UI asks questions or starts backend work.
 // Keeping this logic separate helps the hook stay focused on event wiring and hover state.
-import { inspectOverwriteTargets, matchingDropPaths } from "@/api";
+import { equivalentDropNames, inspectOverwriteTargets, matchingDropPaths } from "@/api";
 import { resolveCopyConflicts } from "./copyConflictResolution";
 import type { ReviewedOverwrites } from "@/types/fs";
 import {
@@ -96,29 +96,38 @@ export const resolveDropTransferConflicts = async (
     plan = { ...plan, items: plan.items.filter(({ candidate }) => !candidate.comparePath || !same.has(candidate.comparePath)) };
     if (!plan.items.length) return null;
   }
-  // A newly created selection folder has no approved replacements.
-  const reviewedOverwrites: ReviewedOverwrites = {};
-  if (newFolder) return { ...plan, reviewedOverwrites, skippedByPrompt: 0 };
-  const versions = await inspectOverwriteTargets(plan.items.map(item => item.destination));
-  const conflicts = plan.items.flatMap(({ candidate, destination }) => {
-    const version = versions[destination];
-    return version === undefined ? [] : [{
-      sourcePath: candidate.path, destinationPath: destination, destinationVersion: version,
-    }];
+  const names = [...new Set(plan.items.map(item => item.name))];
+  const folded = new Set(names.map(name => name.toUpperCase()));
+  const [aliases, versions]: [Record<string, string>, Record<string, string>] = await Promise.all([
+    folded.size < names.length ? equivalentDropNames(plan.destination, names) : {},
+    newFolder ? {} : inspectOverwriteTargets([...new Set(plan.items.map(item => item.destination))]),
+  ]);
+  const nameKeys = new Map(Object.entries(aliases));
+  const key = (item: PlannedDropItem) => nameKeys.get(item.name) ?? item.name;
+  const seen = new Set<string>();
+  const conflicts = plan.items.flatMap(item => {
+    const name = key(item);
+    const duplicate = seen.has(name);
+    seen.add(name);
+    const version = versions[item.destination];
+    return duplicate || version !== undefined ? [{
+      sourcePath: item.candidate.path, destinationPath: item.destination, destinationVersion: duplicate ? null : version,
+    }] : [];
   });
-  const decisions = await resolveCopyConflicts(conflicts, promptStore);
+  const decisions = await resolveCopyConflicts(conflicts, promptStore, seen.size < plan.items.length);
   if (!decisions) return null;
-  const skipped = new Set<string>();
-  for (const choice of decisions) {
-    if (choice.action === "skip") {
-      skipped.add(choice.sourcePath);
-    } else if (choice.destinationVersion !== null) {
-      reviewedOverwrites[choice.sourcePath] = {
-        destinationPath: choice.destinationPath,
-        destinationVersion: choice.destinationVersion,
-      };
+  // Choose one source per destination before a move can retire any originals.
+  const skipped = new Set(decisions.filter(choice => choice.action === "skip").map(choice => choice.sourcePath));
+  const winners = new Map<string, PlannedDropItem>();
+  for (const item of plan.items) {
+    if (!skipped.has(item.candidate.path)) winners.set(key(item), item);
+  }
+  const items = plan.items.filter(item => winners.get(key(item)) === item);
+  const reviewedOverwrites: ReviewedOverwrites = {};
+  for (const { candidate, destination } of items) {
+    if (versions[destination] !== undefined) {
+      reviewedOverwrites[candidate.path] = { destinationPath: destination, destinationVersion: versions[destination] };
     }
   }
-  const items = plan.items.filter(item => !skipped.has(item.candidate.path));
-  return items.length ? { ...plan, items, reviewedOverwrites, skippedByPrompt: skipped.size } : null;
+  return items.length ? { ...plan, items, reviewedOverwrites, skippedByPrompt: plan.items.length - items.length } : null;
 };

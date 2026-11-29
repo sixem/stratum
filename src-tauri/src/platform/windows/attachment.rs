@@ -25,23 +25,30 @@ fn saved_attachment(path: &Path, source: &str) -> windows::core::Result<IAttachm
     }
 }
 
-pub(crate) fn open(path: &Path, source: &str, owner: HWND) -> Result<(), String> {
+pub(crate) fn open(
+    path: &Path,
+    source: &str,
+    owner: HWND,
+    before_launch: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let _com = StaComGuard::new()?;
+    let attachment = saved_attachment(path, source).map_err(open_error)?;
+    before_launch()?;
     let mut process = HANDLE::default();
     // Request synchronous dispatch on this worker, which has no message loop.
-    let result = saved_attachment(path, source).and_then(|attachment| unsafe {
-        attachment.Execute(owner, PCWSTR::null(), Some(&mut process))
-    });
+    let result = unsafe { attachment.Execute(owner, PCWSTR::null(), Some(&mut process)) };
     if !process.is_invalid() {
         let _ = unsafe { CloseHandle(process) };
     }
-    result.map_err(|error| {
-        if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
-            "Cancelled".into()
-        } else {
-            format!("Windows could not open this attachment: {error}")
-        }
-    })
+    result.map_err(open_error)
+}
+
+fn open_error(error: windows::core::Error) -> String {
+    if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+        "Cancelled".into()
+    } else {
+        format!("Windows could not open this attachment: {error}")
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 mod common;
 pub(crate) mod delete_discovery;
 pub(crate) mod destination;
+pub(crate) mod drop_names;
 mod execute;
 pub(crate) mod job_plan;
 mod manifest;
@@ -10,8 +11,10 @@ mod manifest;
 pub(crate) mod native_delete_windows;
 #[cfg(target_os = "windows")]
 mod native_windows;
+mod overlap;
 mod overwrite;
 mod plan;
+pub(crate) mod recovery;
 mod strategy;
 pub(crate) mod types;
 

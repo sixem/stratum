@@ -1,12 +1,12 @@
 // Materialize an explicitly opened remote file without modifying the server.
 use super::{browse::check_path, file, manager, Remotes};
-use crate::domain::filesystem::file_identity::{open_regular_for_removal, remove_by_handle};
+mod local_copy;
+use local_copy::{attachment_zone_hash, remove_unchanged_copy};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
@@ -44,6 +44,8 @@ struct Completed {
     filename: String,
     size: u64,
     sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachment_zone_sha256: Option<String>,
     #[serde(default)]
     source: Option<CopySource>,
 }
@@ -284,20 +286,17 @@ async fn run(
             .await
             .map_err(|e| format!("Could not finish local copy: {e}"))?;
         let source_url = attachment_source(&host, &path);
-        let record = Completed {
+        let mut record = Completed {
             filename,
             size: total,
             sha256: format!("{:x}", hash.finalize()),
+            attachment_zone_sha256: None,
             source: Some(CopySource {
                 profile_id: profile.clone(),
                 host,
                 path: path.clone(),
             }),
         };
-        let serialized = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
-        tokio::fs::write(directory.join("completed.json"), serialized)
-            .await
-            .map_err(|e| e.to_string())?;
         if *cancel.borrow_and_update() {
             return Err("Cancelled".into());
         }
@@ -317,7 +316,11 @@ async fn run(
         let local_path = target.clone();
         tokio::task::spawn_blocking(move || {
             let owner = window.hwnd().map_err(|e| e.to_string())?;
-            crate::platform::windows::attachment::open(&local_path, &source_url, owner)
+            crate::platform::windows::attachment::open(&local_path, &source_url, owner, || {
+                record.attachment_zone_sha256 = attachment_zone_hash(&local_path);
+                let serialized = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
+                fs::write(directory.join("completed.json"), serialized).map_err(|e| e.to_string())
+            })
         })
         .await
         .map_err(|_| "Could not open the local copy.".to_owned())??;
@@ -491,28 +494,6 @@ pub(crate) fn cleanup(app: &tauri::AppHandle) {
     cleanup_at(&base, SystemTime::now());
 }
 
-// Keep the same exclusive handle from the first byte checked through deletion.
-fn remove_unchanged_copy(path: &Path, record: &Completed) -> io::Result<bool> {
-    let mut file = open_regular_for_removal(path, 0)?;
-    if file.metadata()?.len() != record.size {
-        return Ok(false);
-    }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 65536];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-    }
-    if format!("{:x}", hash.finalize()) != record.sha256 {
-        return Ok(false);
-    }
-    remove_by_handle(&file)?;
-    Ok(true)
-}
-
 fn cleanup_at(base: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(base) else {
         return;
@@ -669,6 +650,7 @@ mod tests {
                 filename: "file.txt".into(),
                 size: 0,
                 sha256: "original hash".into(),
+                attachment_zone_sha256: None,
                 source: Some(CopySource {
                     profile_id: "host-id".into(),
                     host: "server".into(),
@@ -725,6 +707,7 @@ mod tests {
             filename: "file.txt".into(),
             size: original.len() as u64,
             sha256: format!("{:x}", Sha256::digest(original)),
+            attachment_zone_sha256: None,
             source: None,
         };
         for dir in [&unchanged, &edited, &sidecar, &busy] {

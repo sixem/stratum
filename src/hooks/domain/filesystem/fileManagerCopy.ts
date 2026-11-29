@@ -2,14 +2,14 @@
 import { useCallback, useRef } from "react";
 import type { RefObject } from "react";
 import { copyEntries, createTrackedFolder, finishFileCut, planCopyEntries, removeCreatedFolderIfEmpty } from "@/api";
-import { folderPathKey, formatFailures, getParentPath, normalizeDropPath, toMessage } from "@/lib";
+import { folderPathKey, getParentPath, normalizeDropPath, toMessage } from "@/lib";
 import { refreshFileClipboard, usePromptStore, useTransferStore } from "@/modules";
 import { captureMoveHistoryWorkspace } from "@/modules/recentMoveStore";
 import type { UndoMoveEntry } from "./fileManagerUndo";
 import type { CreatedFolder } from "@/types/fs";
 import type { BeginFileActivity } from "./useFileActivity";
 import { planDropTransfer, resolveDropTransferConflicts } from "./dropTransferPlanning";
-import { runDropTransfer } from "./runDropTransfer";
+import { runDropTransfer, showTransferResult } from "./runDropTransfer";
 import { resolveCopyConflicts } from "@/hooks/domain/filesystem/copyConflictResolution";
 import { activeCuts, readRemoteClipboard } from "@/modules/clipboardStore";
 import { pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
@@ -83,14 +83,7 @@ export const useFileManagerCopy = ({
           { decisions, work: plan.work },
           job.id,
         );
-        if (report.failures.length > 0) {
-          promptStore.showPrompt({
-            title: `${operationLabel} completed with issues`,
-            content: formatFailures(report.failures),
-            confirmLabel: "OK",
-            cancelLabel: null,
-          });
-        }
+        showTransferResult(promptStore, operationLabel, report);
         if (report.copied > 0 && currentPathRef.current.trim() === target) {
           await refreshAfterChange();
         }

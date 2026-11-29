@@ -24,6 +24,7 @@ mod progress_tests;
 pub(super) const COMPLETED_JOB_HISTORY_LIMIT: usize = 20;
 
 pub(super) struct TransferManagerInner {
+    pub(super) overwrites: crate::domain::filesystem::transfer::recovery::OverwriteJournal,
     pub(super) events: crate::services::operation_events::OperationEvents,
     pub(super) state: Mutex<TransferManagerState>,
     pub(super) queue_signal: Condvar,
