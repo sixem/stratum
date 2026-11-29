@@ -19,6 +19,154 @@ fn unsupported_remote_images_are_skipped() {
 }
 
 #[test]
+#[ignore = "requires the disposable SFTP transfers fixture"]
+fn thumbnail_reads_large_images_and_cancellation_preserves_the_session() {
+    tauri::async_runtime::block_on(async {
+        use std::io::Cursor;
+        let folder = std::env::var("STRATUM_SFTP_TEST_FOLDER").unwrap();
+        let local_folder = std::env::var("STRATUM_SFTP_TEST_LOCAL_FOLDER").unwrap();
+        let local = std::path::Path::new(&local_folder).join("large-thumbnail.png");
+        let remote = format!("{folder}/large-thumbnail.png");
+        let mut random = 0x5eed1234u32;
+        let pixels = (0..800 * 800 * 3)
+            .map(|_| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                random as u8
+            })
+            .collect::<Vec<_>>();
+        let image = image::RgbImage::from_raw(800, 800, pixels).unwrap();
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let png = encoded.into_inner();
+        assert!(png.len() > 1024 * 1024);
+        std::fs::write(&local, &png).unwrap();
+
+        let remotes = Remotes::default();
+        let host = std::env::var("STRATUM_SFTP_TEST_HOST").unwrap();
+        let connection = remotes
+            .connect("thumb-test", &host, "", Arc::new(|_| {}))
+            .await
+            .unwrap();
+        let session = remotes
+            .current("thumb-test", Some(connection.session_id))
+            .unwrap();
+        {
+            let mut wire = session.wire.lock().await;
+            let identity = thumbnail::identity(&mut wire, &session.host, &remote)
+                .await
+                .map_err(|error| error.message().to_owned())
+                .unwrap()
+                .unwrap();
+            let closes = wire.request_counts[wire::Request::Close as usize];
+            let reads = wire.request_counts[wire::Request::Read as usize];
+            let mut checks = 0;
+            let cancelled = thumbnail::read(&mut wire, &remote, &identity, &mut || {
+                checks += 1;
+                if checks == 5 {
+                    Err(Error::Request("Cancelled".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .await;
+            assert!(cancelled.is_err());
+            assert!(wire.request_counts[wire::Request::Read as usize] > reads);
+            assert_eq!(
+                wire.request_counts[wire::Request::Close as usize],
+                closes + 1
+            );
+
+            let lstats = wire.request_counts[wire::Request::Lstat as usize];
+            let data = thumbnail::read(&mut wire, &remote, &identity, &mut || Ok(()))
+                .await
+                .map_err(|error| error.message().to_owned())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                wire.request_counts[wire::Request::Lstat as usize],
+                lstats + 1
+            );
+            assert_eq!(data, png);
+            assert!(thumbnail::decode(data).is_some());
+
+            std::fs::write(&local, b"changed source").unwrap();
+            assert!(
+                thumbnail::read(&mut wire, &remote, &identity, &mut || Ok(()))
+                    .await
+                    .map_err(|error| error.message().to_owned())
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(remotes
+            .list("thumb-test", &folder, Some(connection.session_id))
+            .await
+            .is_ok());
+        std::fs::remove_file(local).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "requires the disposable SFTP operations fixture"]
+fn cancelled_listing_closes_its_handle_and_preserves_the_session() {
+    tauri::async_runtime::block_on(async {
+        let remotes = Remotes::default();
+        let host = std::env::var("STRATUM_SFTP_TEST_HOST").unwrap();
+        let path = std::env::var("STRATUM_SFTP_OPERATIONS_DIR").unwrap();
+        let connection = remotes
+            .connect("cancel-list", &host, "", Arc::new(|_| {}))
+            .await
+            .unwrap();
+        let session = remotes
+            .current("cancel-list", Some(connection.session_id))
+            .unwrap();
+        {
+            let mut wire = session.wire.lock().await;
+            let old_opens = wire.request_counts[wire::Request::OpenDir as usize];
+            let old_closes = wire.request_counts[wire::Request::Close as usize];
+            let old_reads = wire.request_counts[wire::Request::ReadDir as usize];
+            let mut checkpoints = 0;
+            let result = session
+                .complete(
+                    browse::read_directory_controlled(&mut wire, &path, false, &mut || {
+                        checkpoints += 1;
+                        if checkpoints == 4 {
+                            Err(Error::Request("Cancelled".into()))
+                        } else {
+                            Ok(())
+                        }
+                    }),
+                    60,
+                )
+                .await;
+            assert!(result.is_err());
+            assert_eq!(
+                wire.request_counts[wire::Request::OpenDir as usize],
+                old_opens + 1
+            );
+            assert_eq!(
+                wire.request_counts[wire::Request::Close as usize],
+                old_closes + 1
+            );
+            assert_eq!(
+                wire.request_counts[wire::Request::ReadDir as usize],
+                old_reads + 1
+            );
+        }
+        let listing = remotes
+            .list("cancel-list", &path, Some(connection.session_id))
+            .await
+            .unwrap();
+        assert_eq!(listing.session_id, connection.session_id);
+        assert!(!listing.entries.is_empty());
+    });
+}
+
+#[test]
 #[ignore = "set STRATUM_SFTP_TEST_HOST to a trusted Windows OpenSSH alias with / and /var"]
 fn browse_two_remote_folders_on_one_sftp_process() {
     tauri::async_runtime::block_on(async {

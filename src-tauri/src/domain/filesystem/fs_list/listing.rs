@@ -1,7 +1,7 @@
 // Directory listing and lightweight metadata helpers live here.
 // The listing scan precomputes a normalized name once per entry for search and sorting.
 use super::super::{
-    EntryMeta, FileEntry, ListDirOptions, ListDirResult, ListDirWithParentResult, SortKey,
+    EntryMeta, FileEntry, ListDirOptions, ListDirResult, ListDirWithParentResult, SortDir, SortKey,
 };
 use super::places::home_dir;
 use super::sort::{compare_entry_fields, default_sort_state, normalize_name, EntrySortFields};
@@ -9,16 +9,33 @@ use crate::domain::file_search::{FileSearch, FileSearchFilters};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const LIST_DIR_CANCEL_CHECK_INTERVAL: usize = 32;
 const LIST_DIR_CANCEL_MESSAGE: &str = "Directory listing canceled";
+const NAME_SNAPSHOT_ENTRY_LIMIT: usize = 100_000;
+const NAME_SNAPSHOT_BYTE_LIMIT: usize = 32 * 1024 * 1024;
 
 // Track the newest list_dir generation so older scans can stop early.
 static LIST_DIR_LATEST_GENERATION: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
+#[derive(Clone)]
 struct ScannedEntry {
     file_entry: FileEntry,
     normalized_name: String,
+}
+
+struct NameSnapshot {
+    path: PathBuf,
+    direction: SortDir,
+    generation: u64,
+    entries: Vec<ScannedEntry>,
+    total_count: usize,
+}
+
+fn name_snapshots() -> &'static [Mutex<Option<Arc<NameSnapshot>>>; 2] {
+    static SNAPSHOTS: OnceLock<[Mutex<Option<Arc<NameSnapshot>>>; 2]> = OnceLock::new();
+    SNAPSHOTS.get_or_init(|| [Mutex::new(None), Mutex::new(None)])
 }
 
 type ScanGeneration = (&'static AtomicU64, u64);
@@ -130,6 +147,8 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
         fast: None,
         include_meta: None,
         generation: None,
+        snapshot_generation: None,
+        capture_name_snapshot: None,
         pane: Default::default(),
     });
     let generation = start_list_dir_generation(options.pane, options.generation)?;
@@ -140,10 +159,52 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     // For size/modified sorts we need file metadata, but keep folders name-sorted.
     let include_meta =
         options.include_meta.unwrap_or(false) || (!fast && !matches!(sort.key, SortKey::Name));
+    let mut capture_snapshot = options.capture_name_snapshot.unwrap_or(false)
+        && generation.is_some()
+        && sort.key == SortKey::Name
+        && !include_meta
+        && !search.filters.has_filters();
+
+    // Only reuse a complete listing explicitly identified by this pane. A
+    // forced refresh or a metadata-dependent query always scans the folder.
+    if let Some(snapshot_generation) = options.snapshot_generation.filter(|_| {
+        generation.is_some()
+            && sort.key == SortKey::Name
+            && !include_meta
+            && !search.filters.has_filters()
+    }) {
+        let snapshot = name_snapshots()[options.pane as usize]
+            .lock()
+            .unwrap()
+            .clone();
+        if let Some(snapshot) = snapshot.filter(|snapshot| {
+            snapshot.generation == snapshot_generation
+                && snapshot.path == target
+                && snapshot.direction == sort.dir
+        }) {
+            let mut entries = Vec::new();
+            for (index, entry) in snapshot.entries.iter().enumerate() {
+                if should_cancel_list_dir(generation, index) {
+                    return Err(LIST_DIR_CANCEL_MESSAGE.into());
+                }
+                if entry.normalized_name.contains(&name_query) {
+                    entries.push(entry.file_entry.clone());
+                }
+            }
+            if is_list_dir_generation_stale(generation) {
+                return Err(LIST_DIR_CANCEL_MESSAGE.into());
+            }
+            return Ok(ListDirResult {
+                entries,
+                total_count: snapshot.total_count,
+            });
+        }
+    }
 
     let entries = fs::read_dir(&target).map_err(|err| err.to_string())?;
     let mut items = Vec::new();
     let mut total_count = 0;
+    let mut snapshot_bytes = 0usize;
 
     let mut scanned = 0;
     for entry in entries {
@@ -157,10 +218,27 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
         };
         total_count += 1;
 
-        if let Some(scanned_entry) =
-            scan_dir_entry(entry, include_meta, &name_query, &search.filters)
-        {
+        if let Some(scanned_entry) = scan_dir_entry(
+            entry,
+            include_meta,
+            if capture_snapshot { "" } else { &name_query },
+            &search.filters,
+        ) {
+            if capture_snapshot {
+                snapshot_bytes = snapshot_bytes
+                    .saturating_add(std::mem::size_of::<ScannedEntry>())
+                    .saturating_add(scanned_entry.file_entry.name.len())
+                    .saturating_add(scanned_entry.file_entry.path.len())
+                    .saturating_add(scanned_entry.normalized_name.len());
+            }
             items.push(scanned_entry);
+            if capture_snapshot
+                && (items.len() > NAME_SNAPSHOT_ENTRY_LIMIT
+                    || snapshot_bytes > NAME_SNAPSHOT_BYTE_LIMIT)
+            {
+                capture_snapshot = false;
+                items.retain(|item| item.normalized_name.contains(&name_query));
+            }
         }
     }
     if is_list_dir_generation_stale(generation) {
@@ -192,8 +270,26 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     if is_list_dir_generation_stale(generation) {
         return Err(LIST_DIR_CANCEL_MESSAGE.into());
     }
+    if let Some((_, value)) =
+        generation.filter(|_| capture_snapshot && items.len() <= NAME_SNAPSHOT_ENTRY_LIMIT)
+    {
+        let mut slot = name_snapshots()[options.pane as usize].lock().unwrap();
+        if !is_list_dir_generation_stale(generation) {
+            *slot = Some(Arc::new(NameSnapshot {
+                path: target,
+                direction: sort.dir,
+                generation: options.snapshot_generation.unwrap_or(value),
+                entries: items.clone(),
+                total_count,
+            }));
+        }
+    }
     Ok(ListDirResult {
-        entries: items.into_iter().map(|item| item.file_entry).collect(),
+        entries: items
+            .into_iter()
+            .filter(|item| !capture_snapshot || item.normalized_name.contains(&name_query))
+            .map(|item| item.file_entry)
+            .collect(),
         total_count,
     })
 }
@@ -310,6 +406,8 @@ mod tests {
                         fast: Some(true),
                         include_meta: None,
                         generation: None,
+                        snapshot_generation: None,
+                        capture_name_snapshot: None,
                         pane,
                     }),
                 )
@@ -326,5 +424,84 @@ mod tests {
             assert!(list("type:folder >=0B").entries.is_empty());
             assert_eq!(list("concert").entries.len(), 4);
         }
+    }
+
+    #[test]
+    fn name_search_reuses_only_the_matching_complete_snapshot() {
+        let root = test_folder();
+        fs::write(root.0.join("Alpha.txt"), b"first").unwrap();
+        fs::write(root.0.join("日本語.txt"), b"text").unwrap();
+        fs::write(root.0.join("Beta.mp4"), b"video").unwrap();
+        fs::create_dir(root.0.join("Art")).unwrap();
+        let list = |search: &str,
+                    generation: u64,
+                    snapshot_generation: Option<u64>,
+                    direction: SortDir| {
+            list_dir(
+                root.0.to_string_lossy().into_owned(),
+                Some(ListDirOptions {
+                    sort: Some(super::super::super::SortState {
+                        key: SortKey::Name,
+                        dir: direction,
+                    }),
+                    search: Some(search.into()),
+                    fast: Some(true),
+                    include_meta: None,
+                    generation: Some(generation),
+                    snapshot_generation,
+                    capture_name_snapshot: Some(true),
+                    pane: FilePane::Bottom,
+                }),
+            )
+            .unwrap()
+        };
+        let initial = list("", 100, None, SortDir::Asc);
+        assert_eq!(initial.total_count, 4);
+        fs::remove_file(root.0.join("Alpha.txt")).unwrap();
+        fs::write(root.0.join("Added.txt"), b"new").unwrap();
+        let cached = list("a", 101, Some(100), SortDir::Asc);
+        assert!(cached.entries.iter().any(|entry| entry.name == "Alpha.txt"));
+        assert!(!cached.entries.iter().any(|entry| entry.name == "Added.txt"));
+        assert_eq!(cached.total_count, 4);
+
+        // Structured filters and changed sort order must scan, not use a
+        // snapshot that cannot answer those queries.
+        let typed = list("type:video", 102, Some(100), SortDir::Asc);
+        assert_eq!(typed.entries.len(), 1);
+        assert_eq!(typed.entries[0].name, "Beta.mp4");
+        let descending = list("a", 103, Some(100), SortDir::Desc);
+        assert!(descending
+            .entries
+            .iter()
+            .any(|entry| entry.name == "Added.txt"));
+        assert!(!descending
+            .entries
+            .iter()
+            .any(|entry| entry.name == "Alpha.txt"));
+
+        // The watcher/refresh path requests a fresh listing and gives later
+        // name searches a new snapshot generation.
+        list("", 104, None, SortDir::Asc);
+        let refreshed = list("a", 105, Some(104), SortDir::Asc);
+        assert!(refreshed
+            .entries
+            .iter()
+            .any(|entry| entry.name == "Added.txt"));
+        assert!(!refreshed
+            .entries
+            .iter()
+            .any(|entry| entry.name == "Alpha.txt"));
+        let unicode = list("日本", 106, Some(104), SortDir::Asc);
+        assert_eq!(unicode.entries[0].name, "日本語.txt");
+        let sized = list(">4B", 107, Some(104), SortDir::Asc);
+        assert_eq!(sized.entries.len(), 1);
+        assert_eq!(sized.entries[0].name, "Beta.mp4");
+
+        // A first filtered scan can capture the complete folder for a later
+        // unrelated name query without exposing the other entries yet.
+        let filtered = list("Beta", 108, None, SortDir::Asc);
+        assert_eq!(filtered.entries.len(), 1);
+        let another_name = list("日本", 109, Some(108), SortDir::Asc);
+        assert_eq!(another_name.entries[0].name, "日本語.txt");
     }
 }

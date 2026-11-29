@@ -19,6 +19,9 @@ export type ListDirOptions = {
   // Optional request generation so the backend can cancel stale scans.
   generation?: number;
   pane?: "main" | "bottom";
+  // Reuse the matching native, unfiltered name-sorted listing when available.
+  snapshotGeneration?: number;
+  captureNameSnapshot?: boolean;
 };
 
 export type ListDirResult = {

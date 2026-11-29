@@ -40,6 +40,8 @@ const overwrite = { id: "overwrite", destination: "C:\\to\\report.txt", previous
 let overwrites = [overwrite];
 mockIPC((command, args) => {
   if (command === "webhook_work") return { failures: [], total: 0, missed: 0, error: null };
+  if (command === "remote_begin_listing") return "listing";
+  if (command === "remote_cancel_listing") return;
   if (command === "remote_list") return { path: "/test", sessionId: 7, entries: entries("/test", "/"), omittedEntries: 0 };
   if (command === "remote_recovery_details") return [...journal];
   if (command === "local_overwrite_recovery") return [...overwrites];

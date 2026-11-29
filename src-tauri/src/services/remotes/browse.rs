@@ -90,6 +90,7 @@ pub(super) async fn read_directory_controlled(
 ) -> Result<(String, Vec<Entry>, usize)> {
     checkpoint()?;
     let path = canonical(wire, if path.is_empty() { "." } else { path }).await?;
+    checkpoint()?;
     let packet = wire
         .path_request(Request::OpenDir, path.as_bytes(), Reply::Handle)
         .await?;

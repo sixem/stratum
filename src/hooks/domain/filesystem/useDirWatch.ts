@@ -23,7 +23,7 @@ import {
   subscribeToWatchEvent,
   type QueuedWatchChange,
 } from "./watchEventSubscriptions";
-import { markDirectoryWatchFailed, useDirectoryWatchRecovery } from "./useDirectoryWatchRecovery";
+import { markDirectoryWatchFailed, noteDirectoryWatchChange, setDirectoryWatchListener, useDirectoryWatchRecovery } from "./useDirectoryWatchRecovery";
 
 type UseDirWatchOptions = {
   pane?: "main" | "bottom";
@@ -327,6 +327,7 @@ export const useDirWatch = ({
   const queueWatchChange = useCallback(
     (change: QueuedWatchChange) => {
       const key = folderPathKey(change.watchedPath);
+      noteDirectoryWatchChange(change.watchedPath);
       if (change.watchFailed) markDirectoryWatchFailed(pane, change.watchedPath);
       const pending = pendingChangesRef.current;
       const folder = pending.get(key) ?? {
@@ -348,27 +349,33 @@ export const useDirWatch = ({
 
   useEffect(() => {
     if (!enabled) return;
-    return subscribeToWatchEvent({
+    const stop = subscribeToWatchEvent({
       eventName: "dir_changed",
       normalizePayload: normalizeDirChangedEvent,
       onChange: queueWatchChange,
+      onReady: () => setDirectoryWatchListener(pane, "changed", true),
       onError: (error) => {
+        setDirectoryWatchListener(pane, "changed", false);
         log("listen failed: %o", error);
       },
     });
-  }, [enabled, queueWatchChange]);
+    return () => { setDirectoryWatchListener(pane, "changed", false); stop(); };
+  }, [enabled, pane, queueWatchChange]);
 
   useEffect(() => {
     if (!enabled) return;
-    return subscribeToWatchEvent({
+    const stop = subscribeToWatchEvent({
       eventName: "dir_rename",
       normalizePayload: normalizeDirRenameEvent,
       onChange: queueWatchChange,
+      onReady: () => setDirectoryWatchListener(pane, "renamed", true),
       onError: (error) => {
+        setDirectoryWatchListener(pane, "renamed", false);
         log("rename listen failed: %o", error);
       },
     });
-  }, [enabled, queueWatchChange]);
+    return () => { setDirectoryWatchListener(pane, "renamed", false); stop(); };
+  }, [enabled, pane, queueWatchChange]);
 
   useDirectoryWatchRecovery({ enabled, pane, sharesWatch, path: activeTabPath, refreshFolder: recoverVisibleFolder });
 

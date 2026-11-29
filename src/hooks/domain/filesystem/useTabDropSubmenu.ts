@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listDir } from "@/api";
 import { listRemoteTabFolders } from "@/modules/remoteTabFolders";
 import type { DropTarget, DropTargetSubmenuItem, TabDropSubmenuState } from "@/lib";
-import { getParentPath, getPathName, normalizePath } from "@/lib";
+import { folderPathKey, getParentPath, getPathName } from "@/lib";
 import {
   getDirectoryChildVersion,
   useDirectoryChildStateRevision,
@@ -50,8 +50,8 @@ const toSubmenuItems = (entries: { isDir: boolean; name: string; path: string }[
   );
 
 const itemBelongsToSubmenu = (items: DropTargetSubmenuItem[], path: string) => {
-  const pathKey = normalizePath(path);
-  return items.some((item) => normalizePath(item.path) === pathKey);
+  const pathKey = folderPathKey(path);
+  return items.some((item) => folderPathKey(item.path) === pathKey);
 };
 
 export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }: UseTabDropSubmenuOptions) => {
@@ -137,12 +137,12 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
         }
         return;
       }
-      const cacheKey = normalizePath(trimmedPath);
+      const cacheKey = folderPathKey(trimmedPath);
       const hostKey = `${tabId}\u0000${cacheKey}`;
       activeHostKeyRef.current = hostKey;
       const requestId = ++requestIdRef.current;
       const parentPath = includeParent ? getParentPath(trimmedPath) : null;
-      const parent: DropTargetSubmenuItem | null = parentPath && normalizePath(parentPath) !== cacheKey
+      const parent: DropTargetSubmenuItem | null = parentPath && folderPathKey(parentPath) !== cacheKey
         ? { path: parentPath, name: getPathName(parentPath) || parentPath, parent: true }
         : null;
       // The parent is known immediately and is independent of the child cache.
@@ -248,7 +248,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
       clearCloseTimer();
       if (
         submenu.hostTabId === tabId &&
-        activeHostKeyRef.current === (profileId ? JSON.stringify([tabId, profileId, path]) : `${tabId}\u0000${normalizePath(path)}`)
+        activeHostKeyRef.current === (profileId ? JSON.stringify([tabId, profileId, path]) : `${tabId}\u0000${folderPathKey(path)}`)
       ) {
         clearOpenTimer();
         pendingHostRef.current = null;
@@ -257,7 +257,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
 
       if (
         pendingHostRef.current?.tabId === tabId &&
-        pendingHostRef.current.profileId === profileId && (profileId ? pendingHostRef.current.path === path : normalizePath(pendingHostRef.current.path) === normalizePath(path))
+        pendingHostRef.current.profileId === profileId && (profileId ? pendingHostRef.current.path === path : folderPathKey(pendingHostRef.current.path) === folderPathKey(path))
       ) {
         return;
       }
@@ -296,7 +296,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
     const hostTabId = submenu.hostTabId;
     if (!hostPath || !hostTabId) return;
     if (submenu.loading) return;
-    const cacheKey = normalizePath(hostPath);
+    const cacheKey = folderPathKey(hostPath);
     const cachedEntry = cacheRef.current.get(cacheKey) ?? null;
     const currentVersion = getDirectoryChildVersion(hostPath);
     if (cachedEntry && cachedEntry.version === currentVersion) return;

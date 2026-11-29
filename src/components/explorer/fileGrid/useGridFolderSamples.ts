@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { listFolderThumbSamplesBatch } from "@/api";
-import { normalizePath } from "@/lib";
+import { folderPathKey } from "@/lib";
 import { getDirectoryChildVersion } from "@/modules";
 import type { ThumbnailLookup, ThumbnailRequest } from "@/types";
 
@@ -38,6 +38,13 @@ type GridFolderSamplesState = {
 };
 
 const FOLDER_SAMPLE_CACHE_LIMIT = 3000;
+const FOLDER_SAMPLE_CONCURRENCY = 4;
+const FOLDER_SAMPLE_RETRY_LIMIT = 1000;
+const FOLDER_SAMPLE_RETRY_BASE_MS = 500;
+const FOLDER_SAMPLE_RETRY_MAX_MS = 60_000;
+
+type SampleRequest = { generation: number };
+type SampleRetry = { version: number; attempts: number; retryAt: number };
 
 const upsertFolderSample = (
   cache: Map<string, CachedFolderSample>,
@@ -72,13 +79,21 @@ export const useGridFolderSamples = ({
   const [folderSampleByPath, setFolderSampleByPath] = useState<Map<string, CachedFolderSample>>(
     new Map(),
   );
-  const pendingFolderFetchesRef = useRef<Set<string>>(new Set());
+  const pendingFolderFetchesRef = useRef<Map<string, SampleRequest>>(new Map());
+  const retriesRef = useRef<Map<string, SampleRetry>>(new Map());
   const folderSampleGenerationRef = useRef(0);
   const requestedFolderSampleThumbsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(false);
+  const [sampleRevision, setSampleRevision] = useState(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; folderSampleGenerationRef.current += 1; };
+  }, []);
 
   useEffect(() => {
     folderSampleGenerationRef.current += 1;
-    pendingFolderFetchesRef.current.clear();
+    retriesRef.current.clear();
     requestedFolderSampleThumbsRef.current.clear();
     setFolderSampleByPath(new Map());
   }, [thumbResetKey, thumbnailFolders, thumbnailSvgs, thumbnailVideos]);
@@ -88,78 +103,81 @@ export const useGridFolderSamples = ({
     requestedFolderSampleThumbsRef.current.clear();
   }, [directoryChildRevision, thumbnailsEnabled, viewKey]);
 
+  useEffect(() => { retriesRef.current.clear(); }, [viewKey]);
+
   useEffect(() => {
     if (!thumbnailsEnabled || !thumbnailFolders || loading || interactionActive) return;
     if (folderPaths.length === 0) return;
-    const pendingPaths = folderPaths.filter((folderPath) => {
-      const key = normalizePath(folderPath);
-      if (!key) return false;
-      const cachedSample = folderSampleByPath.get(key) ?? null;
-      if (cachedSample && cachedSample.version === getDirectoryChildVersion(folderPath)) {
-        return false;
-      }
-      if (pendingFolderFetchesRef.current.has(key)) return false;
-      return true;
-    });
-    if (pendingPaths.length === 0) return;
-    const requestGeneration = folderSampleGenerationRef.current;
-    pendingPaths.forEach((path) => pendingFolderFetchesRef.current.add(normalizePath(path)));
-    void listFolderThumbSamplesBatch(pendingPaths, {
-      allowVideos: thumbnailVideos,
-      allowSvgs: thumbnailSvgs,
-    })
-      .then((results) => {
-        if (requestGeneration !== folderSampleGenerationRef.current) return;
-        setFolderSampleByPath((previous) => {
-          const next = new Map(previous);
-          results.forEach((result) => {
-            const folderKey = normalizePath(result.folderPath);
-            if (!folderKey) return;
-            upsertFolderSample(next, folderKey, {
-              samplePath: result.samplePath?.trim() || null,
-              version: getDirectoryChildVersion(result.folderPath),
+    const pending = pendingFolderFetchesRef.current;
+    const retries = retriesRef.current;
+    const now = performance.now();
+    let nextRetry = Infinity;
+    for (const path of folderPaths) {
+      const key = folderPathKey(path);
+      if (!key || pending.has(key)) continue;
+      const version = getDirectoryChildVersion(path);
+      if (folderSampleByPath.get(key)?.version === version) { retries.delete(key); continue; }
+      let retry = retries.get(key);
+      if (retry && retry.version !== version) { retries.delete(key); retry = undefined; }
+      if (retry && retry.retryAt > now) { nextRetry = Math.min(nextRetry, retry.retryAt); continue; }
+      if (pending.size >= FOLDER_SAMPLE_CONCURRENCY) break;
+
+      const request: SampleRequest = { generation: folderSampleGenerationRef.current };
+      pending.set(key, request);
+      const finish = (status: "ok" | "empty" | "error", samplePath: string | null) => {
+        if (pending.get(key) !== request) return;
+        pending.delete(key);
+        if (!mountedRef.current) return;
+        if (request.generation === folderSampleGenerationRef.current) {
+          if (getDirectoryChildVersion(path) !== version) {
+            retries.delete(key);
+          } else if (status === "error" || (status === "ok" && !samplePath)) {
+            const previous = retries.get(key);
+            const attempts = previous?.version === version ? previous.attempts + 1 : 1;
+            const delay = Math.min(FOLDER_SAMPLE_RETRY_BASE_MS * 2 ** Math.min(attempts - 1, 8), FOLDER_SAMPLE_RETRY_MAX_MS);
+            retries.delete(key);
+            retries.set(key, { version, attempts, retryAt: performance.now() + delay });
+            if (retries.size > FOLDER_SAMPLE_RETRY_LIMIT) retries.delete(retries.keys().next().value!);
+          } else {
+            retries.delete(key);
+            setFolderSampleByPath((previous) => {
+              const next = new Map(previous);
+              upsertFolderSample(next, key, { samplePath: status === "empty" ? null : samplePath, version });
+              return next;
             });
-          });
-          return next;
-        });
-      })
-      .catch(() => {
-        if (requestGeneration !== folderSampleGenerationRef.current) return;
-        setFolderSampleByPath((previous) => {
-          const next = new Map(previous);
-          pendingPaths.forEach((folderPath) => {
-            const folderKey = normalizePath(folderPath);
-            if (!folderKey) return;
-            upsertFolderSample(next, folderKey, {
-              samplePath: null,
-              version: getDirectoryChildVersion(folderPath),
-            });
-          });
-          return next;
-        });
-      })
-      .finally(() => {
-        pendingPaths.forEach((folderPath) =>
-          pendingFolderFetchesRef.current.delete(normalizePath(folderPath)),
-        );
-      });
+          }
+        }
+        setSampleRevision(value => value + 1);
+      };
+      void listFolderThumbSamplesBatch([path], { allowVideos: thumbnailVideos, allowSvgs: thumbnailSvgs })
+        .then((results) => {
+          const result = results.find(item => folderPathKey(item.folderPath) === key);
+          finish(result?.status ?? "error", result?.samplePath?.trim() || null);
+        }).catch(() => finish("error", null));
+    }
+    if (nextRetry !== Infinity) {
+      const timer = window.setTimeout(() => setSampleRevision(value => value + 1), Math.max(0, nextRetry - performance.now()));
+      return () => window.clearTimeout(timer);
+    }
   }, [
     directoryChildRevision,
     folderPaths,
     folderSampleByPath,
     interactionActive,
     loading,
+    sampleRevision,
     thumbnailFolders,
     thumbnailSvgs,
     thumbnailVideos,
     thumbnailsEnabled,
+    viewKey,
   ]);
 
   const folderThumbRequests = useMemo(() => {
     if (!thumbnailsEnabled || !thumbnailFolders || loading || interactionActive) return [];
     const requests: ThumbnailRequest[] = [];
     for (const folderPath of folderPaths) {
-      const folderKey = normalizePath(folderPath);
+      const folderKey = folderPathKey(folderPath);
       const sample = folderSampleByPath.get(folderKey);
       if (!sample || sample.version !== getDirectoryChildVersion(folderKey)) continue;
       const samplePath = sample.samplePath;
@@ -173,6 +191,7 @@ export const useGridFolderSamples = ({
   }, [
     folderPaths,
     folderSampleByPath,
+    directoryChildRevision,
     interactionActive,
     loading,
     thumbnailFolders,
@@ -194,7 +213,7 @@ export const useGridFolderSamples = ({
     const next = new Map<string, FolderThumbnail>();
     if (!thumbnailsEnabled || !thumbnailFolders) return next;
     folderPaths.forEach((folderPath) => {
-      const folderKey = normalizePath(folderPath);
+      const folderKey = folderPathKey(folderPath);
       if (!folderKey) return;
       const sample = folderSampleByPath.get(folderKey);
       if (!sample) return;
@@ -206,7 +225,7 @@ export const useGridFolderSamples = ({
       next.set(folderPath, { path: samplePath, url: sampleThumb });
     });
     return next;
-  }, [folderPaths, folderSampleByPath, thumbnailFolders, thumbSource, thumbnailsEnabled]);
+  }, [directoryChildRevision, folderPaths, folderSampleByPath, thumbnailFolders, thumbSource, thumbnailsEnabled]);
 
   return {
     folderThumbRequestCount: folderThumbRequests.length,

@@ -6,10 +6,15 @@ export type RemoteEntry = FileEntry & { isSymlink?: boolean };
 
 export { remoteParent, remoteCrumbs } from "../../lib/remotePaths.ts";
 
-export function displayRemoteEntries(entries: RemoteEntry[], sort: SortState, search: string, showHidden: boolean) {
+export function sortRemoteEntries(entries: RemoteEntry[], sort: SortState, showHidden: boolean) {
+  const visible = showHidden ? entries.slice() : entries.filter(entry => !entry.name.startsWith("."));
+  return visible.sort((a, b) => compareFolderEntries(a, b, sort, true));
+}
+
+// Filtering an ordered listing preserves its sort order and avoids sorting while typing.
+export function filterRemoteEntries(entries: RemoteEntry[], search: string) {
   const query = search.toLowerCase();
-  return entries.filter(entry => (showHidden || !entry.name.startsWith(".")) && entry.name.toLowerCase().includes(query))
-    .sort((a, b) => compareFolderEntries(a, b, sort, true));
+  return query ? entries.filter(entry => entry.name.toLowerCase().includes(query)) : entries;
 }
 
 export const canBrowseEntry = (entry: RemoteEntry) => entry.isDir;

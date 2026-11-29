@@ -2,12 +2,13 @@
 import { useCallback, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import { listDirWithParent } from "@/api";
-import { toMessage } from "@/lib";
+import { folderPathKey, toMessage } from "@/lib";
 import { DIR_CACHE_ENTRY_LIMIT, DIR_CACHE_LIMIT } from "@/constants";
 import type { FileEntry, ListDirOptions } from "@/types";
 import { resolveQuery } from "./fileManager.query";
 import type { DirCacheEntry, FileManagerDebug, LoadDirOptions } from "./fileManager.types";
 import { DirectoryCache } from "./directoryCache";
+import { directoryWatchToken } from "./useDirectoryWatchRecovery";
 import { buildQueryKey, DirectoryRequests } from "./directoryRequests";
 import type { DirectoryRequest } from "./directoryRequests";
 
@@ -44,6 +45,7 @@ export const useDirectoryLoader = ({
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   const [failedPath, setFailedPath] = useState<string | null>(null);
   const currentPathRef = useRef("");
+  const nameSnapshotRef = useRef<{ path: string; direction: string; generation: number; watch: string } | null>(null);
   const [requests] = useState(() => new DirectoryRequests());
   const [cache] = useState(() => new DirectoryCache(DIR_CACHE_LIMIT, DIR_CACHE_ENTRY_LIMIT));
 
@@ -70,6 +72,15 @@ export const useDirectoryLoader = ({
       const target = path.trim();
       if (!target) return;
       const query = resolveQuery(options, requests.pending?.query ?? requests.displayed?.query);
+      const canUseNameSnapshot = query.sort.key === "name" && options?.fast !== false && !options?.includeMeta;
+      const watch = directoryWatchToken(pane, target);
+      const snapshot = nameSnapshotRef.current;
+      const sameSnapshot = snapshot && watch && snapshot.watch === watch
+        && folderPathKey(snapshot.path) === folderPathKey(target) && snapshot.direction === query.sort.dir;
+      if (options?.force || !canUseNameSnapshot || !sameSnapshot) nameSnapshotRef.current = null;
+      const snapshotGeneration = options?.reuseNameSnapshot && !options?.force && canUseNameSnapshot && sameSnapshot
+        ? snapshot.generation : undefined;
+      const captureNameSnapshot = Boolean(watch && canUseNameSnapshot);
       const key = buildQueryKey(target, query);
       const linked = options?.linked;
       // Keep the counterpart's current listing until the linked folder opens.
@@ -93,13 +104,25 @@ export const useDirectoryLoader = ({
       const start = perf.enabled ? performance.now() : 0;
       try {
         // The native listing already returns folders first in the requested order.
-        const result = await listDirWithParent(target, {
+        let result = await listDirWithParent(target, {
           ...query,
           fast: options?.fast ?? query.sort.key === "name",
           includeMeta: options?.includeMeta,
           generation,
           pane,
+          snapshotGeneration,
+          captureNameSnapshot,
         });
+        if (snapshotGeneration !== undefined && directoryWatchToken(pane, target) !== watch) {
+          if (restoreRevision !== getRestoreRevision() || requests.pending !== request) return;
+          nameSnapshotRef.current = null;
+          const nextGeneration = Math.max(Date.now(), lastGeneration[pane] + 1);
+          lastGeneration[pane] = nextGeneration;
+          result = await listDirWithParent(target, {
+            ...query, fast: options?.fast ?? query.sort.key === "name", includeMeta: options?.includeMeta,
+            generation: nextGeneration, pane,
+          });
+        }
         if (restoreRevision !== getRestoreRevision() || (linked && !linked.isCurrent()) || !requests.commit(request)) return;
         if (linked) {
           loadIdRef.current += 1;
@@ -113,6 +136,9 @@ export const useDirectoryLoader = ({
         }
         showSnapshot(request, result);
         cache.remember(key, result);
+        if (captureNameSnapshot && snapshotGeneration === undefined && directoryWatchToken(pane, target) === watch) {
+          nameSnapshotRef.current = { path: target, direction: query.sort.dir, generation, watch: watch! };
+        }
         log("loadDir done: %s (%d entries)", target, result.entries.length);
       } catch (error) {
         if (restoreRevision !== getRestoreRevision() || requests.pending !== request) return;
@@ -149,6 +175,7 @@ export const useDirectoryLoader = ({
 
   const clearDir = useCallback((_options?: { silent?: boolean }) => {
     requests.clear();
+    nameSnapshotRef.current = null;
     loadIdRef.current += 1;
     currentPathRef.current = "";
     primeEntryMeta([], "");

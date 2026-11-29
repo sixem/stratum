@@ -5,6 +5,7 @@ import type { DropTargetSubmenuItem } from "@/lib/dropTarget";
 import type { RemoteEntry } from "@/components/remote/remoteDirectory";
 import { connectRemote, useRemoteHosts } from "./remoteHosts";
 import { useSettingsStore } from "./settings.store";
+import { remoteListingRequest } from "./remoteListingRequest";
 
 export async function listRemoteTabFolders(profileId: string, path: string, children: boolean, parent: boolean, signal: AbortSignal) {
   const profile = useRemoteHosts.getState().profiles.find(item => item.id === profileId);
@@ -15,7 +16,11 @@ export async function listRemoteTabFolders(profileId: string, path: string, chil
   if (!sessionId) throw new Error("Host disconnected.");
   const remote = { profileId, sessionId };
   const items: DropTargetSubmenuItem[] = [];
-  const listing = children ? await invoke<{ path: string; entries: RemoteEntry[] }>("remote_list", { ...remote, path }) : null;
+  const listing = children ? await remoteListingRequest(signal,
+    () => invoke<string>("remote_begin_listing", remote),
+    listingId => invoke<{ path: string; entries: RemoteEntry[] }>("remote_list", { ...remote, path, listingId }),
+    listingId => invoke("remote_cancel_listing", { ...remote, listingId }),
+  ) : null;
   signal.throwIfAborted();
   if (listing) {
     const hidden = useSettingsStore.getState().remoteShowHidden;

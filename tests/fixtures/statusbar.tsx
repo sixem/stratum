@@ -36,6 +36,8 @@ function footer(message: string, loading: boolean) {
 
 async function run() {
   mockIPC(async (command, args: any) => {
+    if (command === "remote_begin_listing") return "listing";
+    if (command === "remote_cancel_listing") return;
     if (command === "remote_list") {
       await new Promise<void>(resolve => { finishList = resolve; });
       return { path: args.path, sessionId: args.sessionId, omittedEntries: 0, entries: [] };

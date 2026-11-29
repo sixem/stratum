@@ -204,6 +204,8 @@ pub fn run() {
             app::commands::list_indexed_drive_statuses,
             app::commands::list_indexable_drive_roots,
             app::commands::query_indexed_paths,
+            app::commands::begin_indexed_query,
+            app::commands::cancel_indexed_query,
             app::commands::query_indexed_path_page,
             app::commands::query_indexed_folder_page,
             app::commands::quick_move_destination_exists,
@@ -221,7 +223,15 @@ pub fn run() {
             services::remotes::remote_disconnect,
             #[cfg(windows)]
             services::remotes::remote_list,
+            #[cfg(windows)]
+            services::remotes::remote_begin_listing,
+            #[cfg(windows)]
+            services::remotes::remote_cancel_listing,
             services::remotes::properties::remote_properties,
+            #[cfg(windows)]
+            services::remotes::remote_begin_thumbnail,
+            #[cfg(windows)]
+            services::remotes::remote_cancel_thumbnail,
             #[cfg(windows)]
             services::remotes::remote_thumbnail,
             services::remotes::remote_link_target,

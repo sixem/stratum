@@ -1,5 +1,6 @@
 // App-scoped connections are keyed by a saved profile, independently of tab lifetime.
 mod browse;
+mod cancellable_requests;
 mod connection;
 pub(crate) mod delete_recovery;
 mod direct_events;
@@ -26,6 +27,7 @@ use tokio::sync::{watch, Mutex as AsyncMutex, Semaphore};
 use wire::{Error, Wire};
 
 const DISCONNECTED: &str = "The remote host is disconnected. Reconnect to browse it.";
+static THUMBNAIL_DECODE_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 type Sessions = HashMap<String, Arc<Session>>;
 type OnExit = Arc<dyn Fn(Disconnected) + Send + Sync>;
 
@@ -39,6 +41,8 @@ struct Session {
     stop: watch::Sender<bool>,
     finished: watch::Receiver<bool>,
     thumbnail_slot: Semaphore,
+    listing_requests: Arc<cancellable_requests::CancellableRequests>,
+    thumbnail_requests: Arc<cancellable_requests::CancellableRequests>,
 }
 // A cancelled future can leave an incomplete SFTP packet on the stream.
 struct RetireOnCancel {
@@ -168,6 +172,8 @@ impl Remotes {
             stop,
             finished,
             thumbnail_slot: Semaphore::new(1),
+            listing_requests: Arc::default(),
+            thumbnail_requests: Arc::default(),
         });
         sessions.insert(id.into(), session.clone());
         let registry = Arc::downgrade(&self.0);
@@ -243,6 +249,33 @@ impl Remotes {
         let (path, entries, omitted_entries) = session
             .complete(read_directory(&mut wire, path, false), 60)
             .await?;
+        Ok(Listing {
+            path,
+            entries,
+            session_id: session.id,
+            omitted_entries,
+        })
+    }
+    async fn list_view(
+        &self,
+        id: &str,
+        path: &str,
+        expected: u32,
+        request_id: &str,
+    ) -> Result<Listing, String> {
+        let session = self.current(id, Some(expected))?;
+        let mut request = session.listing_requests.start(request_id)?;
+        check_path(path, false).map_err(|e| e.message().to_owned())?;
+        let mut wire = request.lock(&session.wire).await?;
+        let (path, entries, omitted_entries) = session
+            .complete(
+                browse::read_directory_controlled(&mut wire, path, false, &mut || {
+                    request.checkpoint().map_err(Error::Request)
+                }),
+                60,
+            )
+            .await?;
+        request.checkpoint()?;
         Ok(Listing {
             path,
             entries,
@@ -376,10 +409,40 @@ pub(crate) async fn remote_list(
     profile_id: String,
     path: String,
     session_id: Option<u32>,
+    listing_id: Option<String>,
 ) -> Result<Listing, String> {
+    let remotes = manager(&webview)?;
+    match listing_id {
+        Some(id) => {
+            remotes
+                .list_view(&profile_id, &path, session_id.ok_or(DISCONNECTED)?, &id)
+                .await
+        }
+        None => remotes.list(&profile_id, &path, session_id).await,
+    }
+}
+#[tauri::command]
+pub(crate) fn remote_begin_listing(
+    webview: Webview,
+    profile_id: String,
+    session_id: u32,
+) -> Result<String, String> {
     manager(&webview)?
-        .list(&profile_id, &path, session_id)
-        .await
+        .current(&profile_id, Some(session_id))?
+        .listing_requests
+        .register()
+}
+#[tauri::command]
+pub(crate) fn remote_cancel_listing(
+    webview: Webview,
+    profile_id: String,
+    session_id: u32,
+    listing_id: String,
+) -> Result<(), String> {
+    if let Ok(session) = manager(&webview)?.current(&profile_id, Some(session_id)) {
+        session.listing_requests.cancel(&listing_id);
+    }
+    Ok(())
 }
 #[tauri::command]
 pub(crate) async fn remote_resolve_target(
@@ -410,15 +473,76 @@ pub(crate) async fn remote_link_target(
         .await
 }
 #[tauri::command]
+pub(crate) fn remote_begin_thumbnail(
+    webview: Webview,
+    profile_id: String,
+    session_id: u32,
+) -> Result<String, String> {
+    manager(&webview)?
+        .current(&profile_id, Some(session_id))?
+        .thumbnail_requests
+        .register()
+}
+
+#[tauri::command]
+pub(crate) fn remote_cancel_thumbnail(
+    webview: Webview,
+    profile_id: String,
+    session_id: u32,
+    request_id: String,
+) -> Result<(), String> {
+    if let Ok(session) = manager(&webview)?.current(&profile_id, Some(session_id)) {
+        session.thumbnail_requests.cancel(&request_id);
+    }
+    Ok(())
+}
+
+fn thumbnail_checkpoint(request: &Option<cancellable_requests::CancellableRequest>) -> Result<(), String> {
+    match request {
+        Some(request) => request.checkpoint(),
+        None => Ok(()),
+    }
+}
+
+async fn thumbnail_wire<'a>(
+    session: &'a Session,
+    request: &mut Option<cancellable_requests::CancellableRequest>,
+) -> Result<tokio::sync::MutexGuard<'a, Wire>, String> {
+    match request {
+        Some(request) => request.lock(&session.wire).await,
+        None => Ok(session.wire.lock().await),
+    }
+}
+
+async fn thumbnail_permit<'a>(
+    slots: &'a Semaphore,
+    request: &mut Option<cancellable_requests::CancellableRequest>,
+) -> Result<tokio::sync::SemaphorePermit<'a>, String> {
+    match request {
+        Some(request) => tokio::select! {
+            biased;
+            _ = request.cancelled() => Err("Remote thumbnail cancelled.".into()),
+            permit = slots.acquire() => permit.map_err(|_| DISCONNECTED.to_owned()),
+        },
+        None => slots.acquire().await.map_err(|_| DISCONNECTED.to_owned()),
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn remote_thumbnail(
     webview: Webview,
     profile_id: String,
     path: String,
     session_id: Option<u32>,
     cache_mb: u32,
+    request_id: Option<String>,
 ) -> Result<Option<String>, String> {
     check_path(&path, false).map_err(|e| e.message().to_owned())?;
     let session = manager(&webview)?.current(&profile_id, session_id)?;
+    let mut request = request_id
+        .as_deref()
+        .map(|id| session.thumbnail_requests.start(id))
+        .transpose()?;
     // Include time spent waiting for the SFTP connection in this request's
     // generation, so a cache clear also invalidates already queued work.
     let state = webview
@@ -426,26 +550,28 @@ pub(crate) async fn remote_thumbnail(
         .inner()
         .clone();
     let generation = crate::domain::media::thumbs::remote_generation(&state);
-    let _permit = session
-        .thumbnail_slot
-        .acquire()
-        .await
-        .map_err(|_| DISCONNECTED.to_owned())?;
+    let _permit = thumbnail_permit(&session.thumbnail_slot, &mut request).await?;
+    thumbnail_checkpoint(&request)?;
 
     let identity = {
-        let mut wire = session.wire.lock().await;
+        let mut wire = thumbnail_wire(&session, &mut request).await?;
         session
             .complete(thumbnail::identity(&mut wire, &session.host, &path), 20)
             .await?
     };
-    if let Some(ref identity) = identity {
+    thumbnail_checkpoint(&request)?;
+    let Some(identity) = identity else {
+        return Ok(None);
+    };
+    if let Some(ref key) = identity.cache_key {
         let cache = state.clone();
-        let key = identity.clone();
+        let key = key.clone();
         if let Ok(Some(bytes)) = tokio::task::spawn_blocking(move || {
             crate::domain::media::thumbs::remote_cached(&cache, &key)
         })
         .await
         {
+            thumbnail_checkpoint(&request)?;
             use base64::{engine::general_purpose::STANDARD, Engine};
             return Ok(Some(format!(
                 "data:image/webp;base64,{}",
@@ -454,39 +580,52 @@ pub(crate) async fn remote_thumbnail(
         }
     }
     let data = {
-        let mut wire = session.wire.lock().await;
+        let mut wire = thumbnail_wire(&session, &mut request).await?;
         session
-            .complete(thumbnail::read(&mut wire, &path), 20)
+            .complete(
+                thumbnail::read(&mut wire, &path, &identity, &mut || {
+                    thumbnail_checkpoint(&request).map_err(Error::Request)
+                }),
+                60,
+            )
             .await?
     };
-    let confirmed_identity = if data.is_some() && identity.is_some() {
-        let mut wire = session.wire.lock().await;
+    thumbnail_checkpoint(&request)?;
+    let Some(data) = data else { return Ok(None) };
+    let confirmed = {
+        let mut wire = thumbnail_wire(&session, &mut request).await?;
         session
             .complete(thumbnail::identity(&mut wire, &session.host, &path), 20)
             .await?
-    } else {
-        None
     };
-    let identity = identity.filter(|key| confirmed_identity.as_ref() == Some(key));
-    match data {
-        Some(data) => tokio::task::spawn_blocking(move || {
-            use base64::{engine::general_purpose::STANDARD, Engine};
-            let image = thumbnail::decode(data)?;
-            if let (Some(identity), Some(encoded)) =
-                (identity, image.strip_prefix("data:image/webp;base64,"))
-            {
-                if let Ok(bytes) = STANDARD.decode(encoded) {
-                    crate::domain::media::thumbs::store_remote(
-                        &state, &identity, &bytes, cache_mb, generation,
-                    );
-                }
-            }
-            Some(image)
-        })
-        .await
-        .map_err(|_| "Could not decode thumbnail.".into()),
-        None => Ok(None),
+    if confirmed.as_ref() != Some(&identity) {
+        return Ok(None);
     }
+    thumbnail_checkpoint(&request)?;
+    let decode_slots = THUMBNAIL_DECODE_SLOTS.get_or_init(|| Semaphore::new(3));
+    let decode_permit = thumbnail_permit(decode_slots, &mut request).await?;
+    let image = tokio::task::spawn_blocking(move || thumbnail::decode(data))
+        .await
+        .map_err(|_| "Could not decode thumbnail.".to_owned())?;
+    drop(decode_permit);
+    thumbnail_checkpoint(&request)?;
+    let Some(image) = image else { return Ok(None) };
+    if let Some(key) = identity.cache_key {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        if let Some(bytes) = image
+            .strip_prefix("data:image/webp;base64,")
+            .and_then(|value| STANDARD.decode(value).ok())
+        {
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::domain::media::thumbs::store_remote(
+                    &state, &key, &bytes, cache_mb, generation,
+                );
+            })
+            .await;
+        }
+    }
+    thumbnail_checkpoint(&request)?;
+    Ok(Some(image))
 }
 
 #[tauri::command]

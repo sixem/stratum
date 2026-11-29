@@ -19,6 +19,7 @@ type SubscribeToWatchEventOptions<Payload> = {
   eventName: string;
   normalizePayload: Normalizer<Payload>;
   onChange: (change: QueuedWatchChange) => void;
+  onReady?: () => void;
   onError: (error: unknown) => void;
 };
 
@@ -79,6 +80,7 @@ export const subscribeToWatchEvent = <Payload>({
   eventName,
   normalizePayload,
   onChange,
+  onReady,
   onError,
 }: SubscribeToWatchEventOptions<Payload>) => {
   let active = true;
@@ -97,9 +99,10 @@ export const subscribeToWatchEvent = <Payload>({
         return;
       }
       unlisten = stop;
+      onReady?.();
     })
     .catch((error) => {
-      onError(error);
+      if (active) onError(error);
     });
 
   return () => {

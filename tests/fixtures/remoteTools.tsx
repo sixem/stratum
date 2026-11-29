@@ -38,6 +38,8 @@ async function run() {
     if (command === "get_indexed_search_status") return { state: "ready", catalogRevision: 1 };
     if (command === "list_indexed_drive_statuses") return [{ drivePath: "C:\\", searchable: true }];
     if (command === "quick_move_destination_exists") return args.path === "C:\\incoming";
+    if (command === "remote_begin_listing") return "listing";
+    if (command === "remote_cancel_listing") return;
     if (command === "remote_list") return { path: args.path, sessionId: args.sessionId, omittedEntries: 0,
       entries: [{ name: "report", path: args.path + "/report", isDir: false, isSymlink: false, modified: 0, size: 0 }] };
     if (command === "remote_properties") {

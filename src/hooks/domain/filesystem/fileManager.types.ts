@@ -18,6 +18,7 @@ export type LoadDirOptions = ListDirOptions & {
   force?: boolean;
   silent?: boolean;
   suppressError?: boolean;
+  reuseNameSnapshot?: boolean;
   linked?: LinkedNavigation & { onCommit: () => void };
 };
 

@@ -151,8 +151,12 @@ const FileGrid = ({
   const onVisibleEntries = thumbs.onVisibleEntries;
   const liveVisible = useMemo(() => removals.pending ? visibleItems.filter(item => item.presence !== "pending-removal") : visibleItems, [visibleItems, removals.pending]);
   useEffect(() => {
-    if (onVisibleEntries) onVisibleEntries(liveVisible.flatMap(item => item.type === "entry" ? [item.entry] : []));
-  }, [onVisibleEntries, liveVisible]);
+    if (!onVisibleEntries) return;
+    const first = virtual.visibleStartIndex * columnCount;
+    const last = virtual.visibleEndIndex * columnCount;
+    onVisibleEntries(viewItems.slice(first, last).flatMap(item =>
+      item.type === "entry" && item.presence !== "pending-removal" ? [item.entry] : []));
+  }, [columnCount, onVisibleEntries, viewItems, virtual.visibleStartIndex, virtual.visibleEndIndex]);
 
   const requestThumbs = useThumbnailScope(
     grid.pane, view.viewKey, thumbs.thumbnailsEnabled, thumbs.onRequestThumbs,

@@ -6,6 +6,7 @@ import { toMessage } from "@/lib/fsUtils";
 import type { RemoteEntry } from "./remoteDirectory";
 import { selectRemoteListing, type RemoteListingResult } from "./remoteListingState";
 import { RemoteViewCache } from "./remoteViewCache";
+import { remoteListingRequest } from "@/modules/remoteListingRequest";
 
 type Listing = { path: string; sessionId: number; entries: RemoteEntry[]; omittedEntries: number };
 const listings = new RemoteViewCache<Listing>(64, 16 * 1024 * 1024);
@@ -26,7 +27,13 @@ export function useRemoteListing(hostId: string, path: string, refreshVersion = 
   useEffect(() => {
     if (sessionId === undefined) return;
     let current = true;
-    invoke<Listing>("remote_list", { profileId: hostId, path, sessionId }).then(data => {
+    const controller = new AbortController();
+    const remote = { profileId: hostId, sessionId };
+    remoteListingRequest(controller.signal,
+      () => invoke<string>("remote_begin_listing", remote),
+      listingId => invoke<Listing>("remote_list", { ...remote, path, listingId }),
+      listingId => invoke("remote_cancel_listing", { ...remote, listingId }),
+    ).then(data => {
       if (current && data.sessionId === sessionId) {
         const estimatedBytes = data.entries.reduce((bytes, entry) => bytes + 128 + 2 * (entry.name.length + entry.path.length), 128);
         listings.set(location, data, estimatedBytes);
@@ -35,7 +42,7 @@ export function useRemoteListing(hostId: string, path: string, refreshVersion = 
     }, cause => {
       if (current) { listings.delete(location); setResult({ location, request, error: toMessage(cause, "Could not read the remote folder.") }); }
     });
-    return () => { current = false; };
+    return () => { current = false; controller.abort(); };
   }, [hostId, path, location, request, sessionId]);
   // Reuse only the same host, connection and path; revalidate on every visit.
   const visible = selectRemoteListing(result, location, request);

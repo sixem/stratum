@@ -3,7 +3,7 @@
 // Queries are read-only catalog work, but repeated keystrokes can ask the same
 // question several times while the catalog revision is unchanged. This module
 // keeps that cache policy away from lifecycle and worker code.
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, Arc};
 
 use crate::domain::{
     file_search::{FileSearch, FileSearchFilters},
@@ -14,7 +14,10 @@ use crate::domain::{
 };
 
 use super::{
-    catalog::IndexedCatalogStore, service::IndexedSearchHandle, state::normalize_drive_key,
+    catalog::IndexedCatalogStore,
+    query_requests::{QueryCancellation, QueryRequest},
+    service::IndexedSearchHandle,
+    state::normalize_drive_key,
 };
 
 const QUERY_CACHE_CAPACITY: usize = 24;
@@ -41,7 +44,7 @@ struct QueryCacheKey {
 impl IndexedSearchHandle {
     pub fn query_paths(&self, query: IndexedPathQuery) -> Result<Vec<IndexedPathMatch>, String> {
         let key = build_query_cache_key(&query, false);
-        self.query_catalog(Some(key), |catalog, volumes| {
+        self.query_catalog(Some(key), None, |catalog, volumes| {
             Ok(IndexedPathPage {
                 matches: catalog.query(query, volumes)?,
                 next_cursor: None,
@@ -50,27 +53,36 @@ impl IndexedSearchHandle {
         .map(|page| page.matches)
     }
 
-    pub fn query_path_page(&self, query: IndexedPathPageQuery) -> Result<IndexedPathPage, String> {
+    pub(crate) fn query_path_page(
+        &self,
+        query: IndexedPathPageQuery,
+        request: Option<QueryRequest>,
+    ) -> Result<IndexedPathPage, String> {
         // Revisited search terms can reuse their first page. Later pages are
         // consumed incrementally and should not evict those cached searches.
         let key = query
             .cursor
             .is_none()
             .then(|| build_query_cache_key(&query.search, true));
-        self.query_catalog(key, |catalog, volumes| catalog.query_page(query, volumes))
+        let cancellation = request.as_ref().map(|request| &request.cancellation);
+        self.query_catalog(key, cancellation, |catalog, volumes| {
+            catalog.query_page_controlled(query, volumes, cancellation)
+        })
     }
 
-    pub fn query_folder_page(
+    pub(crate) fn query_folder_page(
         &self,
         query: IndexedFolderPageQuery,
+        request: Option<QueryRequest>,
     ) -> Result<IndexedPathPage, String> {
         if query.search.trim().is_empty()
             || query.scope.scope_roots.as_ref().is_some_and(Vec::is_empty)
         {
             return Ok(IndexedPathPage::default());
         }
-        self.query_catalog(None, |catalog, volumes| {
-            catalog.query_folder_page(query, volumes)
+        let cancellation = request.as_ref().map(|request| &request.cancellation);
+        self.query_catalog(None, cancellation, |catalog, volumes| {
+            catalog.query_folder_page_controlled(query, volumes, cancellation)
         })
     }
 
@@ -99,8 +111,12 @@ impl IndexedSearchHandle {
     fn query_catalog(
         &self,
         cache_key: Option<QueryCacheKey>,
+        cancellation: Option<&Arc<QueryCancellation>>,
         fetch: impl FnOnce(&IndexedCatalogStore, &[(String, String)]) -> Result<IndexedPathPage, String>,
     ) -> Result<IndexedPathPage, String> {
+        if let Some(cancellation) = cancellation {
+            cancellation.check()?;
+        }
         if self.is_shutting_down() || !self.is_enabled() {
             return Ok(IndexedPathPage::default());
         }
@@ -121,6 +137,9 @@ impl IndexedSearchHandle {
             .filter(|mount| mount.verify().is_ok())
             .map(|mount| (mount.drive_path, mount.identity))
             .collect::<Vec<_>>();
+        if let Some(cancellation) = cancellation {
+            cancellation.check()?;
+        }
         if volumes.is_empty() {
             return Ok(IndexedPathPage::default());
         }
@@ -136,6 +155,9 @@ impl IndexedSearchHandle {
             Some(page) => page,
             None => {
                 let page = fetch(catalog, &volumes)?;
+                if let Some(cancellation) = cancellation {
+                    cancellation.check()?;
+                }
                 if let Some(key) = cache_key {
                     self.inner
                         .query_cache
@@ -146,6 +168,10 @@ impl IndexedSearchHandle {
                 page
             }
         };
+
+        if let Some(cancellation) = cancellation {
+            cancellation.check()?;
+        }
 
         if self.is_shutting_down() || !self.is_enabled() {
             return Ok(IndexedPathPage::default());

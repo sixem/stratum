@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 type VirtualRange = {
   startIndex: number;
   endIndex: number;
+  visibleStartIndex: number;
+  visibleEndIndex: number;
   offsetTop: number;
   offsetBottom: number;
   totalHeight: number;
@@ -29,6 +31,8 @@ export function useVirtualRange(
   const rangeRef = useRef<VirtualRange>({
     startIndex: 0,
     endIndex: 0,
+    visibleStartIndex: 0,
+    visibleEndIndex: 0,
     offsetTop: 0,
     offsetBottom: 0,
     totalHeight: 0,
@@ -45,6 +49,8 @@ export function useVirtualRange(
       const fallback: VirtualRange = {
         startIndex: 0,
         endIndex: 0,
+        visibleStartIndex: 0,
+        visibleEndIndex: 0,
         offsetTop: safeInsetTop,
         offsetBottom: totalHeight,
         totalHeight,
@@ -66,6 +72,9 @@ export function useVirtualRange(
     }
 
     const effectiveScrollTop = Math.max(0, scrollTop - safeInsetTop);
+    const visibleStartIndex = Math.min(itemCount, Math.floor(effectiveScrollTop / itemHeight));
+    const visibleEndIndex = Math.min(itemCount,
+      Math.ceil(Math.max(0, scrollTop + resolvedViewportHeight - safeInsetTop) / itemHeight));
     const startIndex = Math.max(0, Math.floor(effectiveScrollTop / itemHeight) - overscan);
     const endIndex = Math.min(
       itemCount,
@@ -77,6 +86,8 @@ export function useVirtualRange(
     const nextRange: VirtualRange = {
       startIndex,
       endIndex,
+      visibleStartIndex,
+      visibleEndIndex,
       offsetTop,
       offsetBottom,
       totalHeight,
@@ -86,6 +97,8 @@ export function useVirtualRange(
     if (
       prev.startIndex === nextRange.startIndex &&
       prev.endIndex === nextRange.endIndex &&
+      prev.visibleStartIndex === nextRange.visibleStartIndex &&
+      prev.visibleEndIndex === nextRange.visibleEndIndex &&
       prev.offsetTop === nextRange.offsetTop &&
       prev.totalHeight === nextRange.totalHeight
     ) {

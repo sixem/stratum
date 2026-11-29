@@ -15,7 +15,7 @@ pub struct FileEntry {
     pub modified: Option<u64>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
     Name,
@@ -23,7 +23,7 @@ pub enum SortKey {
     Modified,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SortDir {
     Asc,
@@ -54,6 +54,9 @@ pub struct ListDirOptions {
     pub include_meta: Option<bool>,
     // Generation counter from the UI; newer generations cancel older scans.
     pub generation: Option<u64>,
+    // The generation of a complete name-sorted listing that may be reused.
+    pub snapshot_generation: Option<u64>,
+    pub capture_name_snapshot: Option<bool>,
     #[serde(default)]
     pub pane: FilePane,
 }

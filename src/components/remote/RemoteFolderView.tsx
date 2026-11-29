@@ -10,7 +10,7 @@ import { useStatusLabels } from "@/hooks/domain/metadata/useStatusLabels";
 import type { PanePreviewBindings } from "@/hooks/ui/view/useQuickPreview";
 import type { LinkedPane } from "@/lib/paneLink";
 import type { ViewMode, SortState } from "@/types";
-import { displayRemoteEntries } from "./remoteDirectory";
+import { filterRemoteEntries, sortRemoteEntries } from "./remoteDirectory";
 import { RemoteEntries } from "./RemoteEntries";
 import { useRemoteListing } from "./useRemoteListing";
 import { listenRemoteDirectoryChanges } from "./remoteChanges";
@@ -47,7 +47,11 @@ export function RemoteFolderView(props: Props) {
   }) : undefined, [props.hostId, props.path, sessionId, data, refresh]);
   useRemotePaneDirectory(props.pane, transferLocation);
   const showHidden = useSettingsStore(s => s.remoteShowHidden);
-  const entries = useMemo(() => data ? displayRemoteEntries(data.entries, props.sort, props.search, showHidden) : [], [data, props.sort, props.search, showHidden]);
+  const { key: sortKey, dir: sortDirection } = props.sort;
+  const sortedEntries = useMemo(() => data
+    ? sortRemoteEntries(data.entries, { key: sortKey, dir: sortDirection }, showHidden) : [],
+  [data?.entries, sortKey, sortDirection, showHidden]);
+  const entries = useMemo(() => filterRemoteEntries(sortedEntries, props.search), [sortedEntries, props.search]);
   const connected = connection?.status === "connected";
   const scrollKey = JSON.stringify([props.tabId, props.hostId, sessionId, connection?.epoch, props.path, props.sort.key, props.sort.dir, props.viewMode]);
   useEffect(() => listenRemoteDirectoryChanges(change => {

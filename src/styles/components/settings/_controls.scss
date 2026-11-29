@@ -14,9 +14,13 @@
     border-top: var(--surface-border-width) solid var(--stroke);
   }
 
-  // Keep long choice groups from squeezing the description to a narrow column.
+  // Give the description only the space it needs, up to half the row.
   .settings-item:has(> .settings-pills-shell) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: fit-content(50%) minmax(0, 1fr);
+  }
+
+  .settings-item:has(> .settings-pills-shell) > :first-child {
+    min-width: 0;
   }
 
   .settings-item.is-stacked {

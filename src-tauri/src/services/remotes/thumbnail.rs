@@ -1,6 +1,6 @@
 // Never pass remote image bytes directly to the webview. Bound the input,
 // decoded dimensions and output, then re-encode only a small raster preview.
-use super::wire::{Fields, Reply, Request, Result, Wire};
+use super::wire::{Error, Fields, Reply, Request, Result, Wire};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{
     io::{Limits, Reader},
@@ -8,7 +8,21 @@ use image::{
 };
 use std::io::Cursor;
 
-const MAX_INPUT: u64 = 1024 * 1024;
+const MAX_INPUT: u64 = 8 * 1024 * 1024;
+const MAX_DIMENSION: usize = 8192;
+const MAX_PIXELS: usize = 24_000_000;
+const MAX_ALLOC: u64 = 128 * 1024 * 1024;
+
+fn dimensions_allowed(w: usize, h: usize) -> bool {
+    w > 0 && h > 0 && w <= MAX_DIMENSION && h <= MAX_DIMENSION && w.saturating_mul(h) <= MAX_PIXELS
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Identity {
+    size: u64,
+    modified: Option<u64>,
+    pub cache_key: Option<String>,
+}
 pub(super) fn supported(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, extension)| {
         [
@@ -18,7 +32,7 @@ pub(super) fn supported(path: &str) -> bool {
         .any(|v| extension.eq_ignore_ascii_case(v))
     })
 }
-pub(super) async fn identity(wire: &mut Wire, host: &str, path: &str) -> Result<Option<String>> {
+pub(super) async fn identity(wire: &mut Wire, host: &str, path: &str) -> Result<Option<Identity>> {
     if !supported(path) {
         return Ok(None);
     }
@@ -26,32 +40,51 @@ pub(super) async fn identity(wire: &mut Wire, host: &str, path: &str) -> Result<
         .path_request(Request::Lstat, path.as_bytes(), Reply::Attrs)
         .await?;
     let attrs = Fields(&packet).attrs()?;
-    match (attrs.kind(), attrs.size, attrs.modified) {
-        (0o100000, Some(size @ 1..), Some(modified)) => {
-            Ok(Some(format!("v1\0{host}\0{path}\0{size}\0{modified}")))
-        }
+    match (attrs.kind(), attrs.size) {
+        (0o100000, Some(size @ 1..)) => Ok(Some(Identity {
+            size,
+            modified: attrs.modified,
+            cache_key: attrs
+                .modified
+                .map(|modified| format!("v1\0{host}\0{path}\0{size}\0{modified}")),
+        })),
         _ => Ok(None),
     }
 }
-pub(super) async fn read(wire: &mut Wire, path: &str) -> Result<Option<Vec<u8>>> {
-    if !supported(path) {
+
+// Check cancellation between complete SFTP windows, and always close an opened handle.
+pub(super) async fn read(
+    wire: &mut Wire,
+    path: &str,
+    expected: &Identity,
+    checkpoint: &mut (dyn FnMut() -> Result<()> + Send),
+) -> Result<Option<Vec<u8>>> {
+    if expected.size > MAX_INPUT {
         return Ok(None);
     }
-    let packet = wire
-        .path_request(Request::Lstat, path.as_bytes(), Reply::Attrs)
-        .await?;
-    let attrs = Fields(&packet).attrs()?;
-    if attrs.kind() != 0o100000 || !matches!(attrs.size, Some(1..=MAX_INPUT)) {
-        return Ok(None);
+    let handle = super::file::open_regular_controlled(wire, path, checkpoint).await?;
+    let result = async {
+        checkpoint()?;
+        if super::file::metadata(wire, &handle).await? != (expected.size, expected.modified) {
+            return Ok(None);
+        }
+        let mut bytes = Vec::with_capacity(expected.size as usize);
+        while bytes.len() < expected.size as usize {
+            checkpoint()?;
+            let count = (expected.size as usize - bytes.len()).min(super::file::WINDOW_BYTES);
+            bytes.extend(super::file::read_window(wire, &handle, bytes.len() as u64, count).await?);
+        }
+        checkpoint()?;
+        if super::file::metadata(wire, &handle).await? != (expected.size, expected.modified) {
+            return Ok(None);
+        }
+        Ok(Some(bytes))
     }
-    let result = super::file::read_range(wire, path, 0, MAX_INPUT as usize).await?;
-    if result.modified != attrs.modified || Some(result.size) != attrs.size {
-        return Ok(None);
+    .await;
+    if !matches!(result, Err(Error::Transport(_))) {
+        wire.close(&handle).await?;
     }
-    if result.size == 0 || result.size > MAX_INPUT || result.bytes.len() as u64 != result.size {
-        return Ok(None);
-    }
-    Ok(Some(result.bytes))
+    result
 }
 pub(super) fn decode(bytes: Vec<u8>) -> Option<String> {
     let format = image::guess_format(&bytes).ok()?;
@@ -69,14 +102,14 @@ pub(super) fn decode(bytes: Vec<u8>) -> Option<String> {
     }
     let size = imagesize::blob_size(&bytes).ok()?;
     let (w, h) = (size.width, size.height);
-    if w == 0 || h == 0 || w > 4096 || h > 4096 || w * h > 8_000_000 {
+    if !dimensions_allowed(w, h) {
         return None;
     }
     let mut reader = Reader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(32 * 1024 * 1024);
+    limits.max_image_width = Some(MAX_DIMENSION as u32);
+    limits.max_image_height = Some(MAX_DIMENSION as u32);
+    limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
     let img = reader.decode().ok()?.thumbnail(128, 128);
     let mut result = Cursor::new(Vec::new());
@@ -85,4 +118,19 @@ pub(super) fn decode(bytes: Vec<u8>) -> Option<String> {
         "data:image/webp;base64,{}",
         STANDARD.encode(result.into_inner())
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimensions_are_bounded_before_decode() {
+        assert!(dimensions_allowed(4000, 3000));
+        assert!(dimensions_allowed(6000, 4000));
+        assert!(!dimensions_allowed(6001, 4000));
+        assert!(!dimensions_allowed(8193, 1));
+        assert!(!dimensions_allowed(0, 1));
+        assert!(!dimensions_allowed(usize::MAX, usize::MAX));
+    }
 }

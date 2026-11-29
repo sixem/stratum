@@ -14,6 +14,8 @@ mod journal_tracking;
 mod profile_catalog;
 #[path = "indexed_search/query_cache.rs"]
 mod query_cache;
+#[path = "indexed_search/query_requests.rs"]
+mod query_requests;
 #[path = "indexed_search/reconcile.rs"]
 mod reconcile;
 #[cfg(windows)]

@@ -48,6 +48,15 @@ pub(super) async fn read_range(
 }
 
 pub(super) async fn open_regular(wire: &mut Wire, path: &str) -> Result<Vec<u8>> {
+    open_regular_controlled(wire, path, &mut || Ok(())).await
+}
+
+pub(super) async fn open_regular_controlled(
+    wire: &mut Wire,
+    path: &str,
+    checkpoint: &mut (dyn FnMut() -> Result<()> + Send),
+) -> Result<Vec<u8>> {
+    checkpoint()?;
     let packet = wire
         .path_request(Request::Lstat, path.as_bytes(), Reply::Attrs)
         .await?;
@@ -56,6 +65,7 @@ pub(super) async fn open_regular(wire: &mut Wire, path: &str) -> Result<Vec<u8>>
             "The remote path is not a regular file.".into(),
         ));
     }
+    checkpoint()?;
     let mut payload = Vec::new();
     put_string(&mut payload, path.as_bytes());
     payload.extend_from_slice(&1u32.to_be_bytes());

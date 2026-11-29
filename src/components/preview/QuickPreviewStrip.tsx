@@ -91,10 +91,14 @@ export const QuickPreviewStrip = ({
     () => items.slice(virtual.startIndex, virtual.endIndex),
     [items, virtual.endIndex, virtual.startIndex],
   );
+  const viewportItems = useMemo(
+    () => items.slice(virtual.visibleStartIndex, virtual.visibleEndIndex),
+    [items, virtual.visibleEndIndex, virtual.visibleStartIndex],
+  );
 
   const remoteThumbnails = useSettingsStore(state => state.remoteThumbnails);
   const remoteVideoThumbnails = useSettingsStore(state => state.remoteVideoThumbnails);
-  const remotePreview = useRemoteThumbnails(remote?.profileId ?? "", remote?.sessionId ?? 0, visibleItems,
+  const remotePreview = useRemoteThumbnails(remote?.profileId ?? "", remote?.sessionId ?? 0, viewportItems,
     Boolean(remote && open && remoteThumbnails), Boolean(remote && open && remoteVideoThumbnails));
 
   const markStripActive = useCallback(() => {

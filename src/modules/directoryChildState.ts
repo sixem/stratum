@@ -24,6 +24,8 @@ const emit = () => {
   listeners.forEach((listener) => listener());
 };
 
+// Invalidation is deliberately case-insensitive: Windows may report a folder
+// under another spelling. Case-sensitive siblings can safely be invalidated together.
 const normalizeDirectoryKey = (path: string) => normalizePath(path.trim());
 
 const upsertDirectoryChildVersion = (key: string, version: number) => {

@@ -1,4 +1,6 @@
 // Paged search seeks past the last visible key, with strong name matches first.
+use std::sync::Arc;
+
 use rusqlite::{params_from_iter, types::Value, Connection};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +19,7 @@ use super::{
     },
     search_index, CatalogQueryHit, IndexedCatalogStore, QueryPlan,
 };
+use crate::services::indexed_search::query_requests::QueryCancellation;
 
 const ORDERED_PROBE_CANDIDATES: usize = 256;
 
@@ -51,18 +54,38 @@ struct PageFilters<'a> {
 }
 
 impl IndexedCatalogStore {
+    #[cfg(test)]
     pub(in crate::services::indexed_search) fn query_page(
         &self,
         query: IndexedPathPageQuery,
         verified_volumes: &[(String, String)],
     ) -> Result<IndexedPathPage, String> {
-        self.query_filtered_page(query, verified_volumes, None)
+        self.query_page_controlled(query, verified_volumes, None)
     }
 
+    pub(in crate::services::indexed_search) fn query_page_controlled(
+        &self,
+        query: IndexedPathPageQuery,
+        verified_volumes: &[(String, String)],
+        cancellation: Option<&Arc<QueryCancellation>>,
+    ) -> Result<IndexedPathPage, String> {
+        self.query_filtered_page(query, verified_volumes, None, cancellation)
+    }
+
+    #[cfg(test)]
     pub(in crate::services::indexed_search) fn query_folder_page(
         &self,
         query: IndexedFolderPageQuery,
         verified_volumes: &[(String, String)],
+    ) -> Result<IndexedPathPage, String> {
+        self.query_folder_page_controlled(query, verified_volumes, None)
+    }
+
+    pub(in crate::services::indexed_search) fn query_folder_page_controlled(
+        &self,
+        query: IndexedFolderPageQuery,
+        verified_volumes: &[(String, String)],
+        cancellation: Option<&Arc<QueryCancellation>>,
     ) -> Result<IndexedPathPage, String> {
         let mut scope = query.scope;
         let scoped_volumes;
@@ -99,6 +122,7 @@ impl IndexedCatalogStore {
             },
             volumes,
             Some(&scope),
+            cancellation,
         )
     }
 
@@ -107,6 +131,7 @@ impl IndexedCatalogStore {
         query: IndexedPathPageQuery,
         verified_volumes: &[(String, String)],
         folder_scope: Option<&IndexedFolderScope>,
+        cancellation: Option<&Arc<QueryCancellation>>,
     ) -> Result<IndexedPathPage, String> {
         if verified_volumes.is_empty()
             || (folder_scope.is_some() && query.search.query.trim().is_empty())
@@ -114,6 +139,9 @@ impl IndexedCatalogStore {
             return Ok(IndexedPathPage::default());
         }
         let mut connection = self.connect()?;
+        if let Some(cancellation) = cancellation {
+            cancellation.attach(&mut connection)?;
+        }
         // Exact and prefix hits can share one index range. Read both tiers from
         // the same snapshot when a page begins in that range and ends outside it.
         let transaction = connection
