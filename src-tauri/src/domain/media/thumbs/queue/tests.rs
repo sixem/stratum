@@ -73,3 +73,16 @@ fn running_job_remains_deduplicated_until_it_finishes() {
     queue.finish(&running);
     assert!(queue.enqueue(bottom, job("running")));
 }
+
+#[test]
+fn closing_indexed_search_keeps_jobs_needed_by_the_gallery() {
+    let mut queue = ThumbQueue::default();
+    let indexed = queue.open_scope(ThumbView::Indexed);
+    let gallery = queue.open_scope(ThumbView::Gallery);
+    assert!(queue.enqueue(indexed, job("indexed-only")));
+    assert!(queue.enqueue(indexed, job("shared")));
+    assert!(!queue.enqueue(gallery, job("shared")));
+    queue.close_scope(indexed);
+    assert_eq!(queue.items.len(), 1);
+    assert_eq!(queue.items[0].id, "shared");
+}

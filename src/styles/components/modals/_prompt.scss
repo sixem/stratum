@@ -31,6 +31,15 @@
 
 // Scope prompt content styles to the panel without adding specificity.
 :where(.prompt-panel) {
+  .prompt-header {
+    margin: -18px -18px 0;
+    padding: 18px 18px 0;
+  }
+
+  .prompt-header[data-empty="true"] {
+    margin-bottom: -12px;
+  }
+
   .prompt-title {
     overflow-wrap: anywhere;
     font-size: var(--font-size-lg);

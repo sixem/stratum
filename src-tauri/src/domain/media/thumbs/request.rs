@@ -29,6 +29,15 @@ pub(super) fn request_thumbnails(
     let cache_key = build_render_cache_key(&options);
 
     for request in requests.into_iter().rev() {
+        // A scrolled-away view should not keep reading metadata for its old rows.
+        if !state
+            .queue
+            .lock()
+            .expect("thumb queue lock")
+            .is_current(scope)
+        {
+            break;
+        }
         let trimmed = request.path.trim();
         if trimmed.is_empty() {
             continue;

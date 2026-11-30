@@ -11,7 +11,7 @@ export type ThumbnailRequest = {
   failedUrl?: string;
 };
 
-export type ThumbnailView = "main" | "bottom" | "gallery";
+export type ThumbnailView = "main" | "bottom" | "gallery" | "indexed";
 
 export type ThumbnailScope = {
   view: ThumbnailView;

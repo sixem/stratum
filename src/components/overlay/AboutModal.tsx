@@ -107,7 +107,7 @@ function AboutDialog({
         ) : (
           <>
             <DialogCloseButton ref={closeButtonRef} className="about-close" label="Close About" onClose={onClose} />
-            <header className="about-header">
+            <header className="about-header window-drag-region" data-tauri-drag-region="deep">
               <img className="about-logo" src={stratumLogo} alt="" width={64} height={64} />
               <h2 className="about-title" id={titleId}>{appName}</h2>
               <p className="about-version">Version <span className="tnum">{version}</span></p>

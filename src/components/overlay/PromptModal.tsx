@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { isEditableElement } from "@/lib";
 import { PressButton } from "@/components/primitives/PressButton";
+import { WindowDragRegion } from "@/components/primitives/WindowDragRegion";
 import { usePromptStore, type PromptConfig } from "@/modules";
 import { useModalFocusTrap } from "@/hooks";
 
@@ -131,11 +132,13 @@ export const PromptModal = () => {
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        {prompt.title ? (
-          <div className="prompt-title" id="prompt-title">
-            {prompt.title}
-          </div>
-        ) : null}
+        <WindowDragRegion deep className="prompt-header" data-empty={!prompt.title || undefined}>
+          {prompt.title ? (
+            <div className="prompt-title" id="prompt-title">
+              {prompt.title}
+            </div>
+          ) : null}
+        </WindowDragRegion>
         <div className="prompt-content">{prompt.content}</div>
         {showActions ? (
           <div className="prompt-footer">

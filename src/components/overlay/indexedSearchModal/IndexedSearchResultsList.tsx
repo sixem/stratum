@@ -13,11 +13,12 @@ import { MetadataLabel } from "@/components/primitives/MetadataLabel";
 import { useVirtualRange } from "@/hooks/perf/scroll/useVirtualRange";
 import { getExtension, getFileKind } from "@/lib/fileKind";
 import { formatBytes, formatCount } from "@/lib/format";
-import type { IndexedPathMatch } from "@/types";
+import type { IndexedPathMatch, ThumbnailRequestOptions } from "@/types";
 import {
   INDEXED_SEARCH_RESULT_HEIGHT, INDEXED_SEARCH_RESULT_INSET, INDEXED_SEARCH_RESULT_STRIDE,
 } from "./indexedSearchModalConfig";
 import { useIndexedSearchResultSizes } from "./useIndexedSearchResultSizes";
+import { useIndexedSearchThumbnails } from "./useIndexedSearchThumbnails";
 import type { IndexedCopyModifiers } from "./indexedCopySelection";
 
 const OVERSCAN = 5;
@@ -49,6 +50,10 @@ type IndexedSearchResultsListProps = {
   copyPaths: ReadonlySet<string> | null;
   trimmedQuery: string;
   visible: boolean;
+  thumbnailsEnabled: boolean;
+  thumbnailOptions?: ThumbnailRequestOptions;
+  thumbnailOptionsKey?: string;
+  thumbnailResetKey?: string;
 };
 
 export const IndexedSearchResultsList = ({
@@ -77,6 +82,10 @@ export const IndexedSearchResultsList = ({
   copyPaths,
   trimmedQuery,
   visible,
+  thumbnailsEnabled,
+  thumbnailOptions,
+  thumbnailOptionsKey,
+  thumbnailResetKey,
 }: IndexedSearchResultsListProps) => {
   const hasQuery = trimmedQuery.length > 0;
   const resultCount = results.length;
@@ -89,12 +98,16 @@ export const IndexedSearchResultsList = ({
     viewport.scrollTop = scrollRestore.top;
     appliedScroll.current = scrollRestore;
   }, [resultsViewportRef, scrollRestore, visible]);
-  const { startIndex, endIndex } = useVirtualRange(
+  const { startIndex, endIndex, visibleStartIndex, visibleEndIndex } = useVirtualRange(
     resultsViewportRef, resultCount, INDEXED_SEARCH_RESULT_STRIDE, OVERSCAN,
     INDEXED_SEARCH_RESULT_INSET, INDEXED_SEARCH_RESULT_INSET, { beforeLayoutMeasure: restoreScroll },
   );
   const visibleResults = useMemo(() => results.slice(startIndex, endIndex), [endIndex, results, startIndex]);
+  const viewportResults = useMemo(() => results.slice(visibleStartIndex, visibleEndIndex),
+    [results, visibleStartIndex, visibleEndIndex]);
   const sizes = useIndexedSearchResultSizes(visible, visibleResults);
+  const thumbnails = useIndexedSearchThumbnails({ visible, enabled: thumbnailsEnabled, results: viewportResults,
+    query: trimmedQuery, options: thumbnailOptions, optionsKey: thumbnailOptionsKey, resetKey: thumbnailResetKey });
   const tabbableIndex = Math.max(0, selectedResultIndex);
   const renderedIndexes = visibleResults.map((_, index) => startIndex + index);
   // Keep one row mounted as the tab stop and preserve keyboard focus during scroll.
@@ -186,6 +199,7 @@ export const IndexedSearchResultsList = ({
               const isSelected = copyPaths?.has(result.path) ?? isActive;
               const isDirectory = result.kind === "directory";
               const size = result.sizeBytes ?? sizes.get(result.path);
+              const thumb = isDirectory ? undefined : thumbnails.get(result.path);
 
               return (
                 <PressButton
@@ -247,6 +261,10 @@ export const IndexedSearchResultsList = ({
                       fileKind={isDirectory ? "generic" : getFileKind(result.name)}
                       extension={isDirectory ? null : getExtension(result.name)}
                     />
+                    {thumb && <img key={thumb} className="indexed-search-result-thumb" src={thumb} alt=""
+                      draggable={false} decoding="async" data-ready="false"
+                      onLoad={(event) => { event.currentTarget.dataset.ready = "true"; }}
+                      onError={() => thumbnails.failed(result.path, thumb)} />}
                   </span>
                   <span className="indexed-search-result-copy">
                     <span className="indexed-search-result-name">{result.name}</span>

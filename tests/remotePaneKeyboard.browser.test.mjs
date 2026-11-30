@@ -18,6 +18,8 @@ const fixtures = {
   folderSamples: "folder covers load independently and retry invalidated or failed samples",
   statusbar: "footer reflects indexing, remote loading, refresh and update activity",
   indexedDriveStatus: "drive bar and indexed search share status and keep refreshing while idle",
+  indexedThumbnails: "indexed rows reuse thumbnails while limiting and retiring visible requests",
+  windowDragAreas: "dialog drag areas leave nearby controls interactive",
   indexedSearchCancellation: "indexed search and Quick Move independently cancel obsolete queries",
   directorySearchReuse: "local name snapshots follow watcher changes, failures and refreshes",
   interfacePolish: "refresh, pane views, drive labels, selection details and host states stay consistent",

@@ -2,6 +2,7 @@
 // state into smaller presentational sections.
 import { useId, useRef } from "react";
 import { DialogCloseButton } from "@/components/overlay/DialogCloseButton";
+import { WindowDragRegion } from "@/components/primitives";
 import { useModalFocusTrap } from "@/hooks";
 import { isPlainEscape, releaseInputFocusOnEscape } from "@/hooks/ui/inputs/inputFocus";
 import { useShellStore } from "@/modules";
@@ -99,7 +100,7 @@ export const ConversionModal = ({
           onClose();
         }}
       >
-        <div className="conversion-header">
+        <WindowDragRegion deep className="conversion-header">
           <div className="conversion-heading">
             <h2 id={titleId}>{model.hasVideoItems && !model.hasImageItems ? "Convert video" : "Convert files"}</h2>
             <p className="conversion-selection-note tnum">
@@ -110,7 +111,7 @@ export const ConversionModal = ({
             </p>
           </div>
           <DialogCloseButton onClose={onClose} />
-        </div>
+        </WindowDragRegion>
         <div className="conversion-body">
           <section className="conversion-right" aria-label="Conversion options">
             <div className="conversion-scroll-body">

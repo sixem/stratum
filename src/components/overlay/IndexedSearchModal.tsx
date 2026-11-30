@@ -22,6 +22,7 @@ import { FileFilterHint } from "@/components/primitives/FileFilterHint";
 import { useModalFocusTrap } from "@/hooks";
 import { isPlainEscape, releaseInputFocusOnEscape } from "@/hooks/ui/inputs/inputFocus";
 import type { PreviewGallerySource, PreviewSourceBindings } from "@/hooks/ui/view/useQuickPreview";
+import type { ThumbnailRequestOptions } from "@/types";
 import { formatCount, formatIndexedSearchServiceState, isIndexedDriveActiveState } from "@/lib";
 import { useIndexedSearchUiStore, useSettingsStore } from "@/modules";
 import { DialogCloseButton } from "./DialogCloseButton";
@@ -31,9 +32,14 @@ export type IndexedSearchModalProps = {
   preview: PreviewSourceBindings;
   previewOpen: boolean;
   onOpenGallery: (path: string, gallery: PreviewGallerySource) => void;
+  thumbnailsEnabled?: boolean;
+  thumbnailOptions?: ThumbnailRequestOptions;
+  thumbnailOptionsKey?: string;
+  thumbnailResetKey?: string;
 };
 
-export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGallery }: IndexedSearchModalProps) => {
+export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGallery,
+  thumbnailsEnabled = false, thumbnailOptions, thumbnailOptionsKey, thumbnailResetKey }: IndexedSearchModalProps) => {
   const open = useIndexedSearchUiStore((state) => state.open);
   const includeAudio = useSettingsStore((state) => state.galleryAudio);
   const query = useIndexedSearchUiStore((state) => state.query);
@@ -305,6 +311,10 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
             copyPaths={copyPaths}
             trimmedQuery={trimmedQuery}
             visible={visible}
+            thumbnailsEnabled={thumbnailsEnabled}
+            thumbnailOptions={thumbnailOptions}
+            thumbnailOptionsKey={thumbnailOptionsKey}
+            thumbnailResetKey={thumbnailResetKey}
           />
 
           <aside className="indexed-search-sidebar" aria-label="Details and drives">

@@ -55,7 +55,7 @@ export const WelcomeSetup = ({ onFinish }: WelcomeSetupProps) => {
           onFinish();
         }}
       >
-        <header className="welcome-header">
+        <header className="welcome-header window-drag-region" data-tauri-drag-region="deep">
           <StratumBrandIcon className="welcome-logo" />
           <div>
             <h2 id={`${id}-title`}>Set up your workspace</h2>

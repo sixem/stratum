@@ -157,6 +157,8 @@ export const useShellViewDataPipeline = ({
     blockReveal,
     contextMenuActive,
     thumbnailResetKey,
+    thumbnailOptions,
+    thumbnailOptionsKey: optionsKey,
     thumbnails,
     requestThumbnails,
     sortedEntries,

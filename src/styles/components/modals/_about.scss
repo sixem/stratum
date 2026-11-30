@@ -38,12 +38,15 @@
   .about-close {
     position: absolute;
     inset: 10px 10px auto auto;
+    z-index: 1;
   }
 
   .about-header {
     display: grid;
     justify-items: center;
     gap: 6px;
+    margin: -32px calc(0px - clamp(20px, 6vw, 34px)) 0;
+    padding: 32px clamp(20px, 6vw, 34px) 0;
   }
 
   .about-logo {

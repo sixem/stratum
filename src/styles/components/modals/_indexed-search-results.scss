@@ -82,6 +82,7 @@
   }
 
   .indexed-search-result-icon {
+    position: relative;
     display: grid;
     place-items: center;
     width: 32px;
@@ -99,6 +100,25 @@
   .indexed-search-result-icon svg {
     width: 20px;
     height: 20px;
+  }
+
+  .indexed-search-result-thumb {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .indexed-search-result-thumb[data-ready="true"] {
+    opacity: 1;
+  }
+
+  .indexed-search-result-icon:has(.indexed-search-result-thumb[data-ready="true"]) > svg {
+    opacity: 0;
   }
 
   .indexed-search-result-copy {

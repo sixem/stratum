@@ -194,7 +194,13 @@ export const useShellFileViewAssembly = ({
       handlePlaceTargetContextMenuDown: interactionModel.handlePlaceTargetContextMenuDown,
     },
     overlayContext: {
-      indexedSearch: interactionModel.indexedSearch,
+      indexedSearch: {
+        ...interactionModel.indexedSearch,
+        thumbnailsEnabled: settings.thumbnailsEnabled,
+        thumbnailOptions: dataPipeline.thumbnailOptions,
+        thumbnailOptionsKey: dataPipeline.thumbnailOptionsKey,
+        thumbnailResetKey: dataPipeline.thumbnailResetKey,
+      },
       contextMenuItems: interactionModel.contextMenuItems,
       contextMenuOpen: interactionModel.contextMenuOpen,
       previewOpen: interactionModel.previewOpen,

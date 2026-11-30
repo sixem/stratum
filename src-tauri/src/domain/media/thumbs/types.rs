@@ -9,10 +9,11 @@ pub enum ThumbView {
     Main,
     Bottom,
     Gallery,
+    Indexed,
 }
 
 impl ThumbView {
-    pub(super) const COUNT: usize = 3;
+    pub(super) const COUNT: usize = 4;
 
     pub(super) fn index(self) -> usize {
         self as usize
