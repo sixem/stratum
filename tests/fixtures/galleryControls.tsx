@@ -8,6 +8,13 @@ import "@/styles/app.scss";
 
 const wait = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 function check(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
+async function waitFor(condition: () => unknown, message: string) {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if (condition()) return;
+    await wait(40);
+  }
+  throw new Error(message);
+}
 const press = (target: Element, key: string, options: KeyboardEventInit = {}) => {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
   flushSync(() => target.dispatchEvent(event));
@@ -15,7 +22,7 @@ const press = (target: Element, key: string, options: KeyboardEventInit = {}) =>
 };
 
 async function run() {
-  const videoData = "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHyEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uElTDZ1OsggEjTbuMU6uEHFO7a1OsggHc7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDBXQYxMYXZmNjEuNy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIxEGyF6eG0JucgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JCwgWS6gTKagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAwc3PWY8CLY8WIxEGyF6eG0JtnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1tOeBAKOvgQAAgJADAJ0BKmQAMgAARwiFhYiZhIgCAgAGRiMUSrzTWdOnTp06dN8A/v+rUIAcU7trkbuPs4EAt4r3gQHxggGj8IED";
+  const videoData = "data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHyEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggHc7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDBXQYxMYXZmNjEuNy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIJ9uPUx7SEpGcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JCwgWS6gTKagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAwc3PWY8CLY8WIJ9uPUx7SEpFnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1tOeBAKOvgQAAgJADAJ0BKmQAMgAARwiFhYiZhIgCAgAGRiMUSrzTWdOnTp06dN8A/v+rUIAcU7trkbuPs4EAt4r3gQHxggGj8IED";
   const copied: string[] = [];
   mockIPC((command, args) => {
     if (command === "create_preview_grant") return "gallery-test";
@@ -42,9 +49,11 @@ async function run() {
     onRequestMeta={async () => []} onRequestThumbs={() => {}} onSelectPreview={path => { selected = path; }}
     onClose={() => {}} smartTabJump={false} smartTabBlocked={false} />));
   render(true);
-  await wait(200);
+  await waitFor(() => document.querySelector(".quick-preview-media.is-video"), "Playback element missing");
   const video = document.querySelector<HTMLVideoElement>(".quick-preview-media.is-video")!;
-  check(video, "Playback element missing");
+  await waitFor(() => video.readyState >= HTMLMediaElement.HAVE_METADATA || video.error,
+    "Test video metadata did not load");
+  check(!video.error, `Test video failed to load: ${video.error?.code}`);
   let currentTime = 20;
   Object.defineProperties(video, {
     duration: { value: 120 }, currentTime: { get: () => currentTime, set: (value: number) => { currentTime = value; } },
@@ -52,9 +61,9 @@ async function run() {
     fastSeek: { value: (value: number) => { currentTime = value; } },
   });
   flushSync(() => video.dispatchEvent(new Event("loadedmetadata")));
-  await wait();
+  await waitFor(() => document.querySelector<HTMLElement>(".quick-preview-timeline")?.tabIndex === 0,
+    "Timeline should be keyboard accessible");
   const timeline = document.querySelector<HTMLElement>(".quick-preview-timeline")!;
-  check(timeline.tabIndex === 0, "Timeline should be keyboard accessible");
   timeline.setPointerCapture = () => {};
   const rect = timeline.getBoundingClientRect();
   flushSync(() => timeline.dispatchEvent(new PointerEvent("pointerdown", {
@@ -134,7 +143,10 @@ async function run() {
   check(video.muted, "A held M key should not toggle repeatedly");
   render(false);
   render(true);
-  await wait(200);
+  await waitFor(() => {
+    const reopened = document.querySelector<HTMLVideoElement>(".quick-preview-media.is-video");
+    return reopened?.muted && reopened.volume === 0.45;
+  }, "Mute should survive reopening the gallery");
   const reopened = document.querySelector<HTMLVideoElement>(".quick-preview-media.is-video")!;
   check(reopened?.muted && reopened.volume === 0.45, "Mute should survive reopening the gallery");
   flushSync(() => document.querySelector<HTMLButtonElement>('[aria-label="Unmute"]')!.click());
