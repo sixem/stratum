@@ -25,6 +25,7 @@ export type FileListViewProps = {
   indexMap?: Map<string, number>;
   loading: boolean;
   searchQuery: string;
+  unsupportedNameCount?: number;
   removalScope: string;
   sortState: SortState;
   viewKey: string;

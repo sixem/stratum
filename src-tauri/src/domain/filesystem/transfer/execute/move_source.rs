@@ -61,6 +61,10 @@ impl SourceSnapshot {
         let metadata = file.metadata()?;
         let kind = transfer_entry_kind(&entry.source, &metadata);
         let file_version = if kind.is_traversable_directory() {
+            // The staged directory contains only the enumerated children. Check
+            // at copy time and again before retiring any of those children.
+            #[cfg(windows)]
+            file.ensure_directory_copyable()?;
             None
         } else {
             Some((metadata.len(), metadata.modified()?))
@@ -122,9 +126,11 @@ impl PinnedMoveSource {
         };
         let guard = SourceFile::open(path, false)
             .map_err(|error| format!("Could not lock {}: {error}", path.display()))?;
-        guard
-            .ensure_uploadable()
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if !directory {
+            guard
+                .ensure_uploadable()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
         let snapshot = SourceSnapshot::read(&guard, &entry)
             .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
         if snapshot.kind != entry.kind {

@@ -154,14 +154,13 @@ export const useTabSession = ({
 
   const performNavigation = useCallback(
     (
-      path: string,
+      target: string,
       options: LoadDirOptions | undefined,
       source: "navigate" | "switch",
       tabId: string | null,
       details?: { linked?: LinkedNavigation; revealPath?: NavigationReveal; resetFilter?: boolean },
     ) => {
       const { linked, revealPath: entryToReveal } = details ?? {};
-      const target = path.trim();
       if (tabId && source === "navigate" && !entryToReveal) clearTabReveal(tabId);
       if (!target) {
         pendingNavigationRef.current = null;
@@ -290,8 +289,7 @@ export const useTabSession = ({
   );
 
   const openInNewTab = useCallback(
-    (path: string, options?: OpenNewTabOptions) => {
-      const target = path.trim();
+    (target: string, options?: OpenNewTabOptions) => {
       if (!target) return;
       log("open in new tab -> %s", target);
       const nextTab = createSessionTab(target, { sort: sortState });

@@ -17,7 +17,7 @@ use self::transfer::{
     execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
 };
 use super::common::{check_transfer_control, entry_kind_for_transfer_kind, CopyDecisions};
-use super::manifest::{build_copy_manifest, requested_roots, validate_destination};
+use super::manifest::{build_copy_manifest, validate_destination};
 use super::recovery::OverwriteJournal;
 use super::strategy::{classify_transfer_root, TransferRootStrategy};
 use super::TRANSFER_CANCELLED_MESSAGE;
@@ -82,35 +82,23 @@ pub(crate) fn copy_entries_reported(
         destination: Default::default(),
     };
 
-    let requested = paths
-        .iter()
-        .filter_map(|path| {
-            let trimmed = path.trim().to_string();
-            if trimmed.is_empty() {
-                on_root(Path::new(path), RootOutcome::Skipped);
-                report.skipped = report.skipped.saturating_add(1);
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-        .collect::<Vec<_>>();
-    let total = requested_roots(&requested);
+    let requested = selected_roots(paths, &mut report.skipped, on_root);
+    let total = requested.len();
 
     for (index, raw_path) in requested.into_iter().enumerate() {
         check_transfer_control(&mut on_control)?;
         let processed = index;
         let completed = index + 1;
 
-        let manifest =
-            match build_copy_manifest(Path::new(&raw_path), &target_path, &mut on_control) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                    continue;
-                }
-            };
+        let manifest = match build_copy_manifest(Path::new(raw_path), &target_path, &mut on_control)
+        {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                record_root_failure(&mut report.failures, raw_path, error, on_root)?;
+                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                continue;
+            }
+        };
 
         let failures_before = report.failures.len();
         match execute_copy_manifest_root(
@@ -142,7 +130,7 @@ pub(crate) fn copy_entries_reported(
                 }
                 report.skipped = report.skipped.saturating_add(outcome.skipped);
             }
-            Err(error) => record_root_failure(&mut report.failures, &raw_path, error, on_root)?,
+            Err(error) => record_root_failure(&mut report.failures, raw_path, error, on_root)?,
         }
 
         emit_root_completion(raw_path, false, completed, total, &mut on_progress);
@@ -216,20 +204,8 @@ fn transfer_roots(
     report: &mut TransferReport,
     on_root: &mut RootReporter<'_>,
 ) -> Result<(), String> {
-    let requested = paths
-        .iter()
-        .filter_map(|path| {
-            let trimmed = path.trim().to_string();
-            if trimmed.is_empty() {
-                on_root(Path::new(path), RootOutcome::Skipped);
-                report.skipped = report.skipped.saturating_add(1);
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-        .collect::<Vec<_>>();
-    let total = requested_roots(&requested);
+    let requested = selected_roots(paths, &mut report.skipped, on_root);
+    let total = requested.len();
     let superseded = super::strategy::superseded_reviews(&requested, target_path, options)?;
 
     for (index, raw_path) in requested.into_iter().enumerate() {
@@ -239,16 +215,16 @@ fn transfer_roots(
 
         if superseded.contains(&index) {
             report.skipped += 1;
-            on_root(Path::new(&raw_path), RootOutcome::Skipped);
+            on_root(Path::new(raw_path), RootOutcome::Skipped);
             emit_root_completion(raw_path, false, completed, total, &mut on_progress);
             continue;
         }
         let expected =
             if let Some(sources) = options.and_then(|value| value.expected_sources.as_ref()) {
-                let Some(identity) = sources.get(&raw_path) else {
+                let Some(identity) = sources.get(raw_path) else {
                     record_root_failure(
                         &mut report.failures,
-                        &raw_path,
+                        raw_path,
                         "Undo cannot verify this item's identity.".into(),
                         on_root,
                     )?;
@@ -260,20 +236,20 @@ fn transfer_roots(
                 None
             };
 
-        let strategy =
-            match classify_transfer_root(&raw_path, target_path, options, &mut on_control) {
-                Ok(Some(strategy)) => strategy,
-                Ok(None) => {
-                    on_root(Path::new(&raw_path), RootOutcome::Skipped);
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                    continue;
-                }
-                Err(error) => {
-                    record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                    continue;
-                }
-            };
+        let strategy = match classify_transfer_root(raw_path, target_path, options, &mut on_control)
+        {
+            Ok(Some(strategy)) => strategy,
+            Ok(None) => {
+                on_root(Path::new(raw_path), RootOutcome::Skipped);
+                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                continue;
+            }
+            Err(error) => {
+                record_root_failure(&mut report.failures, raw_path, error, on_root)?;
+                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                continue;
+            }
+        };
 
         // Grouping uses sibling paths on one volume. Never fall back to merging
         // or copying over a name that appeared while the move was queued.
@@ -298,14 +274,14 @@ fn transfer_roots(
                     continue;
                 }
                 Err(error) => {
-                    record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
+                    record_root_failure(&mut report.failures, raw_path, error, on_root)?;
                     emit_root_completion(raw_path, false, completed, total, &mut on_progress);
                     continue;
                 }
                 Ok(FastMoveOutcome::CrossVolume) if grouped_move => {
                     record_root_failure(
                         &mut report.failures,
-                        &raw_path,
+                        raw_path,
                         "The folder has to be on the same volume.".into(),
                         on_root,
                     )?;
@@ -352,7 +328,7 @@ fn transfer_roots(
                 false
             }
             Err(error) => {
-                record_root_failure(&mut report.failures, &raw_path, error, on_root)?;
+                record_root_failure(&mut report.failures, raw_path, error, on_root)?;
                 false
             }
         };
@@ -375,4 +351,23 @@ fn record_move(
         destination_path: strategy.destination.to_string_lossy().into_owned(),
         identity,
     });
+}
+
+fn selected_roots<'a>(
+    paths: &'a [String],
+    skipped: &mut usize,
+    on_root: &mut RootReporter<'_>,
+) -> Vec<&'a str> {
+    paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| {
+            if path.trim().is_empty() {
+                on_root(Path::new(path), RootOutcome::Skipped);
+                *skipped += 1;
+                return false;
+            }
+            true
+        })
+        .collect()
 }

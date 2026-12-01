@@ -33,6 +33,29 @@ test("default MP4 re-encoding creates a sibling and preserves the original", asy
   assert.equal(replace.deleteSourceAfterSuccess, false);
 });
 
+test("image conversion and Quick Convert keep the original by default", async () => {
+  const name = "Loop.GIF";
+  const path = "D:\\art\\" + name;
+  const request = {
+    items: [{ name, path, kind: "image", sourceExt: "gif" }], paths: [path],
+    sourceKinds: ["image"], quickTargetKind: null, quickTargetFormat: null,
+  };
+  const manual = buildConversionModalDraft(request);
+  manual.rules[0].targetFormat = "gif";
+  const quick = buildConversionModalDraft({ ...request, quickTargetKind: "image", quickTargetFormat: "png" });
+  assert.equal(quick.imageOptions.quality, 100);
+  for (const [draft, extension] of [[manual, "gif"], [quick, "png"]]) {
+    const [item] = (await plan(draft)).items;
+    assert.equal(item.destinationPath, "D:\\art\\Loop_converted." + extension);
+    assert.equal(item.deleteSourceAfterSuccess, false);
+    assert.equal(item.options.overwrite, false);
+  }
+  manual.outputMode = "replace";
+  const [replace] = (await plan(manual)).items;
+  assert.equal(replace.destinationPath, path);
+  assert.equal(replace.options.overwrite, true);
+});
+
 test("quick WebM and per-file overrides produce container-compatible encoders and quality", async () => {
   const request = { ...videoRequest("one.MP4", "two.mkv"), quickTargetKind: "video", quickTargetFormat: "webm" };
   const draft = buildConversionModalDraft(request);

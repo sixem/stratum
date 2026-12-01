@@ -5,7 +5,7 @@ use std::path::Path;
 
 impl OperationEvents {
     pub(crate) fn create_entry(&self, path: String, kind: EntryKind) -> Result<(), String> {
-        let target = Path::new(path.trim()).to_owned();
+        let target = Path::new(&path).to_owned();
         match kind {
             EntryKind::File => fs::create_file(path)?,
             EntryKind::Directory => fs::create_folder(path)?,

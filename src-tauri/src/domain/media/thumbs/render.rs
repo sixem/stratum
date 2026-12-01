@@ -23,8 +23,7 @@ pub(super) fn render_thumbnail(job: &ThumbJob) -> Result<ThumbRenderOutput, Stri
     fs::create_dir_all(parent).map_err(|err| err.to_string())?;
 
     let target_size = clamp_thumb_size(job.options.size);
-    // Release the full decoded image before encoding the small thumbnail.
-    let resized = load_source_image(job, target_size)?.thumbnail(target_size, target_size);
+    let resized = load_thumbnail(job, target_size)?;
     let format = match job.options.format_for(job.kind) {
         ThumbFormat::Webp => image::ImageOutputFormat::WebP,
         ThumbFormat::Jpeg => image::ImageOutputFormat::Jpeg(job.options.quality),
@@ -68,21 +67,30 @@ fn clamp_thumb_size(size: u32) -> u32 {
     size.max(1).min(MAX_THUMB_SIZE)
 }
 
-fn load_source_image(job: &ThumbJob, target_size: u32) -> Result<image::DynamicImage, String> {
-    match job.kind {
+fn load_thumbnail(job: &ThumbJob, target_size: u32) -> Result<image::DynamicImage, String> {
+    let image = match job.kind {
         // Decode by inspecting file bytes so JPEG variants like `.jfif` work even when
         // the extension is not part of the image crate's default extension table.
-        ThumbKind::Image => ImageReader::open(&job.path)
-            .map_err(|err| err.to_string())?
-            .with_guessed_format()
-            .map_err(|err| err.to_string())?
-            .decode()
-            .map_err(|err| err.to_string()),
-        ThumbKind::Video => render_video_thumbnail(&job.path, target_size),
-        ThumbKind::Svg => {
-            svg::render_svg_thumbnail(&job.path, target_size, job.options.dark_svg_previews)
+        ThumbKind::Image => {
+            let reader = ImageReader::open(&job.path)
+                .and_then(ImageReader::with_guessed_format)
+                .map_err(|err| err.to_string())?;
+            if reader.format() == Some(image::ImageFormat::Jpeg) {
+                return crate::domain::media::jpeg::thumbnail(
+                    reader.into_inner(),
+                    target_size,
+                    Default::default(),
+                )
+                .map_err(|err| err.to_string());
+            }
+            reader.decode().map_err(|err| err.to_string())?
         }
-    }
+        ThumbKind::Video => render_video_thumbnail(&job.path, target_size)?,
+        ThumbKind::Svg => {
+            svg::render_svg_thumbnail(&job.path, target_size, job.options.dark_svg_previews)?
+        }
+    };
+    Ok(image.thumbnail(target_size, target_size))
 }
 
 #[cfg(target_os = "windows")]
@@ -128,6 +136,47 @@ mod tests {
         assert_eq!(count_after_failure, 0);
         assert_eq!(succeeded.unwrap(), 8);
         assert_eq!(contents.unwrap(), b"complete");
+    }
+
+    #[test]
+    fn cached_svg_preserves_translucent_colors_in_both_themes() {
+        let dir = test_directory();
+        let source = dir.join("colors.svg");
+        fs::write(
+            &source,
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="1">
+            <rect width="1" height="1" fill="red" opacity="0.5"/>
+            <rect x="1" width="1" height="1" fill="cyan" opacity="0.25"/>
+            <rect x="2" width="1" height="1" fill="blue"/>
+        </svg>"#,
+        )
+        .unwrap();
+        for dark_svg_previews in [false, true] {
+            let job = ThumbJob {
+                id: String::new(),
+                path: source.clone(),
+                thumb_path: dir.join(format!("preview-{dark_svg_previews}.webp")),
+                key: String::new(),
+                signature: String::new(),
+                options: super::super::ThumbOptions {
+                    size: 4,
+                    quality: 80,
+                    format: ThumbFormat::Jpeg,
+                    allow_videos: false,
+                    allow_svgs: true,
+                    dark_svg_previews,
+                    cache_mb: 32,
+                },
+                kind: ThumbKind::Svg,
+            };
+            let cached = render_thumbnail(&job).unwrap();
+            let pixels = image::open(cached.path).unwrap().into_rgba8();
+            assert_eq!(pixels.get_pixel(0, 0).0, [255, 0, 0, 128]);
+            assert_eq!(pixels.get_pixel(1, 0).0, [0, 255, 255, 64]);
+            assert_eq!(pixels.get_pixel(2, 0).0, [0, 0, 255, 255]);
+            assert_eq!(pixels.get_pixel(3, 0).0, [0, 0, 0, 0]);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

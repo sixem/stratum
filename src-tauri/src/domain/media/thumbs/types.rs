@@ -43,8 +43,8 @@ pub struct ThumbOptions {
 
 impl ThumbOptions {
     pub(super) fn format_for(&self, kind: ThumbKind) -> &ThumbFormat {
-        // Dark SVG previews can have transparent pixels. JPEG cannot retain them.
-        if self.dark_svg_previews && matches!(kind, ThumbKind::Svg) {
+        // Keep SVG transparency in the cache in both themes.
+        if matches!(kind, ThumbKind::Svg) {
             &ThumbFormat::Webp
         } else {
             &self.format

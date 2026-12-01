@@ -10,17 +10,21 @@ import {
   useTypingActivity,
 } from "@/hooks";
 import { getExtension, makeDebug } from "@/lib";
+import { canThumbnailFile } from "@/lib/fileKind";
+import { useVisibleThumbnails } from "@/hooks/domain/metadata/useThumbnailScope";
 import type { EntryItem } from "@/lib";
 import { THUMB_INTERACTION_COOLDOWN_MS, THUMB_TYPING_PAUSE_MS } from "@/constants";
 import { DEFAULT_FILE_ICON_KEY } from "@/constants/fileIcons";
 import { useDirectoryChildStateRevision } from "@/modules";
-import type { EntryMeta, EntryMetaLookup, ThumbnailLookup, ThumbnailRequest } from "@/types";
+import type { EntryMeta, EntryMetaLookup, SetVisibleThumbnails, ThumbnailLookup, ThumbnailRequest } from "@/types";
 import { useGridDisplayMeta } from "./useGridDisplayMeta";
 import type { GridDisplayMeta } from "./useGridDisplayMeta";
 import { useGridFolderSamples } from "./useGridFolderSamples";
 import type { FolderThumbnail } from "./useGridFolderSamples";
 
 type UseGridThumbRequestsOptions = {
+  pane: "main" | "bottom";
+  setVisibleThumbnails?: SetVisibleThumbnails;
   viewportRef: RefObject<HTMLDivElement | null>;
   viewKey: string;
   visibleItems: EntryItem[];
@@ -52,6 +56,8 @@ type GridThumbRequestsState = {
 const perf = makeDebug("perf:resize:enrich");
 
 export const useGridThumbRequests = ({
+  pane,
+  setVisibleThumbnails,
   viewportRef,
   viewKey,
   visibleItems,
@@ -123,11 +129,9 @@ export const useGridThumbRequests = ({
       const resolvedSize = meta?.size ?? item.entry.size ?? null;
       const resolvedModified = meta?.modified ?? item.entry.modified ?? null;
       // Provide cached size/modified so the backend can hash without extra stats.
-      nextThumbs.push({
-        path,
-        size: resolvedSize,
-        modified: resolvedModified,
-      });
+      if (canThumbnailFile(item.entry.name, thumbnailVideos, thumbnailSvgs)) {
+        nextThumbs.push({ path, size: resolvedSize, modified: resolvedModified });
+      }
       if (thumbnailAppIcons && lookupExecutableIcons && getExtension(item.entry.name) === "exe") {
         nextExecutables.push({
           path,
@@ -137,7 +141,7 @@ export const useGridThumbRequests = ({
       }
     }
     return { metaPaths: nextMeta, thumbRequests: nextThumbs, folderPaths: nextFolders, executableFiles: nextExecutables };
-  }, [entryMeta, thumbnailAppIcons, lookupExecutableIcons, visibleItems]);
+  }, [entryMeta, thumbnailAppIcons, lookupExecutableIcons, thumbnailVideos, thumbnailSvgs, visibleItems]);
 
   const gridMetaByPath = useGridDisplayMeta({
     entryMeta,
@@ -158,7 +162,7 @@ export const useGridThumbRequests = ({
     `${viewKey}:${thumbResetKey ?? ""}:${thumbnailsEnabled}`,
   );
 
-  const { folderThumbRequestCount, folderThumbSource } = useGridFolderSamples({
+  const { folderThumbRequestCount, folderThumbSource, samplePathByFolder } = useGridFolderSamples({
     viewKey,
     directoryChildRevision,
     folderPaths,
@@ -172,6 +176,12 @@ export const useGridThumbRequests = ({
     thumbResetKey,
     thumbSource,
   });
+
+  const visibleThumbnails = useMemo(
+    () => [...thumbRequests.map(item => item.path), ...samplePathByFolder.values()],
+    [thumbRequests, samplePathByFolder],
+  );
+  useVisibleThumbnails(pane, thumbnailsEnabled, visibleThumbnails, setVisibleThumbnails);
 
   const iconRequests = useMemo(() => {
     if (!thumbnailAppIcons || visibleItems.length === 0) {

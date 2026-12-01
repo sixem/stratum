@@ -53,8 +53,8 @@ pub(crate) fn plan_copy_job(
         Some(reviewed) => reviewed,
         None => {
             let mut total = super::TransferManifestWork::default();
-            for raw_path in paths {
-                let source = Path::new(raw_path.trim());
+            for raw_path in paths.iter().filter(|p| !p.trim().is_empty()) {
+                let source = Path::new(raw_path);
                 if source.file_name().is_some() {
                     let work = estimate_manifest_work(source, &mut on_control)?;
                     total.add(work.file_count, work.byte_count);

@@ -9,7 +9,7 @@ use crate::domain::filesystem::{
 use std::path::Path;
 
 pub(super) fn emit_root_completion(
-    path: String,
+    path: &str,
     source_removed: bool,
     processed: usize,
     total: usize,
@@ -21,7 +21,7 @@ pub(super) fn emit_root_completion(
             processed,
             total,
             completed_item: Some(CompletedTransferItem {
-                path,
+                path: path.to_owned(),
                 source_removed,
             }),
             ..Default::default()

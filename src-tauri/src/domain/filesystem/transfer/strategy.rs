@@ -21,7 +21,7 @@ pub(crate) struct TransferRootStrategy {
 // A queued plan may already contain two approvals for the original destination.
 // Resolve these before the first root executes, including for direct Work callers.
 pub(super) fn superseded_reviews(
-    paths: &[String],
+    paths: &[&str],
     target: &Path,
     options: Option<&TransferOptions>,
 ) -> Result<HashSet<usize>, String> {
@@ -68,12 +68,11 @@ pub(crate) fn classify_transfer_root(
 ) -> Result<Option<TransferRootStrategy>, String> {
     check_transfer_control(on_control)?;
 
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
+    if raw_path.trim().is_empty() {
         return Ok(None);
     }
 
-    let source = PathBuf::from(trimmed);
+    let source = PathBuf::from(raw_path);
     let destination = match build_transfer_destination(&source, target_path) {
         Some(destination) => destination,
         None => return Ok(None),
@@ -157,6 +156,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn paste_plans_conflicts_and_copies_the_exact_selected_name() {
+        use super::super::{execute::copy_entries, job_plan::plan_copy_job, plan_copy_entries};
+        let temp = TestDir::new();
+        let root = temp.path();
+        let name = "notes.txt\u{a0}";
+        let source = root.join(name);
+        let target = root.join("target\u{a0}");
+        let sibling_target = root.join("target");
+        fs::create_dir(&target).unwrap();
+        fs::create_dir(&sibling_target).unwrap();
+        fs::write(root.join("notes.txt"), b"unselected").unwrap();
+        fs::write(&source, b"selected").unwrap();
+        let paths = vec![source.to_str().unwrap().to_owned()];
+        let destination = target.to_str().unwrap().to_owned();
+        let existing = target.join(name);
+        fs::write(&existing, b"conflict").unwrap();
+        let preflight = plan_copy_entries(paths.clone(), destination.clone()).unwrap();
+        assert_eq!(preflight.work.byte_count, 8);
+        let [conflict] = preflight.conflicts.as_slice() else {
+            panic!("expected one conflict")
+        };
+        assert_eq!(Path::new(&conflict.source_path), source);
+        assert_eq!(Path::new(&conflict.destination_path), existing);
+        let work = plan_copy_job(&paths, &destination, None, None)
+            .unwrap()
+            .work;
+        assert_eq!(work.bytes_total, Some(8));
+        fs::remove_file(&existing).unwrap();
+        let report = copy_entries(paths, destination, None, None, None).unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(fs::read(existing).unwrap(), b"selected");
+        assert_eq!(fs::read_dir(sibling_target).unwrap().count(), 0);
+        assert!(!target.join("notes.txt").exists());
     }
 
     #[test]

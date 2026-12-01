@@ -98,13 +98,22 @@ pub(super) enum TransferOperation {
     },
     Delete {
         paths: Vec<String>,
+        expected_identities: Option<fs::DeleteIdentities>,
     },
     Trash {
         paths: Vec<String>,
+        identities: fs::DeleteIdentities,
     },
     Conversion {
         items: Vec<conversion_jobs::ConversionJobItem>,
     },
+}
+
+impl TransferOperation {
+    pub(super) fn trash(paths: Vec<String>) -> Self {
+        let identities = fs::capture_recycle_identities(&paths);
+        Self::Trash { paths, identities }
+    }
 }
 
 pub(super) enum TransferOperationResult {

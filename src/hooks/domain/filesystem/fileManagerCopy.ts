@@ -52,10 +52,9 @@ export const useFileManagerCopy = ({
 
   // Shared copy pipeline for duplicate, paste and pane transfers.
   const runCopyOperation = useCallback(
-    async (paths: string[], destination: string, operationLabel: string) => {
-      const target = destination.trim();
+    async (paths: string[], target: string, operationLabel: string) => {
       if (!target) return null;
-      const unique = Array.from(new Set(paths.map((path) => path.trim()).filter(Boolean)));
+      const unique = [...new Set(paths.filter(Boolean))];
       if (unique.length === 0) return null;
       log?.("%s entries: %d items -> %s", operationLabel, unique.length, target);
       const finishRequest = trackRequest();
@@ -84,7 +83,7 @@ export const useFileManagerCopy = ({
           job.id,
         );
         showTransferResult(promptStore, operationLabel, report);
-        if (report.copied > 0 && currentPathRef.current.trim() === target) {
+        if (report.copied > 0 && currentPathRef.current === target) {
           await refreshAfterChange();
         }
         if (report.copied > 0) {
@@ -98,7 +97,7 @@ export const useFileManagerCopy = ({
         return report;
       } catch (error) {
         if (isTransferCancelledError(error)) {
-          if (currentPathRef.current.trim() === target) {
+          if (currentPathRef.current === target) {
             await refreshAfterChange();
           }
           return null;
@@ -201,7 +200,7 @@ export const useFileManagerCopy = ({
   ) => {
     const parentKey = folderPathKey(parent);
     if (!parentKey || !paths.length || paths.some((path) =>
-      path !== path.trim() || folderPathKey(getParentPath(path) ?? "") !== parentKey)) {
+      folderPathKey(getParentPath(path) ?? "") !== parentKey)) {
       throw new Error("Choose items in the same folder with paths that Stratum can move.");
     }
     const finishRequest = trackRequest();
@@ -235,7 +234,7 @@ export const useFileManagerCopy = ({
 
   const pasteEntriesInView = useCallback(
     async (destination?: string) => {
-      const target = (destination ?? currentPathRef.current).trim();
+      const target = destination ?? currentPathRef.current;
       if (!target) return;
       const prompts = usePromptStore.getState();
       const moveHistoryWorkspace = captureMoveHistoryWorkspace();

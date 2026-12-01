@@ -22,9 +22,8 @@ export const useFileManagerCreate = ({
   onDirectoryChildrenChanged,
 }: UseFileManagerCreateOptions) => {
   const createEntryInView = useCallback(
-    async (parentPath: string, name: string, kind: "folder" | "file") => {
+    async (parent: string, name: string, kind: "folder" | "file") => {
       if (createInFlightRef.current) return null;
-      const parent = parentPath.trim();
       const trimmedName = name.trim();
       if (!parent || !trimmedName) return null;
       const targetPath = joinPath(parent, trimmedName);

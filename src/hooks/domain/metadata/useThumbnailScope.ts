@@ -2,11 +2,23 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { closeThumbnailScope, openThumbnailScope } from "@/api/thumbs";
 import type {
-  RequestScopedThumbnails, ThumbnailRequest, ThumbnailScope, ThumbnailView,
+  RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailRequest, ThumbnailScope, ThumbnailView,
 } from "@/types";
 
-type ThumbnailVisit = { scope?: Promise<ThumbnailScope> };
+type ThumbnailVisit = { scope?: Promise<ThumbnailScope>; controller: AbortController };
 const openingScopes = new Map<ThumbnailView, Promise<ThumbnailScope>>();
+
+// Keep the rendered window resident even while loading thumbnails is paused.
+export const useVisibleThumbnails = (
+  view: ThumbnailView, enabled: boolean, paths: readonly string[], setVisible?: SetVisibleThumbnails,
+) => {
+  useLayoutEffect(() => {
+    if (enabled) setVisible?.(view, paths);
+  }, [enabled, paths, setVisible, view]);
+  useLayoutEffect(() => {
+    if (enabled && setVisible) return () => setVisible(view, []);
+  }, [enabled, setVisible, view]);
+};
 
 const openScopeInOrder = (view: ThumbnailView) => {
   // IPC can complete out of order. Even across remounts, a later visit must
@@ -33,10 +45,11 @@ export const useThumbnailScope = (
 
   useLayoutEffect(() => {
     if (!enabled) return;
-    const visit: ThumbnailVisit = {};
+    const visit: ThumbnailVisit = { controller: new AbortController() };
     current.current = visit;
     return () => {
       current.current = null;
+      visit.controller.abort();
       // The backend checks the token so this cannot close a newer visit.
       void visit.scope?.then(closeThumbnailScope).catch(() => {});
     };
@@ -47,7 +60,7 @@ export const useThumbnailScope = (
     if (!visit) return;
     const opening = visit.scope ??= openScopeInOrder(view);
     void opening.then(scope => {
-      if (current.current === visit) onRequest(requests, scope);
+      if (current.current === visit) onRequest(requests, scope, visit.controller.signal);
     }, () => {
       if (visit.scope === opening) visit.scope = undefined;
     });

@@ -530,6 +530,62 @@ fn folder_pages_filter_drive_kind_and_depth_before_pagination() {
 }
 
 #[test]
+fn anchored_folder_pages_seek_direct_children_after_catalog_upgrade() {
+    use super::super::query::{build_folder_path_sql, FolderPathPlan};
+    use rusqlite::StatementStatus;
+
+    let directory = TestDirectory::new();
+    let path = directory.0.join("catalog.db");
+    let old = Connection::open(&path).unwrap();
+    create_legacy_tables(&old);
+    old.execute_batch(
+        r"WITH RECURSIVE numbers(i) AS (
+            VALUES(1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 50000
+          ) INSERT INTO indexed_entries (path, normalized_name, kind)
+            SELECT 'C:\other\folder' || i, 'folder' || i, 1 FROM numbers;
+          INSERT INTO indexed_entries (path, normalized_name, kind) VALUES
+            ('C:\WÖRK\Alpha', 'alpha', 1), ('c:\Wörk\Another', 'another', 1),
+            ('C:\WÖRK\nested\Also', 'also', 1), ('C:\WÖRK\a.txt', 'a.txt', 0);",
+    )
+    .unwrap();
+    drop(old);
+    let store = IndexedCatalogStore::open(path.clone()).unwrap();
+    verify_test_volume(&store);
+    let connection = IndexedCatalogStore::open(path).unwrap().connect().unwrap();
+    let volumes = [(r"C:\".into(), "test-volume".into())];
+    let scope = IndexedFolderScope {
+        scope_roots: None,
+        max_depth: None,
+    };
+
+    for search in [r"c:\wörk\", r"\WÖRK\a"] {
+        let (sql, params) = build_folder_path_sql(
+            &connection,
+            FolderPathPlan::parse(search).unwrap(),
+            &volumes,
+            &scope,
+            None,
+        )
+        .unwrap();
+        let mut statement = connection
+            .prepare(&format!(
+                "{sql} ORDER BY e.normalized_name, e.entry_id LIMIT 41"
+            ))
+            .unwrap();
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(rows, [r"C:\WÖRK\Alpha", r"c:\Wörk\Another"]);
+        let steps = statement.get_status(StatementStatus::VmStep);
+        assert!(steps < 1000, "{search} took {steps} SQLite VM steps");
+    }
+}
+
+#[test]
 fn folder_path_pages_match_whole_parents_and_a_partial_leaf() {
     let directory = TestDirectory::new();
     let store = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();

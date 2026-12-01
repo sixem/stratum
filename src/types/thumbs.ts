@@ -13,6 +13,8 @@ export type ThumbnailRequest = {
 
 export type ThumbnailView = "main" | "bottom" | "gallery" | "indexed";
 
+export type SetVisibleThumbnails = (view: ThumbnailView, paths: readonly string[]) => void;
+
 export type ThumbnailScope = {
   view: ThumbnailView;
   generation: number;
@@ -21,6 +23,7 @@ export type ThumbnailScope = {
 export type RequestScopedThumbnails = (
   requests: ThumbnailRequest[],
   scope: ThumbnailScope,
+  signal: AbortSignal,
 ) => void;
 
 export type ThumbnailRequestOptions = {

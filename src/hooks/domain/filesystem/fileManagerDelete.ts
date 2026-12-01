@@ -148,10 +148,10 @@ export const useFileManagerDelete = ({
   );
 
   const runManagedDeleteEntries = useCallback(
-    async (paths: string[]): Promise<DeleteReport> => {
+    async (paths: string[], expectedIdentities?: Record<string, string>): Promise<DeleteReport> => {
       const managedJob = registerManagedDeleteJob("Delete", paths);
       try {
-        const report = await deleteEntriesApi(paths, managedJob.jobId);
+        const report = await deleteEntriesApi(paths, managedJob.jobId, expectedIdentities);
         managedJob.recordOutcome({
           skipped: report.skipped,
           failures: report.failures.length,

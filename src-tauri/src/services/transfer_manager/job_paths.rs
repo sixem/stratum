@@ -95,9 +95,9 @@ impl TransferJobPaths {
             | TransferOperation::Transfer {
                 paths, destination, ..
             } => {
-                let target = Path::new(destination.trim());
+                let target = Path::new(destination);
                 for raw in paths {
-                    let source = Path::new(raw.trim());
+                    let source = Path::new(raw);
                     claims.add_path(source);
                     let Some(name) = source.file_name() else {
                         continue;
@@ -115,15 +115,15 @@ impl TransferJobPaths {
                     }
                 }
             }
-            TransferOperation::Delete { paths } | TransferOperation::Trash { paths } => {
+            TransferOperation::Delete { paths, .. } | TransferOperation::Trash { paths, .. } => {
                 for path in paths {
                     claims.add_path(Path::new(path));
                 }
             }
             TransferOperation::Conversion { items } => {
                 for item in items {
-                    claims.add_path(Path::new(item.source_path().trim()));
-                    claims.add_path(Path::new(item.destination_path().trim()));
+                    claims.add_path(Path::new(item.source_path()));
+                    claims.add_path(Path::new(item.destination_path()));
                 }
             }
         }
@@ -229,6 +229,7 @@ mod tests {
 
     fn delete(path: &Path) -> TransferJobPaths {
         TransferJobPaths::from_operation(&TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![path.to_string_lossy().into_owned()],
         })
     }

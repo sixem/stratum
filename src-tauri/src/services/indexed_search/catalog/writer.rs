@@ -385,16 +385,12 @@ impl CatalogEntryRecord {
         kind: IndexedEntryKind,
         size_bytes: Option<i64>,
     ) -> Option<Self> {
-        let name = path.file_name()?.to_string_lossy().trim().to_string();
+        let name = path.file_name()?.to_str()?;
         if name.is_empty() {
             return None;
         }
 
-        let mut record = Self::new(
-            path.to_string_lossy().to_string(),
-            name.to_lowercase(),
-            kind,
-        );
+        let mut record = Self::new(path.to_str()?.to_owned(), name.to_lowercase(), kind);
         if kind == IndexedEntryKind::File {
             record.size_bytes = size_bytes.filter(|size| *size >= 0);
         }
@@ -418,18 +414,17 @@ pub(super) fn int_to_kind(value: i64) -> IndexedEntryKind {
 }
 
 pub(super) fn trim_catalog_path(path: &str) -> &str {
-    let trimmed = path.trim();
-    if trimmed.len() <= 3 {
-        trimmed
+    if path.len() <= 3 {
+        path
     } else {
-        trimmed.trim_end_matches(['\\', '/'])
+        path.trim_end_matches(['\\', '/'])
     }
 }
 
 pub(super) fn entry_name_from_catalog_path(path: &str) -> String {
     Path::new(path)
         .file_name()
-        .map(|value| value.to_string_lossy().trim().to_string())
+        .map(|value| value.to_string_lossy().into_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| path.to_string())
 }

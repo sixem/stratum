@@ -1,7 +1,7 @@
+// Filesystem paths retain whitespace. Normalize only separators and casing where needed.
 export const tabLabel = (path: string) => {
-  const trimmed = path.trim();
-  if (!trimmed) return "<new tab>";
-  const normalized = trimmed.replace(/[\\/]+$/, "");
+  if (!path) return "<new tab>";
+  const normalized = path.replace(/[\\/]+$/, "");
   if (/^[a-zA-Z]:$/.test(normalized)) {
     return normalized.toUpperCase();
   }
@@ -11,20 +11,20 @@ export const tabLabel = (path: string) => {
 
 // Returns the last segment of a path for display.
 export const getPathName = (path: string) => {
-  const trimmed = path.trim().replace(/[\\/]+$/, "");
+  const trimmed = path.replace(/[\\/]+$/, "");
   if (!trimmed) return "";
   const parts = trimmed.split(/[/\\]/);
   return parts[parts.length - 1] ?? "";
 };
 
 export const normalizePath = (path: string) => {
-  const normalized = path.trim().replace(/\//g, "\\");
+  const normalized = path.replace(/\//g, "\\");
   return normalized.replace(/[\\]+$/, "").toLowerCase();
 };
 
 // Directory listing identities preserve NTFS case-sensitive folder names.
 export const folderPathKey = (path: string) => {
-  const normalized = path.trim().replace(/\//g, "\\")
+  const normalized = path.replace(/\//g, "\\")
     .replace(/^(?:\\\\\?\\)?[a-z]:/i, (drive) => drive.toUpperCase());
   const key = normalized.replace(/\\+$/, "");
   // A drive-relative path ("C:") and the drive's root ("C:\\") can list different folders.
@@ -34,7 +34,7 @@ export const folderPathKey = (path: string) => {
 
 // Returns the parent directory for a path, or null when it cannot be resolved.
 export const getParentPath = (path: string) => {
-  const normalized = path.trim().replace(/\//g, "\\");
+  const normalized = path.replace(/\//g, "\\");
   const trimmed = normalized.replace(/[\\]+$/, "");
   if (!trimmed) return null;
   const lastSlash = trimmed.lastIndexOf("\\");

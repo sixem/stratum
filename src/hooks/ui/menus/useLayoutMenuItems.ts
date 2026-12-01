@@ -40,7 +40,7 @@ export const useLayoutMenuItems = ({
   const openCreatePrompt = useCreateEntryPrompt();
 
   return useMemo<ContextMenuItem[]>(() => {
-    const targetPath = preserveWhitespace ? currentPath : currentPath.trim();
+    const targetPath = currentPath;
     const canPaste = Boolean(onPaste && (clipboard?.paths.length || remoteClipboard?.entries.length) && targetPath);
     const canCreate = Boolean(targetPath && (onCreateFolder || onCreateFile));
     const showPwsh = Boolean(menuOpenPwsh && shellAvailability?.pwsh);

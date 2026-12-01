@@ -137,11 +137,11 @@ where
 }
 
 fn build_expected_destination_paths(paths: &[String], destination: &str) -> Vec<String> {
-    let destination_path = Path::new(destination.trim());
+    let destination_path = Path::new(destination);
     paths
         .iter()
         .filter_map(|path| {
-            let source_path = Path::new(path.trim());
+            let source_path = Path::new(path);
             let name = source_path.file_name()?;
             Some(destination_path.join(name).to_string_lossy().to_string())
         })
@@ -218,7 +218,7 @@ pub async fn create_tracked_folder(
     name: String,
 ) -> Result<fs::CreatedFolder, String> {
     let events = events.inner().clone();
-    let path = std::path::Path::new(parent.trim())
+    let path = std::path::Path::new(&parent)
         .join(&name)
         .to_string_lossy()
         .into_owned();
@@ -419,8 +419,8 @@ pub async fn transfer_entries(
     #[cfg(windows)]
     let stage = drop_stage
         .map(|id| {
-            use crate::platform::windows::dragdrop::{
-                staged_path_spelling_supported, IncomingDrops,
+            use crate::platform::windows::{
+                dragdrop::IncomingDrops, file_names::has_ambiguous_trailing_space,
             };
             use tauri::Manager;
 
@@ -430,9 +430,9 @@ pub async fn transfer_entries(
             ) {
                 return Err("Temporary dropped files must be copied.".into());
             }
-            if !staged_path_spelling_supported(&destination) {
+            if has_ambiguous_trailing_space(&destination) {
                 return Err(
-                    "Choose a destination folder whose name does not end in whitespace.".into(),
+                    "Windows cannot preserve the space at the end of this destination path.".into(),
                 );
             }
             webview
@@ -509,6 +509,7 @@ pub async fn delete_entries(
     window: tauri::Window,
     paths: Vec<String>,
     transfer_id: Option<String>,
+    expected_identities: Option<fs::DeleteIdentities>,
 ) -> Result<fs::DeleteReport, String> {
     let manager = transfer_manager.inner().clone();
     let indexed_search = indexed_search.inner().clone();
@@ -517,7 +518,7 @@ pub async fn delete_entries(
         indexed_search,
         reconcile_paths,
         "delete_entries",
-        move || manager.delete_entries(window, paths, transfer_id),
+        move || manager.delete_entries(window, paths, transfer_id, expected_identities),
     )
     .await
 }
@@ -606,8 +607,7 @@ pub async fn start_dir_watch(
     restart: Option<bool>,
     state: tauri::State<'_, watch::DirWatchHandle>,
 ) -> Result<(), String> {
-    let path = path.trim();
-    let target = (!path.is_empty()).then(|| path.to_string());
+    let target = (!path.trim().is_empty()).then_some(path);
     update_dir_watch(
         app,
         state.inner().clone(),

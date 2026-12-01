@@ -2,10 +2,10 @@
 use super::staging::{prepare_hdrop_paths, PinnedDrop, PreparedHdrop};
 use super::{
     extract_drop_paths_for_transfer, extract_hdrop_paths, materialize_virtual_drop,
-    stage_slots::StageSlot, staged_path_spelling_supported, DragPosition, DropAction,
-    DropDataError, FileDrag, IncomingDrops, ReceivedFiles, StageSlots,
+    stage_slots::StageSlot, DragPosition, DropAction, DropDataError, FileDrag, IncomingDrops,
+    ReceivedFiles, StageSlots,
 };
-use crate::platform::windows::com::StaComGuard;
+use crate::platform::windows::{com::StaComGuard, file_names::has_ambiguous_trailing_space};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, EventTarget, Manager};
 use windows::core::{AgileReference, Interface};
@@ -126,12 +126,12 @@ impl DropDelivery {
             Err(error) => return self.fail(error.message(), pending_drop),
         };
         if files.stage.is_some()
-            && !files
+            && files
                 .paths
                 .iter()
-                .all(|path| staged_path_spelling_supported(path))
+                .any(|path| has_ambiguous_trailing_space(path))
         {
-            return self.fail("A temporary drop contains a file or folder name that ends in whitespace. Rename it and try again.", pending_drop);
+            return self.fail("A temporary drop contains a name ending in a space that Windows cannot preserve. Rename it and try again.", pending_drop);
         }
         let Some(mode) = DropAction::choose(self.allowed, self.keys, files.stage.is_none()) else {
             return self.fail(COPY_REQUIRED, pending_drop);

@@ -105,13 +105,18 @@ pub(super) fn decode(bytes: Vec<u8>) -> Option<String> {
     if !dimensions_allowed(w, h) {
         return None;
     }
-    let mut reader = Reader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION as u32);
     limits.max_image_height = Some(MAX_DIMENSION as u32);
     limits.max_alloc = Some(MAX_ALLOC);
-    reader.limits(limits);
-    let img = reader.decode().ok()?.thumbnail(128, 128);
+    let input = Cursor::new(bytes);
+    let img = if format == ImageFormat::Jpeg {
+        crate::domain::media::jpeg::thumbnail(input, 128, limits).ok()?
+    } else {
+        let mut reader = Reader::with_format(input, format);
+        reader.limits(limits);
+        reader.decode().ok()?.thumbnail(128, 128)
+    };
     let mut result = Cursor::new(Vec::new());
     img.write_to(&mut result, ImageFormat::WebP).ok()?;
     Some(format!(
@@ -132,5 +137,21 @@ mod tests {
         assert!(!dimensions_allowed(8193, 1));
         assert!(!dimensions_allowed(0, 1));
         assert!(!dimensions_allowed(usize::MAX, usize::MAX));
+    }
+
+    #[test]
+    fn jpeg_previews_keep_the_source_aspect_ratio_and_enforce_original_dimension_limits() {
+        let jpeg = |w, h| {
+            let mut bytes = Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(w, h)
+                .write_to(&mut bytes, ImageFormat::Jpeg)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let preview = decode(jpeg(769, 513)).unwrap();
+        let encoded = preview.strip_prefix("data:image/webp;base64,").unwrap();
+        let dimensions = imagesize::blob_size(&STANDARD.decode(encoded).unwrap()).unwrap();
+        assert_eq!((dimensions.width, dimensions.height), (128, 85));
+        assert!(decode(jpeg(MAX_DIMENSION as u32 + 1, 1)).is_none());
     }
 }

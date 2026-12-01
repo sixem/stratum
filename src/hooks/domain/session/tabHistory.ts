@@ -53,14 +53,11 @@ export const useTabHistory = ({
 
   const recordHistory = useCallback(
     (tabId: string, fromPath: string, toPath: string) => {
-      const trimmedFrom = fromPath.trim();
-      const trimmedTo = toPath.trim();
-      if (!trimmedFrom || !trimmedTo) return;
-      const fromKey = folderPathKey(trimmedFrom);
-      const toKey = folderPathKey(trimmedTo);
+      const fromKey = folderPathKey(fromPath);
+      const toKey = folderPathKey(toPath);
       if (!fromKey || !toKey || fromKey === toKey) return;
       const history = getHistory(tabId);
-      history.back.push(trimmedFrom);
+      history.back.push(fromPath);
       history.forward = [];
       trimHistory(history, limit);
       bump();

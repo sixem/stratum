@@ -64,6 +64,8 @@ export const useThumbnailRequest = (
         timerRef.current = null;
       }
       pendingSignatureRef.current = "";
+      // A previous window can be evicted while this view has no requests.
+      lastDispatchedSignatureRef.current = "";
     }
   }, [enabled, loading, requests.length, resetKey]);
 

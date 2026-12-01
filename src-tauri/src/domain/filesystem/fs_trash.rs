@@ -1,6 +1,9 @@
 // Trash/recycle helpers with Windows-specific recycle bin support.
 use super::transfer::delete_discovery::DeleteDiscoveryPlan;
-use super::{RestoreRecycleReport, TransferControlCallback, TransferProgressCallback, TrashReport};
+use super::{
+    DeleteIdentities, RestoreRecycleReport, TransferControlCallback, TransferProgressCallback,
+    TrashReport,
+};
 
 #[cfg(target_os = "windows")]
 use super::transfer::native_delete_windows::{shell_delete_entries, ShellDeleteMode};
@@ -9,15 +12,37 @@ mod receipts;
 #[cfg(target_os = "windows")]
 mod restore;
 
+// Capture the selected roots before scheduling or discovery can delay the recycle attempt.
+pub(crate) fn capture_recycle_identities(paths: &[String]) -> DeleteIdentities {
+    #[cfg(windows)]
+    return paths
+        .iter()
+        .filter_map(|path| {
+            let target = path.as_ref();
+            if !super::fs_recycle_windows::exact_fallback_path(target) {
+                return None;
+            }
+            let id = super::fs_recycle_windows::recycle_source_identity(target).ok()?;
+            Some((path.clone(), id.fallback_id()))
+        })
+        .collect();
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        DeleteIdentities::new()
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn trash_entries(
     paths: Vec<String>,
+    mut identities: DeleteIdentities,
     discovery: Option<&DeleteDiscoveryPlan>,
     mut on_progress: Option<&mut TransferProgressCallback>,
     mut on_control: Option<&mut TransferControlCallback>,
 ) -> Result<TrashReport, String> {
     let skipped = skipped_trash_paths(&paths);
-    let report = shell_delete_entries(
+    let mut report = shell_delete_entries(
         discovery,
         paths,
         ShellDeleteMode::Recycle,
@@ -25,6 +50,16 @@ pub(crate) fn trash_entries(
         &mut on_control,
     )?;
 
+    let mut fallback_identities = DeleteIdentities::new();
+    for path in &report.remaining_paths {
+        if let Some(id) = identities.remove(path) {
+            fallback_identities.insert(path.clone(), id);
+        } else if !report.cancelled {
+            report.failures.push(format!(
+                "{path}: Could not identify the original item for permanent deletion."
+            ));
+        }
+    }
     Ok(TrashReport {
         removed_roots: report.removed_roots,
         deleted: report.completed_paths.len(),
@@ -32,6 +67,7 @@ pub(crate) fn trash_entries(
         cancelled: report.cancelled,
         failures: report.failures,
         failed_paths: report.remaining_paths,
+        fallback_identities,
         recycle_undo_receipt: receipts::issue(report.recycled_items),
     })
 }
@@ -39,6 +75,7 @@ pub(crate) fn trash_entries(
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn trash_entries(
     _paths: Vec<String>,
+    _identities: DeleteIdentities,
     _discovery: Option<&DeleteDiscoveryPlan>,
     _on_progress: Option<&mut TransferProgressCallback>,
     _on_control: Option<&mut TransferControlCallback>,
@@ -183,6 +220,80 @@ mod tests {
     }
 
     #[test]
+    fn permanent_fallback_handles_each_original_root_and_leaves_junction_targets_alone() {
+        let temp = test_directory();
+        let tree = temp.0.join("tree");
+        let outside = temp.0.join("outside");
+        let swapped = temp.0.join("swapped");
+        let unknown = temp.0.join("unknown");
+        fs::create_dir_all(tree.join("nested")).unwrap();
+        fs::write(tree.join("nested/file"), b"selected").unwrap();
+        let readonly = tree.join("nested/file");
+        let mut permissions = fs::metadata(&readonly).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(readonly, permissions).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"external").unwrap();
+        let junction = std::process::Command::new("cmd")
+            .current_dir(&temp.0)
+            .args(["/d", "/c", "mklink", "/j", r"tree\junction", "outside"])
+            .output()
+            .unwrap();
+        assert!(junction.status.success(), "{junction:?}");
+        fs::create_dir(&swapped).unwrap();
+        fs::write(&unknown, b"no identity").unwrap();
+        let paths = [&tree, &swapped, &unknown].map(|p| p.to_str().unwrap().to_owned());
+        let ids = capture_recycle_identities(&paths[..2]);
+
+        fs::rename(&swapped, temp.0.join("previous")).unwrap();
+        fs::create_dir(&swapped).unwrap();
+        fs::write(swapped.join("keep"), b"replacement").unwrap();
+        let report =
+            super::super::delete_entries(paths.to_vec(), None, Some(&ids), None, None).unwrap();
+        assert_eq!(report.deleted, 1, "{:?}", report.failures);
+        assert_eq!(report.removed_roots.len(), 1);
+        assert_eq!(report.removed_roots[0].path, paths[0]);
+        assert!(!tree.exists());
+        assert!(report
+            .failures
+            .iter()
+            .any(|error| error.contains("was replaced")));
+        assert!(report
+            .failures
+            .iter()
+            .any(|error| error.contains("could not be identified")));
+        assert_eq!(fs::read(outside.join("keep")).unwrap(), b"external");
+        assert_eq!(fs::read(swapped.join("keep")).unwrap(), b"replacement");
+        assert_eq!(fs::read(unknown).unwrap(), b"no identity");
+    }
+
+    #[test]
+    fn cancelled_fallback_keeps_the_unfinished_folder() {
+        let temp = test_directory();
+        let tree = temp.0.join("tree");
+        fs::create_dir(&tree).unwrap();
+        fs::write(tree.join("child"), b"untouched").unwrap();
+        let paths = vec![tree.to_str().unwrap().to_owned()];
+        let ids = capture_recycle_identities(&paths);
+        let mut checks = 0;
+        let mut control = move || {
+            checks += 1;
+            if checks == 2 {
+                Err("Transfer cancelled".into())
+            } else {
+                Ok(())
+            }
+        };
+        let report =
+            super::super::delete_entries(paths, None, Some(&ids), None, Some(&mut control))
+                .unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.deleted, 0);
+        assert!(report.removed_roots.is_empty());
+        assert_eq!(fs::read(tree.join("child")).unwrap(), b"untouched");
+    }
+
+    #[test]
     #[ignore = "uses the current Windows user's Recycle Bin for a disposable file"]
     fn recycle_undo_round_trips_a_disposable_windows_file() {
         let root = test_directory();
@@ -191,7 +302,9 @@ mod tests {
         fs::write(&sibling, b"unselected sibling").unwrap();
         fs::write(&path, b"Stratum recycle smoke test").unwrap();
         let original = normalize_recycle_path(path.to_str().unwrap()).unwrap();
-        let trashed = trash_entries(vec![original.clone()], None, None, None).unwrap();
+        let paths = vec![original.clone()];
+        let identities = capture_recycle_identities(&paths);
+        let trashed = trash_entries(paths, identities, None, None, None).unwrap();
         assert_eq!(trashed.deleted, 1, "{:?}", trashed.failures);
         assert!(!path.exists());
         assert_eq!(fs::read(&sibling).unwrap(), b"unselected sibling");

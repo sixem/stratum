@@ -227,3 +227,6 @@ fn installed_ffmpeg_converts_disposable_clips_and_reports_only_failed_sources() 
 
 #[path = "output_tests.rs"]
 mod output_tests;
+
+#[path = "image_tests.rs"]
+mod image_tests;

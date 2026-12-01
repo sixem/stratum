@@ -189,7 +189,9 @@ export const applyQueueSnapshotTransition = (
   const previousJobsById = new Map(
     state.backendJobs.map((job) => [job.id, job]),
   );
-  const backendJobs = [...snapshot.activeJobs, ...snapshot.queuedJobs, ...snapshot.completedJobs]
+  const nativeJobs = [...snapshot.activeJobs, ...snapshot.queuedJobs, ...snapshot.completedJobs];
+  const nativeIds = new Set(nativeJobs.map(job => job.id));
+  const backendJobs = nativeJobs
     .filter((job) => {
       const dismissed = state.dismissedJobIds[job.id];
       if (!dismissed) {
@@ -206,11 +208,26 @@ export const applyQueueSnapshotTransition = (
       ),
     );
 
-  const nativeIds = new Set(backendJobs.map(job => job.id));
+  // A registration may precede its first snapshot. Only retire metadata for
+  // jobs that the native queue previously reported and has since evicted.
+  let jobMetadata = state.jobMetadata;
+  for (const id of previousJobsById.keys()) {
+    if (nativeIds.has(id) || !jobMetadata[id]) continue;
+    if (jobMetadata === state.jobMetadata) jobMetadata = { ...jobMetadata };
+    delete jobMetadata[id];
+  }
+  let dismissedJobIds = state.dismissedJobIds;
+  for (const id of Object.keys(dismissedJobIds)) {
+    if (nativeIds.has(id)) continue;
+    if (dismissedJobIds === state.dismissedJobIds) dismissedJobIds = { ...dismissedJobIds };
+    delete dismissedJobIds[id];
+  }
   return {
     ...state,
     snapshotRevision: snapshot.revision,
     backendJobs,
+    jobMetadata,
+    dismissedJobIds,
     // The queue now owns these IDs, including their cancel/pause controls.
     localJobs: state.localJobs.filter(job => !nativeIds.has(job.id)),
   };

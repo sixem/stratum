@@ -70,12 +70,15 @@ pub(super) fn run_operation(
             destination,
             options,
         ),
-        TransferOperation::Delete { paths } => {
-            execute_delete_job(inner, job_id, plan, event_emitter, control, paths)
-        }
-        TransferOperation::Trash { paths } => {
-            execute_trash_job(inner, job_id, plan, event_emitter, control, paths)
-        }
+        TransferOperation::Delete {
+            paths,
+            expected_identities,
+        } => execute_delete_job(
+            inner, job_id, plan, event_emitter, control, paths, expected_identities,
+        ),
+        TransferOperation::Trash { paths, identities } => execute_trash_job(
+            inner, job_id, plan, event_emitter, control, paths, identities,
+        ),
         TransferOperation::Conversion { items } => {
             execute_conversion_job(inner, job_id, plan, event_emitter, control, items)
         }
@@ -777,12 +780,14 @@ fn execute_delete_job(
     event_emitter: &TransferEventEmitter,
     control: TransferJobControlHandle,
     paths: Vec<String>,
+    expected_identities: Option<fs::DeleteIdentities>,
 ) -> TransferOperationOutcome {
     run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
         let mut on_control = move || control.checkpoint();
         match fs::delete_entries(
             paths,
             plan.delete_discovery.as_ref(),
+            expected_identities.as_ref(),
             Some(callback),
             Some(&mut on_control),
         ) {
@@ -812,11 +817,13 @@ fn execute_trash_job(
     event_emitter: &TransferEventEmitter,
     control: TransferJobControlHandle,
     paths: Vec<String>,
+    identities: fs::DeleteIdentities,
 ) -> TransferOperationOutcome {
     run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
         let mut on_control = move || control.checkpoint();
         match fs::trash_entries(
             paths,
+            identities,
             plan.delete_discovery.as_ref(),
             Some(callback),
             Some(&mut on_control),

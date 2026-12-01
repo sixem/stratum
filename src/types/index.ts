@@ -85,6 +85,7 @@ export type { SortDir, SortKey, SortState } from "./sort";
 export type { Tab } from "./tabs";
 export type {
   RequestScopedThumbnails,
+  SetVisibleThumbnails,
   ThumbnailEvent,
   ThumbnailFormat,
   ThumbnailHit,

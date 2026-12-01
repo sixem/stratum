@@ -218,13 +218,7 @@ export const useConversionController = ({
         quickTargetFormat: targetFormat,
         quickTargetKind: "image",
       };
-      const quickDraft = buildConversionModalDraft(quickRequest);
-      quickDraft.outputMode = "replace";
-      quickDraft.imageOptions.quality = 100;
-      quickDraft.rules = quickDraft.rules.map((rule) =>
-        rule.kind === "image" ? { ...rule, targetFormat } : rule,
-      );
-      void queueConversionJob(quickRequest, quickDraft, "prompt");
+      void queueConversionJob(quickRequest, buildConversionModalDraft(quickRequest), "prompt");
     },
     [queueConversionJob],
   );

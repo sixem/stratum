@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { openRemoteFile } from "@/components/remote/remoteOpen";
 import { useSettingsStore } from "@/modules";
-import type { EntryMeta, ThumbnailLookup } from "@/types";
+import type { EntryMeta } from "@/types";
 import type { RefObject } from "react";
 import { buildQuickPreviewDerivedState } from "./quickPreviewDerivedState";
 import type { PreviewMediaKind } from "./quickPreviewDerivedState";
@@ -20,7 +20,6 @@ type UseQuickPreviewMediaOptions = {
   remote?: { profileId: string; sessionId: number };
   kind: PreviewMediaKind;
   meta?: EntryMeta | null;
-  thumbnails: ThumbnailLookup;
   zoom: number;
   mediaRef: RefObject<HTMLMediaElement | null>;
   resetViewport: () => void;
@@ -35,7 +34,6 @@ export const useQuickPreviewMedia = ({
   remote,
   kind,
   meta,
-  thumbnails,
   zoom,
   mediaRef,
   resetViewport,
@@ -70,7 +68,6 @@ export const useQuickPreviewMedia = ({
         src,
         kind,
         meta,
-        thumbnails,
         zoom,
         loadState,
         loadedSrc: lifecycle.loadedSrc,
@@ -88,7 +85,6 @@ export const useQuickPreviewMedia = ({
       open,
       path,
       src,
-      thumbnails,
       volume.mediaVolume,
       volume.mediaMuted,
       zoom,
@@ -125,6 +121,7 @@ export const useQuickPreviewMedia = ({
       if (remote && remoteThumbnails && token) cacheRemoteGalleryImage(event.currentTarget, token);
     },
     handlePlaybackMetadata: lifecycle.handlePlaybackMetadata,
+    handlePlaybackData: lifecycle.handlePlaybackData,
     handleMediaError: () => {
       // If the WebView cannot load a CORS-enabled audio source, retry plain playback.
       if (analyseAudio) setPlainAudioSource(src);

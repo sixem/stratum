@@ -54,15 +54,14 @@ export function useFileManager() {
 
   const openEntryInView = useCallback(
     async (path: string) => {
-      const target = path.trim();
-      if (!target) return;
-      const finish = beginFileActivity(`Opening ${tabLabel(target)}`);
+      if (!path) return;
+      const finish = beginFileActivity(`Opening ${tabLabel(path)}`);
       try {
-        await openPath(target);
+        await openPath(path);
       } catch (error) {
         reportError(
           "Couldn't open item",
-          `Failed to open ${target}: ${toMessage(error, "unknown error")}`,
+          `Failed to open ${path}: ${toMessage(error, "unknown error")}`,
         );
       } finally {
         finish();
@@ -98,6 +97,7 @@ export function useFileManager() {
     displayedQueryKey: directoryLoader.displayedQueryKey,
     confirmedQueryKey: directoryLoader.confirmedQueryKey,
     totalCount: directoryLoader.totalCount,
+    unsupportedNameCount: directoryLoader.unsupportedNameCount,
     places: fsBootstrap.places,
     placesLoaded: fsBootstrap.placesLoaded,
     drives: fsBootstrap.drives,

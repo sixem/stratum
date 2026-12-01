@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { AccentTheme } from "@/modules";
-import type { EntryContextTarget, FileEntry, SortState, Tab, ViewMode } from "@/types";
+import type { FileEntry, SortState, Tab, ViewMode } from "@/types";
 import type { MetaRequestOptions } from "@/hooks/domain/filesystem/fileManager.types";
 
 // Shared effect contracts for the app-shell side-effect composers.
@@ -51,8 +51,7 @@ export type AppEffectActions = {
     options?: MetaRequestOptions,
   ) => Promise<unknown>;
   clearDir: (options?: { silent?: boolean }) => void;
-  setRenameTarget: (value: EntryContextTarget | null) => void;
-  setRenameValue: (value: string) => void;
+  handleRenameCancel: () => void;
   setTabScrollTop: (tabId: string, top: number) => void;
   stashActiveScroll: () => void;
   onPresenceToggle: (suppress: boolean) => void;

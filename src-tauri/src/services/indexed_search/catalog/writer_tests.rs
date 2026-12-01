@@ -22,6 +22,20 @@ const CHECKPOINT: JournalCheckpoint = JournalCheckpoint {
 
 struct TestDirectory(PathBuf);
 
+#[cfg(windows)]
+#[test]
+fn indexed_paths_require_exact_names_for_every_component() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let native = PathBuf::from(DRIVE).join(OsString::from_wide(&[0xd800]));
+    for path in [native.clone(), native.join("child.txt")] {
+        assert!(CatalogEntryRecord::from_path(&path, IndexedEntryKind::File, None).is_none());
+    }
+    let literal = PathBuf::from(DRIVE).join("�");
+    let record = CatalogEntryRecord::from_path(&literal, IndexedEntryKind::File, None).unwrap();
+    assert_eq!(record.path, literal.to_str().unwrap());
+}
+
 impl TestDirectory {
     fn new() -> Self {
         // Parallel tests can observe the same Windows clock tick.
@@ -370,6 +384,7 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
     let directory = TestDirectory::new();
     let store = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();
     let retained = [
+        r"C:\Parent\notes.txt",
         r"C:\Parent\Item-Other",
         r"C:\Parent\Item-Other\child",
         r"C:\Parent\ItemAB",
@@ -381,6 +396,7 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
     insert_test_paths(
         &store,
         &[
+            "C:\\Parent\\notes.txt\u{a0}",
             r"C:\Parent\Item_%",
             r"c:\Parent\Item_%\older-lowercase-drive",
             r"C:\Parent\Item_%\One",
@@ -392,6 +408,7 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
     let mut writer = store.begin_write().unwrap();
     assert!(writer
         .remove_path_trees(&[
+            "C:\\Parent\\notes.txt\u{a0}".to_owned(),
             r"C:\Parent\Item_%".to_owned(),
             r"c:\OldSpelling.txt".to_owned()
         ])

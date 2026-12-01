@@ -7,7 +7,7 @@ export type PlaceReference = string | PlaceLocation;
 
 export function placeKey(ref: PlaceReference) {
   if (typeof ref !== "string" && ref.hostId) return JSON.stringify([ref.hostId, ref.path]);
-  const path = (typeof ref === "string" ? ref : ref.path).trim();
+  const path = typeof ref === "string" ? ref : ref.path;
   return path ? JSON.stringify([normalizePath(path)]) : null;
 }
 

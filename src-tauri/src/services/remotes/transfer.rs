@@ -118,10 +118,19 @@ pub(crate) enum ItemCompletion {
     Cancelled,
 }
 
+impl serde::Serialize for ItemCompletion {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Confirmed(_) => "confirmed",
+            Self::Incomplete => "incomplete",
+            Self::Cancelled => "cancelled",
+        })
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TransferResult {
-    #[serde(skip)]
     pub completion: ItemCompletion,
     pub path: String,
     pub backup: Option<String>,
@@ -810,6 +819,7 @@ mod tests {
     #[ignore = "set STRATUM_SFTP_TEST_HOST and STRATUM_SFTP_TEST_FOLDER to an empty test directory"]
     fn upload_cleans_cancelled_stages_and_refuses_to_replace_existing_files() {
         tauri::async_runtime::block_on(async {
+            use super::super::file::{CHUNK, WINDOW_BYTES};
             use super::super::wire::{Reply, Request};
             let host = std::env::var("STRATUM_SFTP_TEST_HOST").unwrap();
             let folder = std::env::var("STRATUM_SFTP_TEST_FOLDER").unwrap();
@@ -820,7 +830,7 @@ mod tests {
                 .unwrap();
             let (stage, source) = crate::platform::windows::dragdrop::claimed_test_file();
             let source = PathBuf::from(source);
-            let data = (0..200_000)
+            let data = (0..(2 * WINDOW_BYTES + CHUNK + 17))
                 .map(|value| (value % 251) as u8)
                 .collect::<Vec<_>>();
             fs::write(&source, &data).unwrap();
@@ -842,6 +852,7 @@ mod tests {
             )
             .await;
             assert_eq!(cancelled.unwrap_err(), "Cancelled");
+            assert_eq!(transferred.get(), WINDOW_BYTES as u64);
             let listing = remotes
                 .list("upload-test", &folder, Some(connection.session_id))
                 .await
@@ -861,6 +872,11 @@ mod tests {
             )
             .await
             .unwrap();
+            let session = remotes
+                .current("upload-test", Some(connection.session_id))
+                .unwrap();
+            // One full window before cancellation, then two full windows and a short tail.
+            assert_eq!(session.wire.lock().await.write_windows, [0, 0, 1, 0, 3]);
             let read = remotes
                 .read_range("upload-test", connection.session_id, &remote, 0, data.len())
                 .await
@@ -894,9 +910,6 @@ mod tests {
                     .len(),
                 1
             );
-            let session = remotes
-                .current("upload-test", Some(connection.session_id))
-                .unwrap();
             let mut wire = session.wire.lock().await;
             session
                 .complete(

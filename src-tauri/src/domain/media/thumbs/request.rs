@@ -147,6 +147,9 @@ fn build_thumb_path(
         "self-contained-svg".hash(&mut hasher);
         if options.dark_svg_previews {
             "dark-svg-adaptive-backdrop".hash(&mut hasher);
+        } else {
+            // Light previews previously encoded premultiplied RGB as straight RGBA.
+            "light-svg-straight-alpha".hash(&mut hasher);
         }
     }
     let hash = hasher.finish();

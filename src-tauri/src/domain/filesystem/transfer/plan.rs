@@ -55,12 +55,11 @@ pub fn plan_copy_entries(paths: Vec<String>, destination: String) -> Result<Copy
     let mut planned = HashMap::new();
 
     for path in paths {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
+        if path.trim().is_empty() {
             continue;
         }
 
-        let source = PathBuf::from(trimmed);
+        let source = PathBuf::from(path);
         let manifest = build_copy_manifest(&source, &target_path, &mut None)?;
 
         plan.work.add(manifest.file_count, manifest.byte_count);

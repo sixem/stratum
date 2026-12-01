@@ -137,6 +137,8 @@ pub(super) struct Wire {
     initialized: bool,
     #[cfg(test)]
     pub(super) request_counts: [usize; 256],
+    #[cfg(test)]
+    pub(super) write_windows: [usize; MAX_IN_FLIGHT + 1],
 }
 impl Wire {
     pub fn new(input: ChildStdin, output: ChildStdout) -> Self {
@@ -147,6 +149,8 @@ impl Wire {
             initialized: false,
             #[cfg(test)]
             request_counts: [0; 256],
+            #[cfg(test)]
+            write_windows: [0; MAX_IN_FLIGHT + 1],
         }
     }
     async fn send(&mut self, kind: u8, number: u32, payload: &[u8]) -> Result<()> {
@@ -213,6 +217,10 @@ impl Wire {
         for (kind, payload) in requests {
             self.seq = self.seq.wrapping_add(1);
             self.send(*kind as u8, self.seq, payload).await?;
+        }
+        #[cfg(test)]
+        if matches!(requests.first(), Some((Request::Write, _))) {
+            self.write_windows[requests.len()] += 1;
         }
         let mut replies: Vec<Option<Result<Vec<u8>>>> = (0..requests.len()).map(|_| None).collect();
         for _ in requests {

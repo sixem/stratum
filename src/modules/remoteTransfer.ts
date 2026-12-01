@@ -12,7 +12,7 @@ import { refreshRecovery } from "./remoteRecovery";
 type RemoteDestination = { profileId: string; sessionId: number; path: string };
 type Request = { kind: "upload"; localPath: string; remoteFolder: string } | { kind: "download"; remotePath: string; localFolder: string } |
   { kind: "remote"; remotePath: string; destProfile: string; destSession: number; remoteFolder: string };
-type CopyResult = { path: string; backup?: string | null; warning?: string | null };
+type CopyResult = { path: string; completion: "confirmed" | "incomplete" | "cancelled"; backup?: string | null; warning?: string | null };
 type BatchResult = { items: { index: number; result: CopyResult | null; error: string | null; skipped: boolean }[]; cancelled: boolean };
 type RemoteSelection = { name: string; isDir: boolean; isSymlink?: boolean; size: number | null; modified: number | null };
 const RECOVERY_CANCELLED_PREFIX = "Transfer cancelled; recovery required: ";
@@ -133,7 +133,7 @@ export async function copyRemoteFiles(
     for (const item of report.items) {
       const path = candidates[item.index]?.path ?? "Item";
       if (item.result) {
-        if (moving && !item.result.warning) { moved++; movedPaths.push(path); } else copied++;
+        if (moving && item.result.completion === "confirmed") { moved++; movedPaths.push(path); } else copied++;
         if (item.result.backup) backups.push(item.result.backup);
         if (item.result.warning) warnings.push(item.result.warning);
       } else if (item.skipped) skipped++;

@@ -15,8 +15,7 @@ type CreateEntryPromptOptions = {
 
 export const useCreateEntryPrompt = () => {
   return useCallback(
-    ({ kind, parentPath, onCreate, onCreateAndGo, preserveWhitespace = false }: CreateEntryPromptOptions) => {
-      const target = preserveWhitespace ? parentPath : parentPath.trim();
+    ({ kind, parentPath: target, onCreate, onCreateAndGo, preserveWhitespace = false }: CreateEntryPromptOptions) => {
       if (!target) return;
       const defaultName = kind === "folder" ? "New folder" : "New file.txt";
       const nameRef = { current: defaultName };

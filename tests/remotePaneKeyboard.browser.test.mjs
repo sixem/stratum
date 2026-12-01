@@ -13,9 +13,13 @@ const edge = process.platform === "win32" && [
 ].find(existsSync);
 
 const fixtures = {
+  inlineRename: "committing an untouched inline rename preserves the exact name with hidden extensions",
+  selectionRanges: "Shift+Arrow extends and reverses the range in both local panes and view modes",
   localMoveMenus: "Quick Move and both pane menus check the identity of case-only destinations",
   caseSensitiveFolders: "case-sensitive folder destinations and covers stay independent",
   folderSamples: "folder covers load independently and retry invalidated or failed samples",
+  gridThumbnailBatches: "local thumbnail batches drain eligible paths and stop when their pane visit ends",
+  gridThumbnailRetention: "both grids keep visible photos and covers, and reload evicted entries on return",
   statusbar: "footer reflects indexing, remote loading, refresh and update activity",
   indexedDriveStatus: "drive bar and indexed search share status and keep refreshing while idle",
   indexedThumbnails: "indexed rows reuse thumbnails while limiting and retiring visible requests",
@@ -31,6 +35,7 @@ const fixtures = {
   remotePreviewStrip: "SFTP gallery reuses and requests video thumbnails according to settings",
   remoteThumbnailScheduling: "SFTP previews prioritize visible items and share requests safely",
   galleryFit: "gallery fits images and videos before revealing them and supports manual zoom",
+  galleryStripScroll: "the gallery keeps a dragged filmstrip in place until the selection changes",
   galleryControls: "gallery timeline focus, navigation and persistent mute work together",
   galleryRemoteReveal: "remote gallery actions reveal the correct item in an existing pane tab",
   indexedReveal: "indexed results reveal selected files in foreground and background tabs",

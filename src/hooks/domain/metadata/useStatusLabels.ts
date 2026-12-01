@@ -7,6 +7,7 @@ type UseStatusLabelsOptions = {
   isFiltered: boolean;
   visibleCount: number;
   totalCount: number;
+  unsupportedNameCount?: number;
   currentDriveInfo?: DriveInfo;
   selected: Set<string>;
   entryMeta: EntryMetaLookup;
@@ -16,21 +17,25 @@ export const useStatusLabels = ({
   isFiltered,
   visibleCount,
   totalCount,
+  unsupportedNameCount = 0,
   currentDriveInfo,
   selected,
   entryMeta,
 }: UseStatusLabelsOptions) => {
   const countLabel = useMemo(() => {
-    const base = isFiltered
+    const items = isFiltered
       ? `${formatCount(visibleCount)} of ${formatCount(totalCount)} items`
       : `${formatCount(totalCount)} items`;
+    const base = unsupportedNameCount
+      ? `${items} · ${formatCount(unsupportedNameCount)} hidden (unsupported filename)`
+      : items;
     const free = currentDriveInfo?.free ?? null;
     const total = currentDriveInfo?.total ?? null;
     if (free == null) return base;
     const percent = total != null ? formatPercent(free, total) : null;
     const freeLabel = `${formatBytes(free)} free${percent ? `, ${percent}` : ""}`;
     return `${base} (${freeLabel})`;
-  }, [currentDriveInfo, isFiltered, totalCount, visibleCount]);
+  }, [currentDriveInfo, isFiltered, totalCount, unsupportedNameCount, visibleCount]);
 
   const selectionLabel = useMemo(() => {
     const selectedCount = selected.size;

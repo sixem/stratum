@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { useDirectoryLoader } from "@/hooks/domain/filesystem/useDirectoryLoader";
+import { useStatusLabels } from "@/hooks/domain/metadata/useStatusLabels";
 import { directoryWatchToken, markDirectoryWatchFailed, noteDirectoryWatchChange,
   setDirectoryWatchListener, useDirectoryWatchRecovery } from "@/hooks/domain/filesystem/useDirectoryWatchRecovery";
 import type { FileEntry, ListDirOptions, SortState } from "@/types";
@@ -27,13 +28,15 @@ function Fixture() {
   useDirectoryWatchRecovery({ enabled: true, pane: "main", sharesWatch: false, path, refreshFolder: noop });
   loader = useDirectoryLoader({ pane: "main", loadIdRef, primeEntryMeta: noop, setMetaListingPending: noop,
     reportError: noop, getRestoreRevision: restore, log: debug, perf: debug });
-  return <output>{loader.entries.map(item => item.name).join()}</output>;
+  const { countLabel } = useStatusLabels({ ...loader, visibleCount: loader.entries.length,
+    isFiltered: false, selected: new Set(), entryMeta: new Map() });
+  return <><output>{loader.entries.map(item => item.name).join()}</output><span>{countLabel}</span></>;
 }
 
 async function run() {
   const calls: ListDirOptions[] = [];
   let releaseRace: ((result: object) => void) | undefined;
-  const fresh = { entries: [entry("fresh")], totalCount: 1, parentPath: "C:\\" };
+  const fresh = { entries: [entry("fresh")], totalCount: 2, unsupportedNameCount: 1, parentPath: "C:\\" };
   mockWindows("main");
   mockIPC((command, args) => {
     if (command === "list_dir_with_parent") {
@@ -77,6 +80,8 @@ async function run() {
     "A watch event during snapshot filtering did not trigger a fresh scan");
   await pause();
   check(document.querySelector("output")?.textContent === "fresh", "A stale snapshot was displayed");
+  check(document.querySelector("span")?.textContent?.includes("1 hidden (unsupported filename)"),
+    "The listing lost its unsupported filename count");
 
   await load("", true);
   const refreshed = calls.at(-1)!;

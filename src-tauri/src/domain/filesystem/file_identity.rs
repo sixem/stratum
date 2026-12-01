@@ -11,7 +11,9 @@ pub(crate) mod streams;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{file_change_time, open_regular_for_removal, remove_by_handle};
+pub(crate) use windows::{
+    file_change_time, open_regular_for_removal, remove_by_handle, remove_by_handle_checked,
+};
 #[cfg(windows)]
 pub(super) use windows::{open_entry, rename_pinned_file};
 

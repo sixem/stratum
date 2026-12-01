@@ -38,6 +38,13 @@ export const getExtension = (name: string): string | null => {
   return name.slice(lastDot + 1).toLowerCase();
 };
 
+// These local formats match the native raster, video and SVG thumbnail renderers.
+export const canThumbnailFile = (name: string, allowVideos: boolean, allowSvgs: boolean) => {
+  const extension = getExtension(name);
+  return extension !== null && (IMAGE_EXTENSIONS.has(extension) ||
+    (allowVideos && VIDEO_EXTENSIONS.has(extension)) || (allowSvgs && SVG_LIKE_EXTENSIONS.has(extension)));
+};
+
 export const getFileKind = (name: string): FileKind => {
   const ext = getExtension(name);
   if (!ext) return "generic";

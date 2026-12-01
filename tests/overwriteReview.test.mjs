@@ -97,6 +97,59 @@ test("paste reviews each incoming file and submits its decision and progress est
   ]);
 });
 
+test("drop and clipboard operations keep whitespace-distinct names through Work and cut completion", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const { useFileManagerCopy } = await server.ssrLoadModule("/src/hooks/domain/filesystem/fileManagerCopy.ts");
+  const { useTransferStore } = await server.ssrLoadModule("/src/modules/transferStore.ts");
+  const plain = "C:\\from\\notes.txt", spaced = plain + "\u00a0", folder = "C:\\to\u00a0";
+  const output = path => folder + path.slice(path.lastIndexOf("\\"));
+  let clipboard, actions;
+  const calls = [];
+  mockIPC((command, args) => {
+    if (command === "get_file_clipboard") return clipboard;
+    if (command === "inspect_overwrite_targets") {
+      calls.push([command, args.paths]);
+      return {};
+    }
+    if (command === "plan_copy_entries") {
+      calls.push([command, args.paths, args.destination]);
+      return { conflicts: [], work: { fileCount: args.paths.length, byteCount: 0 } };
+    }
+    if (command === "copy_entries" || command === "transfer_entries") {
+      calls.push([command, args.paths, args.destination, useTransferStore.getState().jobMetadata[args.transferId].items]);
+      const move = command === "transfer_entries";
+      return { copied: move ? 0 : args.paths.length, moved: move ? args.paths.length : 0, skipped: 0, failures: [],
+        movedEntries: move ? args.paths.map(sourcePath => ({ sourcePath, destinationPath: output(sourcePath) })) : [] };
+    }
+    if (command === "finish_file_cut") { calls.push([command, args.moved]); return; }
+    throw Error(command);
+  });
+  function FileManager() {
+    actions = useFileManagerCopy({ beginFileActivity: () => () => {}, currentPathRef: { current: folder },
+      copyInFlightRef: { current: false }, refreshAfterChange: async () => {}, onRecordMoveUndo() {} });
+    return null;
+  }
+  renderToStaticMarkup(createElement(FileManager));
+  // The destination itself can have an unselected sibling differing only in whitespace.
+  assert.ok(planDropTransfer(["C:\\to\\other.txt"], folder, "move"));
+  for (const paths of [[spaced], [plain, spaced]]) {
+    const plan = planDropTransfer(paths, folder, "move");
+    assert.equal(plan.destination, folder);
+    assert.deepEqual(plan.items.map(item => item.candidate.path), paths);
+    assert.deepEqual(plan.items.map(item => item.destination), paths.map(output));
+
+    clipboard = { mode: "move", sequence: 1, paths };
+    await actions.pasteEntriesInView();
+    assert.deepEqual(calls.splice(0), [
+      ["inspect_overwrite_targets", paths.map(output)], ["transfer_entries", paths, folder, paths], ["finish_file_cut", paths],
+    ]);
+    clipboard = { mode: "copy", sequence: 2, paths };
+    await actions.pasteEntriesInView(folder);
+    assert.deepEqual(calls.splice(0), [["plan_copy_entries", paths, folder], ["copy_entries", paths, folder, paths]]);
+  }
+});
+
 test("a copied drop can overwrite one incoming file and skip another with the same name", async (t) => {
   const server = await loadFileManagerModules(t);
   const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");

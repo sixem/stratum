@@ -110,8 +110,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
 
   const openSubmenu = useCallback(
     async (tabId: string, path: string, profileId?: string) => {
-      const trimmedPath = profileId ? path : path.trim();
-      if (!enabled || !tabId || !trimmedPath) {
+      if (!enabled || !tabId || !path) {
         closeSubmenu();
         return;
       }
@@ -137,11 +136,11 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
         }
         return;
       }
-      const cacheKey = folderPathKey(trimmedPath);
+      const cacheKey = folderPathKey(path);
       const hostKey = `${tabId}\u0000${cacheKey}`;
       activeHostKeyRef.current = hostKey;
       const requestId = ++requestIdRef.current;
-      const parentPath = includeParent ? getParentPath(trimmedPath) : null;
+      const parentPath = includeParent ? getParentPath(path) : null;
       const parent: DropTargetSubmenuItem | null = parentPath && folderPathKey(parentPath) !== cacheKey
         ? { path: parentPath, name: getPathName(parentPath) || parentPath, parent: true }
         : null;
@@ -149,7 +148,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
       const showSubmenu = (children: DropTargetSubmenuItem[], loading = false) => {
         const items = parent ? [parent, ...children] : children;
         setSubmenu(items.length || loading
-          ? { hostTabId: tabId, hostPath: trimmedPath, items, loading }
+          ? { hostTabId: tabId, hostPath: path, items, loading }
           : EMPTY_SUBMENU_STATE);
       };
       if (!includeSubfolders) {
@@ -157,7 +156,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
         return;
       }
 
-      const currentVersion = getDirectoryChildVersion(trimmedPath);
+      const currentVersion = getDirectoryChildVersion(path);
       const cachedEntry = cacheRef.current.get(cacheKey) ?? null;
       if (cachedEntry && cachedEntry.version === currentVersion) {
         touchCache(cacheKey, cachedEntry);
@@ -169,14 +168,14 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
 
       let version = currentVersion;
       while (true) {
-        const result = await listDir(trimmedPath, {
+        const result = await listDir(path, {
           sort: { key: "name", dir: "asc" },
           fast: true,
         }).catch(() => null);
         if (requestIdRef.current !== requestId) return;
         if (activeHostKeyRef.current !== hostKey) return;
 
-        const latestVersion = getDirectoryChildVersion(trimmedPath);
+        const latestVersion = getDirectoryChildVersion(path);
         if (version !== latestVersion) {
           // A file operation changed this folder while the listing was in flight.
           version = latestVersion;
@@ -239,7 +238,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
       const tabId = target.tabId ?? null;
       const profileId = target.kind === "remote-tab" ? target.profileId : undefined;
       if (target.kind === "remote-tab" && !profileId) { closeSubmenu(); return; }
-      const path = profileId ? target.path : target.path.trim();
+      const path = target.path;
       if (!tabId || !path) {
         closeSubmenu();
         return;

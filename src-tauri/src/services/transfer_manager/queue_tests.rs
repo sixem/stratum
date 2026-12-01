@@ -17,8 +17,11 @@ struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("stratum-transfer-workers-{}", uuid::Uuid::new_v4()));
+        Self::in_parent(&std::env::temp_dir())
+    }
+
+    fn in_parent(parent: &std::path::Path) -> Self {
+        let path = parent.join(format!("stratum-transfer-workers-{}", uuid::Uuid::new_v4()));
         disk::create_dir(&path).unwrap();
         Self(path)
     }
@@ -130,6 +133,7 @@ fn paused_copy_allows_a_small_move_past_an_overlapping_queued_job() {
         "delete-copy-source",
         describe_delete_job(),
         TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![copy_path],
         },
     );
@@ -250,6 +254,7 @@ fn waiting_to_close_resumes_paused_jobs_and_stops_admission() {
         "late-delete",
         describe_delete_job(),
         TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![copy_path],
         },
     );
@@ -283,6 +288,7 @@ fn cancelling_to_close_drains_active_and_queued_jobs() {
         "queued-delete",
         describe_delete_job(),
         TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![copy_path],
         },
     );

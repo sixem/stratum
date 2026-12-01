@@ -27,11 +27,10 @@ export type ListDirOptions = {
 export type ListDirResult = {
   entries: FileEntry[];
   totalCount: number;
+  unsupportedNameCount: number;
 };
 
-export type ListDirWithParentResult = {
-  entries: FileEntry[];
-  totalCount: number;
+export type ListDirWithParentResult = ListDirResult & {
   parentPath: string | null;
 };
 
@@ -211,6 +210,7 @@ export type TrashReport = {
   cancelled: boolean;
   failures: string[];
   failedPaths: string[];
+  fallbackIdentities: Record<string, string>;
   recycleUndoReceipt: string | null;
 };
 

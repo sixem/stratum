@@ -24,7 +24,6 @@ type PreviewStageProps = {
   isLoading: boolean;
   dragging: boolean;
   transforming: boolean;
-  videoPoster?: string;
   mediaStyle: CSSProperties;
   mediaVolume: number;
   mediaMuted: boolean;
@@ -39,6 +38,7 @@ type PreviewStageProps = {
   onImageLoad: (event: ReactSyntheticEvent<HTMLImageElement>) => void;
   imageCrossOrigin?: boolean;
   onPlaybackMetadata: (event: ReactSyntheticEvent<HTMLMediaElement>) => void;
+  onPlaybackData: (event: ReactSyntheticEvent<HTMLMediaElement>) => void;
   onPlaybackPlay: () => void;
   onPlaybackPause: () => void;
   onMediaError: () => void;
@@ -56,7 +56,6 @@ export const PreviewStage = ({
   isLoading,
   dragging,
   transforming,
-  videoPoster,
   mediaStyle,
   mediaVolume,
   mediaMuted,
@@ -71,6 +70,7 @@ export const PreviewStage = ({
   onImageLoad,
   imageCrossOrigin,
   onPlaybackMetadata,
+  onPlaybackData,
   onPlaybackPlay,
   onPlaybackPause,
   onMediaError,
@@ -108,12 +108,12 @@ export const PreviewStage = ({
             analyseAudio={analyseAudio}
             ready={isReady}
             mediaAutoplay={mediaAutoplay}
-            videoPoster={videoPoster}
             mediaStyle={mediaStyle}
             mediaVolume={mediaVolume}
             mediaMuted={mediaMuted}
             mediaRef={mediaRef}
             onMetadata={onPlaybackMetadata}
+            onData={onPlaybackData}
             onPlay={onPlaybackPlay}
             onPause={onPlaybackPause}
             onError={onMediaError}

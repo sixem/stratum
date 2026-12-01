@@ -1,5 +1,5 @@
 // Shared file manager types used across focused filesystem hooks.
-import type { EntryMeta, FileEntry, ListDirOptions, SortState } from "@/types";
+import type { EntryMeta, ListDirOptions, ListDirWithParentResult, SortState } from "@/types";
 import type { LinkedNavigation } from "@/modules/paneLinkNavigation";
 
 export type StatusLevel = "idle" | "loading" | "error";
@@ -22,11 +22,7 @@ export type LoadDirOptions = ListDirOptions & {
   linked?: LinkedNavigation & { onCommit: () => void };
 };
 
-export type DirCacheEntry = {
-  entries: FileEntry[];
-  totalCount: number;
-  parentPath: string | null;
-};
+export type DirCacheEntry = ListDirWithParentResult;
 
 export type MetaRequestOptions = {
   defer?: boolean;

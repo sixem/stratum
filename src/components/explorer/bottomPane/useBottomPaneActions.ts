@@ -60,7 +60,6 @@ export function useBottomPaneActions({
   const selectionHandlers = useAppSelectionHandlers({
     ...rename,
     selected: selection.selected,
-    gridNameHideExtension: hideExtension,
     setSelection: selection.setSelection,
     clearSelection: selection.clearSelection,
     onAfterClearSelection: clearDragState,

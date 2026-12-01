@@ -24,15 +24,15 @@ pub use fs_list::{
     list_folder_thumb_samples_batch, parent_dir, stat_entries,
 };
 pub use fs_trash::restore_recycle_items;
-pub(crate) use fs_trash::trash_entries;
+pub(crate) use fs_trash::{capture_recycle_identities, trash_entries};
 pub use rename::{rename_entry, validate_batch_rename, BatchRenameRequest, RenamedEntry};
 pub(crate) use reports::{
     CompletedFileWork, CompletedTransferItem, RemovedRoot, RootOutcome, RootReporter,
     TransferControlCallback, TransferProgressCallback, TransferProgressUpdate,
 };
 pub use reports::{
-    CopyConflict, CopyConflictKind, CopyPlan, CopyReport, DeleteReport, MovedTransferEntry,
-    RestoreRecycleReport, TransferProgress, TransferReport, TrashReport,
+    CopyConflict, CopyConflictKind, CopyPlan, CopyReport, DeleteIdentities, DeleteReport,
+    MovedTransferEntry, RestoreRecycleReport, TransferProgress, TransferReport, TrashReport,
 };
 pub(crate) use time::to_epoch_ms;
 pub use transfer::plan_copy_entries;

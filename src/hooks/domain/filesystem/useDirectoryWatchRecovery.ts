@@ -71,15 +71,14 @@ export const useDirectoryWatchRecovery = ({ enabled, pane, sharesWatch, path, re
   }, [path, sharesWatch]);
 
   useEffect(() => {
-    if (!enabled || sharesWatch || !path.trim()) return;
-    const target = path.trim();
+    if (!enabled || sharesWatch || !path) return;
     let starting: Promise<void> | null = null;
 
     const openWatch = (restart?: boolean) => {
       if (starting) return starting;
       const failureVersion = watch.failureVersion;
       watch.ready = false;
-      starting = startDirWatch(target, pane, restart).then(() => {
+      starting = startDirWatch(path, pane, restart).then(() => {
         // A newer failure from a native callback belongs to this same watch.
         if (watch.failureVersion === failureVersion) { watch.failed = false; watch.ready = true; }
       }, (error) => {
@@ -90,7 +89,7 @@ export const useDirectoryWatchRecovery = ({ enabled, pane, sharesWatch, path, re
       return starting;
     };
     const watch: ActiveWatch = {
-      key: folderPathKey(target),
+      key: folderPathKey(path),
       failed: false,
       failureVersion: 0,
       id: ++nextWatchId,

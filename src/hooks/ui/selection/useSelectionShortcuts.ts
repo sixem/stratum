@@ -87,6 +87,10 @@ export const useSelectionShortcuts = ({
       ArrowDown: handleArrow,
       ArrowLeft: handleArrow,
       ArrowRight: handleArrow,
+      "Shift+ArrowUp": handleArrow,
+      "Shift+ArrowDown": handleArrow,
+      "Shift+ArrowLeft": handleArrow,
+      "Shift+ArrowRight": handleArrow,
     });
 
     return () => unsubscribe();

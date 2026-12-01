@@ -53,7 +53,7 @@ async function run() {
     }
     if (command === "remote_transfer_batch" || command === "remote_transfer_file") {
       transfers.push({ command, args });
-      return { items: [{ index: 0, result: { path: "/moved" } }], cancelled: false };
+      return { items: [{ index: 0, result: { path: "/moved", completion: "confirmed" } }], cancelled: false };
     }
     return [];
   }, { shouldMockEvents: true });

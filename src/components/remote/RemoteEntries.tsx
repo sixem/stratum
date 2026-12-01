@@ -229,7 +229,7 @@ export function RemoteEntries(props: Props) {
     if ((e.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) return;
     if (e.key === "Escape") handleTypeahead(e.nativeEvent);
     const current = selection.getAnchorPath();
-    const index = current ? paths.indexOf(current) : -1;
+    const index = selection.getSelectionIndex();
     if (moveFileSelection(e.nativeEvent, props.viewMode, columns.current, paths, index, selection.selectItem, requestScrollToIndex)) {
       e.preventDefault(); e.stopPropagation(); return;
     }

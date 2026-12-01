@@ -42,11 +42,10 @@ impl TransferManifestWork {
 }
 
 pub(crate) fn validate_destination(destination: &str) -> Result<PathBuf, String> {
-    let target = destination.trim();
-    if target.is_empty() {
+    if destination.trim().is_empty() {
         return Err("Empty destination".to_string());
     }
-    let target_path = PathBuf::from(target);
+    let target_path = PathBuf::from(destination);
     // In particular, Windows would resolve "C:" against the drive's working directory.
     if !target_path.is_absolute() {
         return Err("Destination must be an absolute path".to_string());

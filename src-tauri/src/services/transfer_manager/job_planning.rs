@@ -47,10 +47,10 @@ pub(super) fn plan_job(
             options,
             ..
         } => plan_transfer_job(paths, destination, options.as_ref(), on_control),
-        TransferOperation::Delete { paths } => {
+        TransferOperation::Delete { paths, .. } => {
             plan_delete_job_with_feedback(inner, job_id, event_emitter, paths, "delete", on_control)
         }
-        TransferOperation::Trash { paths } => plan_delete_job_with_feedback(
+        TransferOperation::Trash { paths, .. } => plan_delete_job_with_feedback(
             inner,
             job_id,
             event_emitter,

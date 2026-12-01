@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { requestThumbnails, toThumbnailUrl } from "@/api";
 import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
 import { useThumbnailRequest } from "@/hooks/perf/timing/useThumbnailRequest";
-import { getExtension, getFileKind, isSvgLikeExtension } from "@/lib/fileKind";
+import { canThumbnailFile } from "@/lib/fileKind";
 import type { IndexedPathMatch, ThumbnailEvent, ThumbnailHit, ThumbnailRequest,
   ThumbnailRequestOptions, ThumbnailScope } from "@/types";
 
@@ -35,14 +35,10 @@ export function useIndexedSearchThumbnails({ visible, enabled, results, query, o
   const visit = useMemo(() => `indexed:${++nextVisit}`, [visible, enabled, query, optionsKey, resetKey]);
   const candidates = useMemo(() => {
     if (!active || !options) return [];
-    return results.filter(result => {
-      if (result.kind !== "file") return false;
-      if (isSvgLikeExtension(getExtension(result.name))) return options.allowSvgs;
-      const kind = getFileKind(result.name);
-      if (kind === "video") return options.allowVideos;
-      return kind === "image";
-    }).map(result => ({ path: result.path, size: null, modified: null,
-      signature: `${visit}:${result.path}` } satisfies ThumbnailRequest));
+    return results
+      .filter(result => result.kind === "file" && canThumbnailFile(result.name, options.allowVideos, options.allowSvgs))
+      .map(result => ({ path: result.path, size: null, modified: null,
+        signature: `${visit}:${result.path}` } satisfies ThumbnailRequest));
   }, [active, options, results, visit]);
   const windowKey = useMemo(() => JSON.stringify([visit, candidates.map(item => item.path)]), [candidates, visit]);
   const [ready, setReady] = useState(() => new Map<string, Ready>());

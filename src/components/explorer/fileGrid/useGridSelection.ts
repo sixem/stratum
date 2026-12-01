@@ -1,12 +1,13 @@
 // Selection and drag-out wiring for the file grid.
 import type { RefObject } from "react";
+import type { EntryItem } from "@/lib/entryItems";
 import { useEntryDragOut, useSelectionDrag } from "@/hooks";
 import { VIEW_INSET } from "../fileView/constants";
 
 type UseGridSelectionOptions = {
   viewportRef: RefObject<HTMLDivElement | null>;
   selectedPaths: Set<string>;
-  selectionItems: { path: string; selectable: boolean }[];
+  rows: EntryItem[];
   canSelectPath: (path: string) => boolean;
   columnCount: number;
   columnWidth: number;
@@ -22,7 +23,7 @@ type UseGridSelectionOptions = {
 export const useGridSelection = ({
   viewportRef,
   selectedPaths,
-  selectionItems,
+  rows,
   canSelectPath,
   columnCount,
   columnWidth,
@@ -42,7 +43,7 @@ export const useGridSelection = ({
     canSelectPath,
     layout: {
       kind: "grid",
-      items: selectionItems,
+      items: rows,
       columnCount,
       columnWidth,
       rowHeight,

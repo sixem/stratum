@@ -3,9 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestThumbnails, toThumbnailUrl } from "@/api";
 import { getExtension, getPathName, isSvgLikeExtension, makeDebug } from "@/lib";
-import { PathSnapshot } from "@/lib/pathSnapshot";
+import { canThumbnailFile } from "@/lib/fileKind";
+import { ThumbnailCache } from "./thumbnailCache";
 import type {
-  ThumbnailEvent, ThumbnailRequest, ThumbnailRequestOptions, ThumbnailScope,
+  SetVisibleThumbnails, ThumbnailEvent, ThumbnailRequest, ThumbnailRequestOptions, ThumbnailScope,
 } from "@/types";
 
 const buildOptionsKey = (options: ThumbnailRequestOptions, dark = options.darkSvgPreviews) => {
@@ -24,16 +25,15 @@ const buildSignature = (request: ThumbnailRequest, optionsKey: string) => {
 
 // Batch thumbnail ready events to avoid re-rendering for every single image.
 const THUMB_EVENT_FLUSH_MS = 80;
-const RETRY_QUERY = "?retry=1";
-const MAX_THUMB_RETRIES = 256;
+const THUMB_BATCH_SIZE = 120;
 const perf = makeDebug("perf:thumbs");
 
 // Deduplicate thumbnail requests by path while preserving any known metadata.
-const normalizeRequests = (requests: ThumbnailRequest[]) => {
+const normalizeRequests = (requests: ThumbnailRequest[], options: ThumbnailRequestOptions) => {
   const merged = new Map<string, ThumbnailRequest>();
   requests.forEach((request) => {
     const trimmed = request.path.trim();
-    if (!trimmed) return;
+    if (!canThumbnailFile(getPathName(trimmed), options.allowVideos, options.allowSvgs)) return;
     const next: ThumbnailRequest = {
       path: trimmed,
       size: request.size ?? null,
@@ -57,22 +57,17 @@ const normalizeRequests = (requests: ThumbnailRequest[]) => {
   return merged;
 };
 
-// Normalize keys so path casing/separators do not churn thumbnail lookups.
 export const useThumbnails = (
   options: ThumbnailRequestOptions,
   enabled: boolean,
   resetKey?: string,
 ) => {
-  const [thumbnails, setThumbnails] = useState(() => new PathSnapshot<string>());
+  const [cache] = useState(() => new ThumbnailCache());
+  const [thumbnails, setThumbnails] = useState(() => cache.publish());
   // Both panes may need the same queued render. Deduplicate only within a visit
   // so each view can register its interest with the backend.
-  const pending = useRef(new WeakMap<ThumbnailScope, Set<string>>());
-  // Keep the last signature we rendered so edits invalidate cached thumbs.
-  const signatureByPathRef = useRef<Map<string, string>>(new Map());
-  const retriedUrls = useRef(new Map<string, string>());
-  const pendingUpdatesRef = useRef(new Map<string, string>());
+  const pending = useRef(new WeakMap<ThumbnailScope, Map<string, ThumbnailRequest>>());
   const flushTimerRef = useRef<number | null>(null);
-  const thumbnailsRef = useRef(thumbnails);
   const optionsKey = useMemo(() => buildOptionsKey(options), [options]);
   const otherSvgThemeKey = useMemo(
     () => options.allowSvgs ? buildOptionsKey(options, !options.darkSvgPreviews) : null,
@@ -80,14 +75,16 @@ export const useThumbnails = (
   );
   const optionsKeyRef = useRef(optionsKey);
   const otherSvgThemeKeyRef = useRef(otherSvgThemeKey);
-  const flushKeyRef = useRef(optionsKey);
   const resetKeyRef = useRef(resetKey);
 
-  const resolveThumbnailUrl = useCallback((path: string, thumbPath: string) => {
-    const url = toThumbnailUrl(thumbPath);
-    // Give WebView a fresh URL after a cache file was evicted or deleted.
-    return retriedUrls.current.get(path) === url ? `${url}${RETRY_QUERY}` : url;
-  }, []);
+  const publish = useCallback(() => {
+    const lookup = cache.publish();
+    startTransition(() => setThumbnails(lookup));
+  }, [cache]);
+
+  const setVisibleThumbnails = useCallback<SetVisibleThumbnails>((view, paths) => {
+    if (cache.setVisible(view, paths)) publish();
+  }, [cache, publish]);
 
   const clearFlushTimer = useCallback(() => {
     if (flushTimerRef.current != null) {
@@ -96,60 +93,35 @@ export const useThumbnails = (
     }
   }, []);
 
-  const flushPendingUpdates = useCallback(() => {
-    if (flushKeyRef.current !== optionsKeyRef.current) {
-      pendingUpdatesRef.current.clear();
-      return;
-    }
-    const updates = pendingUpdatesRef.current;
-    if (updates.size === 0) return;
-    pendingUpdatesRef.current = new Map();
-    startTransition(() => {
-      setThumbnails((prev) => prev.withUpdates(updates));
-    });
-  }, []);
-
   const scheduleFlush = useCallback(() => {
     if (flushTimerRef.current != null) return;
-    flushKeyRef.current = optionsKeyRef.current;
     flushTimerRef.current = window.setTimeout(() => {
       flushTimerRef.current = null;
-      flushPendingUpdates();
+      publish();
     }, THUMB_EVENT_FLUSH_MS);
-  }, [flushPendingUpdates]);
-
-  useEffect(() => {
-    thumbnailsRef.current = thumbnails;
-  }, [thumbnails]);
+  }, [publish]);
 
   useEffect(() => {
     if (optionsKeyRef.current === optionsKey) return;
     optionsKeyRef.current = optionsKey;
     otherSvgThemeKeyRef.current = otherSvgThemeKey;
     pending.current = new WeakMap();
-    signatureByPathRef.current.clear();
-    retriedUrls.current.clear();
-    pendingUpdatesRef.current.clear();
     clearFlushTimer();
-    setThumbnails(new PathSnapshot());
-  }, [clearFlushTimer, optionsKey, otherSvgThemeKey]);
+    setThumbnails(cache.clear());
+  }, [cache, clearFlushTimer, optionsKey, otherSvgThemeKey]);
 
   useEffect(() => {
     if (resetKey === undefined) return;
     if (resetKeyRef.current === resetKey) return;
     resetKeyRef.current = resetKey;
     pending.current = new WeakMap();
-    signatureByPathRef.current.clear();
-    retriedUrls.current.clear();
-    pendingUpdatesRef.current.clear();
     clearFlushTimer();
-    setThumbnails(new PathSnapshot());
-  }, [clearFlushTimer, resetKey]);
+    setThumbnails(cache.clear());
+  }, [cache, clearFlushTimer, resetKey]);
 
   useEffect(() => {
     return () => {
       pending.current = new WeakMap();
-      pendingUpdatesRef.current.clear();
       clearFlushTimer();
     };
   }, [clearFlushTimer]);
@@ -167,11 +139,7 @@ export const useThumbnails = (
           payload.key !== otherSvgThemeKeyRef.current ||
           isSvgLikeExtension(getExtension(getPathName(payload.path)))
         )) return;
-        const url = resolveThumbnailUrl(payload.path, payload.thumbPath);
-        // The worker echoes the signature on ready events. Files it cannot
-        // render have no event, so they must not hold a signature in memory.
-        if (payload.signature) signatureByPathRef.current.set(payload.path, payload.signature);
-        pendingUpdatesRef.current.set(payload.path, url);
+        cache.store(payload.path, toThumbnailUrl(payload.thumbPath), payload.signature);
         scheduleFlush();
       });
       if (!active) {
@@ -187,79 +155,63 @@ export const useThumbnails = (
         unlisten();
       }
     };
-  }, [resolveThumbnailUrl, scheduleFlush]);
+  }, [cache, scheduleFlush]);
 
   const request = useCallback(
-    async (requests: ThumbnailRequest[], scope: ThumbnailScope) => {
-      if (!enabled) return;
+    async (requests: ThumbnailRequest[], scope: ThumbnailScope, signal: AbortSignal) => {
+      if (!enabled || signal.aborted) return;
       const pendingBatches = pending.current;
-      const pendingPaths = pendingBatches.get(scope) ?? new Set<string>();
-      pendingBatches.set(scope, pendingPaths);
-      const deduped = normalizeRequests(requests);
-      const requestSignatures = new Map<string, string>();
-      const missing = Array.from(deduped.values()).filter(
-        (request) => {
-          if (pendingPaths.has(request.path)) return false;
-          const previousSignature = signatureByPathRef.current.get(request.path);
-          const signature =
-            request.signature ?? (request.failedUrl ? previousSignature : undefined) ??
-            buildSignature(request, optionsKeyRef.current);
-          requestSignatures.set(request.path, signature);
-          const cachedUrl = thumbnailsRef.current.get(request.path);
-          if (request.failedUrl) {
-            return request.failedUrl === cachedUrl && !cachedUrl.endsWith(RETRY_QUERY) &&
-              retriedUrls.current.get(request.path) !== cachedUrl;
-          }
-          return !cachedUrl || previousSignature !== signature;
-        },
-      );
-      if (missing.length === 0) return;
-      const batch = missing.slice(0, 120).map(({ failedUrl, ...request }) => {
-        if (failedUrl) {
-          const retried = retriedUrls.current;
-          retried.delete(request.path);
-          retried.set(request.path, failedUrl);
-          if (retried.size > MAX_THUMB_RETRIES) {
-            const oldest = retried.keys().next().value;
-            if (oldest !== undefined) retried.delete(oldest);
-          }
-        }
-        return { ...request, signature: requestSignatures.get(request.path) };
-      });
-      batch.forEach((request) => pendingPaths.add(request.path));
+      const draining = pendingBatches.get(scope);
+      const queue = draining ?? new Map<string, ThumbnailRequest>();
       const key = optionsKeyRef.current;
-      try {
-        const start = perf.enabled ? performance.now() : 0;
-        const hits = await requestThumbnails(batch, options, key, scope);
-        if (pending.current !== pendingBatches) return;
-        if (hits.length === 0) return;
-        if (perf.enabled) {
-          perf(
-            "thumb request: batch=%d hits=%d in %dms",
-            batch.length,
-            hits.length,
-            Math.round(performance.now() - start),
-          );
-        }
-        const updates = new Map<string, string>();
-        for (const hit of hits) {
-          const signature = hit.signature ?? requestSignatures.get(hit.path);
-          if (signature) {
-            signatureByPathRef.current.set(hit.path, signature);
-          }
-          updates.set(hit.path, resolveThumbnailUrl(hit.path, hit.thumbPath));
-        }
-        startTransition(() => {
-          setThumbnails((prev) => prev.withUpdates(updates));
-        });
-      } catch {
-        // Ignore thumbnail request errors; entries will retry on next view update.
-      } finally {
-        batch.forEach((request) => pendingPaths.delete(request.path));
+      for (const item of normalizeRequests(requests, options).values()) {
+        const saved = cache.get(item.path);
+        const signature = item.signature ?? (item.failedUrl ? saved?.signature : undefined) ?? buildSignature(item, key);
+        if (item.failedUrl) {
+          if (!cache.canRetry(item.path, item.failedUrl)) continue;
+        } else if (saved?.signature === signature) continue;
+        const queued = queue.get(item.path);
+        if (queued?.signature === signature && (!item.failedUrl || item.failedUrl === queued.failedUrl)) continue;
+        queue.set(item.path, { ...item, signature });
       }
+      if (draining || !queue.size) return;
+      pendingBatches.set(scope, queue);
+
+      // A visit has one IPC request in flight. Concurrent callers can add or update
+      // entries, including while the first batch has returned no immediate cache hits.
+      const current = () => !signal.aborted && pending.current === pendingBatches;
+      while (queue.size && current()) {
+        const batch = new Map<string, ThumbnailRequest>();
+        for (const [path, item] of queue) {
+          batch.set(path, item);
+          if (batch.size === THUMB_BATCH_SIZE) break;
+        }
+        const payload = Array.from(batch.values(), ({ failedUrl, ...item }) => {
+          if (failedUrl) cache.markRetry(item.path, failedUrl);
+          return item;
+        });
+        try {
+          const start = perf.enabled ? performance.now() : 0;
+          const hits = await requestThumbnails(payload, options, key, scope);
+          if (!current()) break;
+          if (perf.enabled) perf("thumb request: batch=%d hits=%d in %dms", batch.size, hits.length, Math.round(performance.now() - start));
+          for (const hit of hits) {
+            const item = batch.get(hit.path);
+            if (!item || item !== queue.get(hit.path)) continue;
+            cache.store(hit.path, toThumbnailUrl(hit.thumbPath), hit.signature ?? item.signature);
+          }
+          if (hits.length) publish();
+        } catch {
+          // Other batches remain eligible if one IPC request fails.
+        }
+        for (const [path, item] of batch) {
+          if (queue.get(path) === item) queue.delete(path);
+        }
+      }
+      pendingBatches.delete(scope);
     },
-    [enabled, options, resolveThumbnailUrl],
+    [cache, enabled, options, publish],
   );
 
-  return { thumbnails, requestThumbnails: request, optionsKey };
+  return { thumbnails, requestThumbnails: request, setVisibleThumbnails, optionsKey };
 };

@@ -8,7 +8,7 @@ use crate::domain::filesystem::fs_recycle_windows::{
 };
 use crate::domain::filesystem::{TransferControlCallback, TransferProgressCallback};
 use crate::platform::windows::com::StaComGuard;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 mod file_operation;
@@ -206,8 +206,20 @@ pub(crate) fn shell_delete_entries(
         }
     }
 
+    // A successful Shell post can precede another process recreating the same name.
+    // A dangling link still at that name counts as an existing entry.
+    let removed: HashSet<&str> = report
+        .removed_roots
+        .iter()
+        .map(|root| root.path.as_str())
+        .collect();
     for root in queued_roots {
-        if Path::new(&root).exists() {
+        if removed.contains(root.as_str())
+            || std::fs::symlink_metadata(&root)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            report.completed_paths.push(root);
+        } else {
             report.remaining_paths.push(root.clone());
             if let Some(message) = sink_state.root_failures.remove(&root) {
                 report.failures.push(message);
@@ -220,8 +232,6 @@ pub(crate) fn shell_delete_entries(
                     .failures
                     .push(format!("{root}: Delete did not complete"));
             }
-        } else {
-            report.completed_paths.push(root);
         }
     }
 

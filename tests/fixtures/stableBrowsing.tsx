@@ -58,7 +58,9 @@ mockIPC((command, args) => {
 }, { shouldMockEvents: true });
 
 type Pane = "main" | "bottom";
-function Local({ pane, mode, filter, order }: { pane: Pane; mode: ViewMode; filter: string; order: SortState }) {
+function Local({ pane, mode, filter, order, unsupportedNameCount = 0 }: {
+  pane: Pane; mode: ViewMode; filter: string; order: SortState; unsupportedNameCount?: number;
+}) {
   const folder = "C:\\test";
   const data = entries(folder, "\\").filter(e => e.name.includes(filter));
   if (order.dir === "desc") data.reverse();
@@ -66,6 +68,7 @@ function Local({ pane, mode, filter, order }: { pane: Pane; mode: ViewMode; filt
   return <FileView {...useSettingsStore.getState()} pane={pane} viewMode={mode} currentPath={folder}
     entryByPath={map} items={buildEntryItems(data, null)} viewKey={folder} scrollRestoreKey={folder} scrollRestoreTop={0}
     loading={false} showLander={false} canGoUp={false} onGoUp={noop} searchQuery={filter} sortState={order}
+    unsupportedNameCount={unsupportedNameCount}
     drives={[]} driveInfo={[]} places={[]} recentJumps={[]} onOpenPlace={noop} onOpenRecent={noop} onOpenDrive={noop}
     onSortChange={noop} selectedPaths={new Set()} pendingDeletePaths={new Set()} pendingTransferPaths={new Set()}
     onSelectItem={noop} onSetSelection={noop} onClearSelection={noop} onOpenDir={noop} onOpenEntry={noop}
@@ -168,6 +171,11 @@ async function views(local: Pane, mode: ViewMode) {
 
 async function run() {
   for (const mode of ["list", "thumbs"] as const) for (const pane of ["main", "bottom"] as const) await views(pane, mode);
+  files = [];
+  for (const mode of ["list", "thumbs"] as const) for (const pane of ["main", "bottom"] as const) {
+    flushSync(() => root.render(<Local key={pane + mode} pane={pane} mode={mode} filter="" order={sort} unsupportedNameCount={1} />));
+    check(document.body.textContent?.includes("No displayable items"), `Unsupported-only folder looked empty in ${pane} ${mode}`);
+  }
   const work = () => <><TransferStatusButton onOpenDestination={noop} /><PromptModal /></>;
   flushSync(() => root.render(work()));
   await checkInterruptedOperations("host", 7, "test.example");

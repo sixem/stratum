@@ -14,10 +14,9 @@ export type PathCrumbsState = {
 };
 
 export const buildPathCrumbs = (path: string): PathCrumb[] => {
-  const trimmed = path.trim();
-  if (!trimmed) return [];
+  if (!path) return [];
 
-  const normalized = trimmed.replace(/\//g, "\\");
+  const normalized = path.replace(/\//g, "\\");
   const endsWithSlash = /\\$/.test(normalized);
   const isDrivePath = /^[a-zA-Z]:/.test(normalized);
   const isUncPath = normalized.startsWith("\\\\");

@@ -48,7 +48,7 @@ export const evaluateActiveRefresh = (
 ): EvaluateRefreshResult => {
   if (!context.enabled) return { kind: "noop" };
   const tabId = context.activeTabId;
-  const viewPath = context.activeTabPath.trim();
+  const viewPath = context.activeTabPath;
   if (!tabId || !viewPath) return { kind: "noop" };
   if (context.loading) {
     state.refreshQueued = true;

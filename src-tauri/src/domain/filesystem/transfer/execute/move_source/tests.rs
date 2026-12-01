@@ -84,6 +84,99 @@ fn move_cleanup_finishes_an_unchanged_tree() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn directory_streams_prevent_staging_and_preserve_late_changes_at_cleanup() {
+    let temp = TestDir::new(&std::env::temp_dir());
+    let (manifest, snapshots) = copy_fixture(&temp.0);
+    let nested = manifest.source.join("nested");
+    let stream = format!("{}:notes", nested.display());
+    fs::write(&stream, b"directory metadata").unwrap();
+
+    let entry = manifest
+        .entries
+        .iter()
+        .find(|e| e.source == nested)
+        .unwrap();
+    let error = SourceSnapshot::copy(entry, || panic!("must reject the folder before copying it"))
+        .err()
+        .expect("the directory has a named data stream");
+    assert!(error.contains("named data streams"), "{error}");
+    assert!(error.contains(nested.to_str().unwrap()), "{error}");
+
+    let error = remove_manifest_source(&manifest, &snapshots).unwrap_err();
+    assert!(error.contains("named data streams"), "{error}");
+    assert!(error.contains(nested.to_str().unwrap()), "{error}");
+    assert_eq!(fs::read(&stream).unwrap(), b"directory metadata");
+    assert_eq!(fs::read(nested.join("copied.txt")).unwrap(), b"old file");
+    assert_eq!(
+        fs::read(manifest.destination.join("nested/copied.txt")).unwrap(),
+        b"old file"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn directory_stream_created_through_an_open_cleanup_handle_cancels_deletion() {
+    use std::io::Write;
+
+    let temp = TestDir::new(&std::env::temp_dir());
+    let folder = temp.0.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let directory = SourceFile::open(&folder, true).unwrap();
+    directory.ensure_directory_copyable().unwrap();
+
+    // std opens with FILE_SHARE_DELETE. A stream writer can arrive after the
+    // last check and stay live while the directory is marked for deletion.
+    let stream = format!("{}:notes", folder.display());
+    let mut writer = fs::File::create(&stream).unwrap();
+    writer.write_all(b"first").unwrap();
+    let error = directory.remove_checked_directory().unwrap_err();
+    assert!(error.to_string().contains("named data streams"), "{error}");
+    drop(directory);
+    writer.write_all(b" edit").unwrap();
+    drop(writer);
+    assert_eq!(fs::read(&stream).unwrap(), b"first edit");
+
+    fs::remove_file(&stream).unwrap();
+    let directory = SourceFile::open(&folder, true).unwrap();
+    directory.remove_checked_directory().unwrap();
+    assert!(fs::write(&stream, b"too late").is_err());
+    drop(directory);
+    assert!(!folder.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn same_volume_directory_move_preserves_named_streams() {
+    use crate::domain::filesystem::transfer::execute::transfer_entries;
+    use crate::domain::filesystem::{TransferMode, TransferOptions};
+
+    let temp = TestDir::new(&std::env::temp_dir());
+    let folder = temp.0.join("folder");
+    let target = temp.0.join("target");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(format!("{}:notes", folder.display()), b"keep").unwrap();
+
+    let report = transfer_entries(
+        vec![folder.to_str().unwrap().into()],
+        target.to_str().unwrap().into(),
+        Some(TransferOptions {
+            mode: Some(TransferMode::Move),
+            ..Default::default()
+        }),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(report.moved, 1);
+    assert_eq!(report.moved_entries.len(), 1);
+    assert!(!folder.exists());
+    assert_eq!(fs::read(target.join("folder:notes")).unwrap(), b"keep");
+}
+
 #[test]
 fn move_cleanup_preserves_a_same_name_replacement() {
     let temp = TestDir::new(&std::env::temp_dir());

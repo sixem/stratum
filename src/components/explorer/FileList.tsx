@@ -56,14 +56,6 @@ const FileList = ({
 
   const removals = useDeferredRemovals(view, list.presenceEnabled ?? true);
   const rows = removals.rows;
-  const selectionItems = useMemo(
-    () =>
-      rows.map((row) => ({
-        path: row.type === "parent" ? row.path : row.entry.path,
-        selectable: row.presence !== "removed" && row.presence !== "pending-removal",
-      })),
-    [rows],
-  );
 
   const { listRef, itemHeight, rowHeight, listVars } = useListLayout({
     density,
@@ -111,7 +103,7 @@ const FileList = ({
   const { selectionBox, dragHandlers } = useListSelection({
     listRef,
     selectedPaths: selection.selectedPaths,
-    selectionItems,
+    rows,
     canSelectPath: (path) => !view.entryByPath.has(path) || (!isDeletePending(path) && !isTransferPending(path)),
     itemHeight,
     rowHeight,

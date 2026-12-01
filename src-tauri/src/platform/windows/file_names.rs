@@ -1,4 +1,10 @@
 // Names that round-trip as individual Win32 path components.
+pub(crate) fn has_ambiguous_trailing_space(path: &str) -> bool {
+    // Classic Win32 paths can lose a final ASCII space. Verbatim paths and
+    // ordinary Unicode whitespace identify the exact filename.
+    path.ends_with(' ') && !path.starts_with(r"\\?\")
+}
+
 pub(crate) fn plain_component(name: &str) -> bool {
     // Do not emit paths whose name Win32 may round-trip to a different entry.
     !name.is_empty()

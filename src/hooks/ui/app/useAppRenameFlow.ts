@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { EntryContextTarget, FileEntry, RenameCommitReason } from "@/types";
-import { applyHiddenExtension, getSelectionTargets } from "@/lib";
+import { getRenameInputValue, getSelectionTargets, resolveRenameInput } from "@/lib";
 import type { RenameRequest } from "@/hooks/domain/filesystem/fileManager.types";
 import { useBatchRenameStore } from "@/modules/batchRenameStore";
 
@@ -37,7 +37,7 @@ export const useAppRenameFlow = ({
   renameEntries,
   setSelection,
 }: UseAppRenameFlowOptions) => {
-  const [renameTarget, setRenameTarget] = useState<EntryContextTarget | null>(null);
+  const [renameTarget, setRenameTarget] = useState<(EntryContextTarget & { initialValue: string }) | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [renameSelection, setRenameSelection] = useState<RenameSelection | null>(null);
   const renameCommitRef = useRef(false);
@@ -55,6 +55,12 @@ export const useAppRenameFlow = ({
     setRenameTarget(null);
     setRenameValue("");
   }, []);
+
+  const beginInlineRename = useCallback((target: EntryContextTarget) => {
+    const initialValue = getRenameInputValue(target, gridNameHideExtension);
+    setRenameTarget({ ...target, initialValue });
+    setRenameValue(initialValue);
+  }, [gridNameHideExtension]);
 
   const tryStartBatchRename = useCallback((target: EntryContextTarget) => {
     if (!selected.has(target.path) || selected.size < 2) return false;
@@ -98,21 +104,12 @@ export const useAppRenameFlow = ({
     (reason: RenameCommitReason = "enter") => {
       if (!renameTarget) return;
       if (renameCommitRef.current) return;
-      const nextName = renameValue.trim();
-      const originalName = renameTarget.name.trim();
-      setRenameTarget(null);
-      setRenameValue("");
-      const hideExtension = gridNameHideExtension && !renameTarget.isDir;
-      const resolvedNextName = applyHiddenExtension(
-        nextName,
-        renameTarget.name,
-        hideExtension,
-        renameTarget.isDir,
-      );
-      if (!resolvedNextName || resolvedNextName === originalName) return;
+      const nextName = resolveRenameInput(renameValue, renameTarget);
+      handleRenameCancel();
+      if (nextName === null) return;
       const shouldSelect = reason === "enter";
       renameCommitRef.current = true;
-      void renameEntry(renameTarget.path, resolvedNextName, { updateFolderLocations: renameTarget.isDir })
+      void renameEntry(renameTarget.path, nextName, { updateFolderLocations: renameTarget.isDir })
         .then((nextPath) => {
           if (!nextPath || !shouldSelect || !viewVisit.current) return;
           setRenameSelection({ paths: [nextPath], anchor: nextPath, visit: viewVisit });
@@ -122,7 +119,7 @@ export const useAppRenameFlow = ({
         });
     },
     [
-      gridNameHideExtension,
+      handleRenameCancel,
       renameEntry,
       renameTarget,
       renameValue,
@@ -133,7 +130,7 @@ export const useAppRenameFlow = ({
   return {
     renameTarget,
     renameValue,
-    setRenameTarget,
+    beginInlineRename,
     setRenameValue,
     handleRenameCommit,
     handleRenameCancel,

@@ -90,6 +90,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   });
   const { countLabel, selectionLabel } = useStatusLabels({
     isFiltered: !!tabs.searchValue.trim(), visibleCount: dir.entries.length, totalCount: dir.totalCount,
+    unsupportedNameCount: dir.unsupportedNameCount,
     currentDriveInfo, selected: selection.selected, entryMeta: meta.entryMeta,
   });
   useLayoutEffect(() => {
@@ -163,7 +164,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     focusFiles();
     close(id, outgoing);
   };
-  const navigate = (next: string) => { if (next.trim()) tabs.browseTo(next.trim()); };
+  const navigate = (next: string) => { if (next) tabs.browseTo(next); };
   const clearSearchAndFocusFiles = () => {
     tabs.setSearch("");
     focusFiles();
@@ -281,7 +282,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       >
         <ChevronDownIcon />
       </ToolbarIconButton>
-      <form onSubmit={event => { event.preventDefault(); if (remote) remoteNav.submit(); else navigate(draft); focusFiles(); }}>
+      <form onSubmit={event => { event.preventDefault(); if (remote) remoteNav.submit(); else navigate(draft.trim()); focusFiles(); }}>
         <input ref={address} aria-label="Bottom pane folder" value={remote ? remoteNav.path : draft} placeholder="Folder path" onChange={event => (remote ? remoteNav.setPath : setDraft)(event.target.value)} />
       </form>
       <label className="bottom-search">
@@ -355,7 +356,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
         drop.hoveredPane === "bottom" ? drop.dropTargetPath : null} currentPath={path} viewMode={tabs.viewMode} viewKey={viewKey}
         showLander={!path} recentJumps={tabs.recentJumps} onOpenPlace={navigate} onOpenRecent={navigate} onOpenDrive={navigate}
         onOpenDriveNewTab={openNew} onOpenPlaceNewTab={openNew} onOpenRecentNewTab={openNew}
-        searchQuery={tabs.searchValue} confirmedQueryKey={dir.confirmedQueryKey} loading={busy && !refreshingView} scrollRestoreKey={viewKey}
+        searchQuery={tabs.searchValue} unsupportedNameCount={dir.unsupportedNameCount}
+        confirmedQueryKey={dir.confirmedQueryKey} loading={busy && !refreshingView} scrollRestoreKey={viewKey}
         scrollRestoreTop={tabs.navigationRevealPath ? 0 : tabs.activeTab?.scrollTop ?? 0}
         scrollRequest={scrollRequest} selectedPaths={selection.selected} onSelectItem={paneActions.handleSelectItemWithRename}
         onSetSelection={paneActions.handleSelectionChange} onClearSelection={paneActions.handleClearSelection}

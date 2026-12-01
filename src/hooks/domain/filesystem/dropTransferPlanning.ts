@@ -38,20 +38,18 @@ export type ResolvedDropTransferPlan = DropTransferPlan & {
 
 export const planDropTransfer = (
   paths: string[],
-  targetPath: string,
+  destination: string,
   mode: TransferMode = "auto",
 ): DropTransferPlan | null => {
-  const trimmed = Array.from(new Set(paths.map((path) => path.trim()).filter(Boolean)));
-  if (trimmed.length === 0) return null;
-
-  const destination = targetPath.trim();
-  if (!destination) return null;
+  // Native selections can contain distinct siblings whose names differ only by whitespace.
+  const unique = [...new Set(paths.filter(Boolean))];
+  if (!unique.length || !destination) return null;
 
   const destinationKey = normalizeDropPath(destination);
   if (!destinationKey) return null;
 
   // Ignore drops that resolve to the same directory or folder itself.
-  const candidates = trimmed
+  const candidates = unique
     .map((path) => buildDropCandidate(path, destination))
     .filter((candidate): candidate is DropCandidate => Boolean(candidate));
   const meaningful = candidates.filter((candidate) => !candidate.isSameDirectory);

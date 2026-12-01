@@ -82,7 +82,7 @@ export const useFileListController = ({
     [selection.pendingTransferPaths],
   );
 
-  const emptyMessage = useMemo(() => getEmptyMessage(view.searchQuery), [view.searchQuery]);
+  const emptyMessage = getEmptyMessage(view.searchQuery, view.unsupportedNameCount);
   const resolvedIndexMap = useMemo(() => {
     if (view.indexMap) return view.indexMap;
     const map = new Map<string, number>();

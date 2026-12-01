@@ -79,7 +79,7 @@ export const useShellViewDataPipeline = ({
     ],
   );
   const thumbnailCacheResetKey = `reset:${thumbResetNonce}`;
-  const { thumbnails, requestThumbnails, optionsKey } = useThumbnails(
+  const { thumbnails, requestThumbnails, setVisibleThumbnails, optionsKey } = useThumbnails(
     thumbnailOptions,
     settings.thumbnailsEnabled,
     thumbnailCacheResetKey,
@@ -161,6 +161,7 @@ export const useShellViewDataPipeline = ({
     thumbnailOptionsKey: optionsKey,
     thumbnails,
     requestThumbnails,
+    setVisibleThumbnails,
     sortedEntries,
     visibleCount,
     isFiltered,

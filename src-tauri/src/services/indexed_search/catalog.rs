@@ -123,6 +123,7 @@ impl IndexedCatalogStore {
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| format!("Failed to configure indexed-search catalog: {error}"))?;
+        schema::register_folder_parent(&connection)?;
         Ok(connection)
     }
 }

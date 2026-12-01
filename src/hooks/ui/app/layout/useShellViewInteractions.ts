@@ -181,7 +181,7 @@ export const useShellViewInteractions = ({
   const {
     renameTarget,
     renameValue,
-    setRenameTarget,
+    beginInlineRename,
     setRenameValue,
     handleRenameCommit,
     handleRenameCancel,
@@ -206,15 +206,13 @@ export const useShellViewInteractions = ({
   } = useAppSelectionHandlers({
     renameTarget,
     selected,
-    gridNameHideExtension: settings.gridNameHideExtension,
     setSelection,
     clearSelection,
     onAfterClearSelection: fileDrop.clearDragState,
     handleSelectItem,
     handleRenameCommit,
     tryStartBatchRename,
-    setRenameTarget,
-    setRenameValue,
+    beginInlineRename,
   });
 
   const filterSelectionKeys = useFilterResultSelection({
@@ -421,7 +419,6 @@ export const useShellViewInteractions = ({
     getSelectionTarget,
     renameTarget,
     renameValue,
-    setRenameTarget,
     setRenameValue,
     handleRenameCommit,
     handleRenameCancel,

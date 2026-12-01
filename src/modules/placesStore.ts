@@ -40,7 +40,7 @@ const coercePlaceEntry = (value: unknown): Place | null => {
   if (typeof raw.path !== "string") return null;
   if (raw.hostId !== undefined && !isRemoteLocation(value)) return null;
   const hostId = typeof raw.hostId === "string" ? raw.hostId : undefined;
-  const path = hostId ? raw.path : raw.path.trim();
+  const path = raw.path;
   if (!path) return null;
   return {
     ...(hostId ? { hostId } : {}),

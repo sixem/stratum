@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 fn path_key(path: &str) -> String {
-    let path = Path::new(path.trim());
+    let path = Path::new(path);
     // Resolve existing links and alternate spellings. New outputs can still
     // share a directory reached through a junction.
     let resolved = fs::canonicalize(path).ok().or_else(|| {

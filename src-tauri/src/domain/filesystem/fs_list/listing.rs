@@ -31,6 +31,7 @@ struct NameSnapshot {
     generation: u64,
     entries: Vec<ScannedEntry>,
     total_count: usize,
+    unsupported_name_count: usize,
 }
 
 fn name_snapshots() -> &'static [Mutex<Option<Arc<NameSnapshot>>>; 2] {
@@ -74,11 +75,11 @@ fn should_cancel_list_dir(generation: Option<ScanGeneration>, scanned: usize) ->
 
 fn scan_dir_entry(
     entry: fs::DirEntry,
+    name: String,
     include_meta: bool,
     name_query: &str,
     filters: &FileSearchFilters,
 ) -> Option<ScannedEntry> {
-    let name = entry.file_name().to_string_lossy().to_string();
     let normalized_name = normalize_name(&name);
     if !normalized_name.contains(name_query) {
         return None;
@@ -125,7 +126,7 @@ fn scan_dir_entry(
     Some(ScannedEntry {
         file_entry: FileEntry {
             name,
-            path: entry.path().to_string_lossy().into_owned(),
+            path: entry.path().into_os_string().into_string().ok()?,
             is_dir,
             size,
             modified,
@@ -135,11 +136,10 @@ fn scan_dir_entry(
 }
 
 pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDirResult, String> {
-    let trimmed = path.trim();
-    let target = if trimmed.is_empty() {
+    let target = if path.trim().is_empty() {
         home_dir().ok_or_else(|| "Unable to resolve home directory".to_string())?
     } else {
-        PathBuf::from(trimmed)
+        PathBuf::from(path)
     };
     let options = options.unwrap_or(ListDirOptions {
         sort: None,
@@ -197,6 +197,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             return Ok(ListDirResult {
                 entries,
                 total_count: snapshot.total_count,
+                unsupported_name_count: snapshot.unsupported_name_count,
             });
         }
     }
@@ -204,6 +205,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     let entries = fs::read_dir(&target).map_err(|err| err.to_string())?;
     let mut items = Vec::new();
     let mut total_count = 0;
+    let mut unsupported_name_count = 0;
     let mut snapshot_bytes = 0usize;
 
     let mut scanned = 0;
@@ -217,9 +219,15 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             Err(_) => continue,
         };
         total_count += 1;
+        // A lossy path can identify a different, actionable sibling over JSON IPC.
+        let Ok(name) = entry.file_name().into_string() else {
+            unsupported_name_count += 1;
+            continue;
+        };
 
         if let Some(scanned_entry) = scan_dir_entry(
             entry,
+            name,
             include_meta,
             if capture_snapshot { "" } else { &name_query },
             &search.filters,
@@ -281,6 +289,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
                 generation: options.snapshot_generation.unwrap_or(value),
                 entries: items.clone(),
                 total_count,
+                unsupported_name_count,
             }));
         }
     }
@@ -291,6 +300,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             .map(|item| item.file_entry)
             .collect(),
         total_count,
+        unsupported_name_count,
     })
 }
 
@@ -304,6 +314,7 @@ pub fn list_dir_with_parent(
     Ok(ListDirWithParentResult {
         entries: result.entries,
         total_count: result.total_count,
+        unsupported_name_count: result.unsupported_name_count,
         parent_path,
     })
 }
@@ -312,11 +323,10 @@ pub fn stat_entries(paths: Vec<String>) -> Vec<EntryMeta> {
     let mut results = Vec::with_capacity(paths.len());
 
     for path in paths {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
+        if path.trim().is_empty() {
             continue;
         }
-        let (size, modified) = match fs::metadata(trimmed) {
+        let (size, modified) = match fs::metadata(&path) {
             Ok(metadata) => {
                 let is_dir = metadata.is_dir();
                 let size = if is_dir { None } else { Some(metadata.len()) };
@@ -327,7 +337,7 @@ pub fn stat_entries(paths: Vec<String>) -> Vec<EntryMeta> {
         };
 
         results.push(EntryMeta {
-            path: trimmed.to_string(),
+            path,
             size,
             modified,
         });
@@ -337,7 +347,7 @@ pub fn stat_entries(paths: Vec<String>) -> Vec<EntryMeta> {
 }
 
 pub fn parent_dir(path: String) -> Option<String> {
-    let target = Path::new(path.trim());
+    let target = Path::new(&path);
     target
         .parent()
         .map(|parent| parent.to_string_lossy().to_string())
@@ -363,6 +373,51 @@ mod tests {
         )));
         fs::create_dir(&root.0).unwrap();
         root
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unrepresentable_names_cannot_address_the_replacement_character_sibling() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        let root = test_folder();
+        let invalid = OsString::from_wide(&[0x61, 0xd800, 0x2e, 0x74, 0x78, 0x74]);
+        let invalid = root.0.join(invalid);
+        let sibling = root.0.join("a�.txt");
+        fs::write(&invalid, b"unrepresentable").unwrap();
+        fs::write(&sibling, b"literal replacement").unwrap();
+        let folder = root.0.to_str().unwrap().to_owned();
+        let options = |query, generation, snapshot_generation| ListDirOptions {
+            sort: None,
+            search: query,
+            fast: Some(true),
+            include_meta: None,
+            generation: Some(generation),
+            snapshot_generation,
+            capture_name_snapshot: Some(true),
+            pane: FilePane::Main,
+        };
+        let listed = list_dir_with_parent(folder.clone(), Some(options(None, 1, None))).unwrap();
+        assert_eq!((listed.total_count, listed.unsupported_name_count), (2, 1));
+        assert_eq!(listed.entries.len(), 1);
+        let cached = list_dir(folder.clone(), Some(options(Some("�".into()), 2, Some(1)))).unwrap();
+        assert_eq!((cached.total_count, cached.unsupported_name_count), (2, 1));
+        assert_eq!(cached.entries.len(), 1);
+        assert_eq!(cached.entries[0].path, listed.entries[0].path);
+        assert_eq!(Path::new(&listed.entries[0].path), sibling);
+        assert_eq!(
+            fs::read(&listed.entries[0].path).unwrap(),
+            b"literal replacement"
+        );
+        fs::remove_file(&listed.entries[0].path).unwrap();
+        let refreshed = list_dir(folder, None).unwrap();
+        assert_eq!(
+            (refreshed.total_count, refreshed.unsupported_name_count),
+            (1, 1)
+        );
+        assert!(refreshed.entries.is_empty());
+        assert_eq!(fs::read(invalid).unwrap(), b"unrepresentable");
     }
 
     #[cfg(windows)]

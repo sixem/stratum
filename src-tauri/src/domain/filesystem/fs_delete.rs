@@ -1,6 +1,9 @@
 // Hard-delete helpers for permanently removing filesystem entries.
 use super::transfer::delete_discovery::DeleteDiscoveryPlan;
-use super::{DeleteReport, TransferControlCallback, TransferProgressCallback};
+use super::{DeleteIdentities, DeleteReport, TransferControlCallback, TransferProgressCallback};
+
+#[cfg(windows)]
+mod verified;
 
 #[cfg(target_os = "windows")]
 use super::transfer::native_delete_windows::{shell_delete_entries, ShellDeleteMode};
@@ -12,11 +15,15 @@ use std::path::PathBuf;
 pub(crate) fn delete_entries(
     paths: Vec<String>,
     discovery: Option<&DeleteDiscoveryPlan>,
+    expected_identities: Option<&DeleteIdentities>,
     mut on_progress: Option<&mut TransferProgressCallback>,
     mut on_control: Option<&mut TransferControlCallback>,
 ) -> Result<DeleteReport, String> {
     #[cfg(target_os = "windows")]
     {
+        if let Some(expected) = expected_identities {
+            return verified::delete(&paths, expected, discovery, on_progress, on_control);
+        }
         let skipped = skipped_delete_paths(&paths);
         let report = shell_delete_entries(
             discovery,
@@ -36,6 +43,9 @@ pub(crate) fn delete_entries(
 
     #[cfg(not(target_os = "windows"))]
     {
+        if expected_identities.is_some() {
+            return Err("Verified Recycle Bin fallback is only supported on Windows.".into());
+        }
         legacy_delete_entries(paths, on_progress, on_control)
     }
 }

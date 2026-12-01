@@ -113,10 +113,10 @@ export const buildConversionModalDraft = (request: ConversionModalRequest): Conv
   const preset = getVideoConvertPreset(quickVideoFormat ? `${quickVideoFormat}_balanced` : DEFAULT_VIDEO_CONVERT_PRESET_ID);
   const presetId = preset?.id ?? "custom";
   return {
-    outputMode: request.sourceKinds.includes("video") ? "create-new" : "replace",
+    outputMode: "create-new",
     suffix: DEFAULT_CONVERSION_SUFFIX,
     imageOptions: {
-      quality: 84,
+      quality: request.quickTargetKind === "image" ? 100 : 84,
     },
     videoOptions: {
       presetId,

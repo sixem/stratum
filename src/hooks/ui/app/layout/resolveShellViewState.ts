@@ -88,6 +88,7 @@ export const resolveShellViewState = ({
     viewLoading,
     viewEntries,
     viewTotalCount,
+    unsupportedNameCount: viewLoading ? cachedView?.unsupportedNameCount ?? 0 : fileManager.unsupportedNameCount,
     viewParentPathBase,
     sidebarOpen,
     canGoUp,

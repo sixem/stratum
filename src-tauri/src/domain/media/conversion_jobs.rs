@@ -156,7 +156,7 @@ pub fn convert_items(
                 report.converted += 1;
                 report
                     .destination
-                    .record_output(Path::new(item.destination_path().trim()));
+                    .record_output(Path::new(item.destination_path()));
                 let processed = report.converted + report.failed;
                 emit_progress(
                     &mut on_progress,
@@ -181,7 +181,7 @@ pub fn convert_items(
                     report.failed_sources.push(item.source_path().to_owned());
                     report
                         .failures
-                        .push(format!("{}: {error}", item.source_path().trim()));
+                        .push(format!("{}: {error}", item.source_path()));
                     let processed = report.converted + report.failed;
                     emit_progress(
                         &mut on_progress,
@@ -252,16 +252,14 @@ fn run_encoder(
     match item.clone() {
         ConversionJobItem::Image {
             source_path,
-            mut options,
+            options,
             ..
-        } => {
-            options.overwrite = Some(false);
-            images::convert_image(
-                source_path,
-                temp_output_path.to_string_lossy().to_string(),
-                options,
-            )
-        }
+        } => images::convert_image(
+            Path::new(&source_path),
+            temp_output_path,
+            &options,
+            item.delete_source_after_success() || item.overwrite(),
+        ),
         ConversionJobItem::Video {
             source_path,
             mut options,

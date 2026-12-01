@@ -1,9 +1,12 @@
-// Image metadata + conversion helpers for future UI features.
+// Image inspection and encoding into the conversion job's private output.
+mod gif;
+mod png;
+mod webp;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::{ColorType, ImageEncoder, ImageFormat};
+use image::{ColorType, ImageFormat};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
 use std::path::Path;
 
 #[derive(Clone, Serialize)]
@@ -36,11 +39,10 @@ pub struct ImageConvertOptions {
 }
 
 pub fn get_image_info(path: String) -> Result<ImageInfo, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.is_empty() {
         return Err("Empty path".to_string());
     }
-    let source = Path::new(trimmed);
+    let source = Path::new(&path);
     if !source.exists() {
         return Err("File does not exist".to_string());
     }
@@ -53,59 +55,77 @@ pub fn get_image_info(path: String) -> Result<ImageInfo, String> {
     let (width, height) = reader.into_dimensions().map_err(|err| err.to_string())?;
 
     Ok(ImageInfo {
-        path: trimmed.to_string(),
+        path,
         width,
         height,
         format,
     })
 }
 
-pub fn convert_image(
-    path: String,
-    destination: String,
-    options: ImageConvertOptions,
+pub(super) fn convert_image(
+    source: &Path,
+    destination: &Path,
+    options: &ImageConvertOptions,
+    replacing: bool,
 ) -> Result<(), String> {
-    let source_path = path.trim();
-    let destination_path = destination.trim();
-    if source_path.is_empty() {
-        return Err("Empty source path".to_string());
-    }
-    if destination_path.is_empty() {
-        return Err("Empty destination path".to_string());
-    }
-
-    let source = Path::new(source_path);
-    if !source.exists() {
-        return Err("Source does not exist".to_string());
-    }
-    if source.is_dir() {
-        return Err("Source is a folder".to_string());
-    }
-
-    let target = Path::new(destination_path);
-    let overwrite = options.overwrite.unwrap_or(false);
-    if target.exists() && !overwrite {
-        return Err("Destination already exists".to_string());
-    }
-    if let Some(parent) = target.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    let reader = open_image_reader(source)?;
+    let file = fs::File::create_new(destination).map_err(|err| err.to_string())?;
+    let image = match reader.format() {
+        Some(ImageFormat::Jpeg) => {
+            super::jpeg::full_image(reader.into_inner()).map_err(|err| err.to_string())?
         }
-    }
-
-    // Decode by sniffing file bytes instead of trusting the extension table.
-    // This keeps JPEG variants like `.jfif` working the same as `.jpg`/`.jpeg`.
-    let image = open_decoded_image(source)?;
-    let file = if overwrite {
-        fs::File::create(target).map_err(|err| err.to_string())?
-    } else {
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .map_err(|err| err.to_string())?
+        Some(ImageFormat::Gif) => {
+            return gif::convert(reader.into_inner(), file, options, replacing)
+        }
+        Some(ImageFormat::Png) if matches!(options.format, ImageTargetFormat::Png) => {
+            return png::recompress(reader.into_inner(), file, options.quality.unwrap_or(82));
+        }
+        Some(ImageFormat::Png) if replacing => png::decode_static(reader.into_inner())?,
+        Some(ImageFormat::WebP) if replacing => webp::decode_static(reader.into_inner())?,
+        Some(ImageFormat::Tiff) if replacing => {
+            let mut input = reader.into_inner();
+            let mut pages =
+                tiff::decoder::Decoder::new(&mut input).map_err(|err| err.to_string())?;
+            // SubIFDs (tag 330) can hold additional images outside the main page chain.
+            if pages.more_images()
+                || pages
+                    .find_tag(tiff::tags::Tag::Unknown(330))
+                    .map_err(|err| err.to_string())?
+                    .is_some()
+            {
+                return Err(
+                    "This TIFF contains multiple images. Choose Create new to keep the original."
+                        .into(),
+                );
+            }
+            input.rewind().map_err(|err| err.to_string())?;
+            image::io::Reader::with_format(input, ImageFormat::Tiff)
+                .decode()
+                .map_err(|err| err.to_string())?
+        }
+        _ => reader.decode().map_err(|err| err.to_string())?,
     };
-    encode_image(&image, file, &options)
+    if matches!(
+        image.color(),
+        ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
+    ) && !matches!(
+        options.format,
+        ImageTargetFormat::Png | ImageTargetFormat::Tiff
+    ) {
+        if replacing {
+            return Err(
+                "This format cannot keep 16-bit samples. Choose Create new to keep the original."
+                    .into(),
+            );
+        }
+        let eight_bit = if matches!(options.format, ImageTargetFormat::Jpeg) {
+            image::DynamicImage::ImageRgb8(image.to_rgb8())
+        } else {
+            image::DynamicImage::ImageRgba8(image.to_rgba8())
+        };
+        return encode_image(&eight_bit, file, options);
+    }
+    encode_image(&image, file, options)
 }
 
 fn encode_image(
@@ -120,11 +140,10 @@ fn encode_image(
             // PNG is lossless, so this "quality" value is mapped to compression level:
             // lower quality => stronger compression (smaller files, slower encode),
             // higher quality => lighter compression (larger files, faster encode).
-            let rgba = image.to_rgba8();
             let (compression, filter) = map_png_quality(quality);
             let encoder = PngEncoder::new_with_quality(&mut writer, compression, filter);
-            encoder
-                .write_image(rgba.as_raw(), rgba.width(), rgba.height(), ColorType::Rgba8)
+            image
+                .write_with_encoder(encoder)
                 .map_err(|err| err.to_string())?;
         }
         _ => {
@@ -145,6 +164,13 @@ fn encode_image(
     writer.flush().map_err(|err| err.to_string())
 }
 
+// Preserve an already encoded animation, including timing and loop/disposal metadata.
+fn copy_encoded(mut input: impl Read + Seek, mut output: impl Write) -> Result<(), String> {
+    input.rewind().map_err(|err| err.to_string())?;
+    io::copy(&mut input, &mut output).map_err(|err| err.to_string())?;
+    output.flush().map_err(|err| err.to_string())
+}
+
 fn map_png_quality(quality: u8) -> (CompressionType, FilterType) {
     // Keep one simple, predictable ladder that matches the UI slider semantics.
     if quality <= 35 {
@@ -156,18 +182,10 @@ fn map_png_quality(quality: u8) -> (CompressionType, FilterType) {
     }
 }
 
-fn open_image_reader(
-    source: &Path,
-) -> Result<image::io::Reader<std::io::BufReader<fs::File>>, String> {
+fn open_image_reader(source: &Path) -> Result<image::io::Reader<BufReader<fs::File>>, String> {
     image::io::Reader::open(source)
         .map_err(|err| err.to_string())?
         .with_guessed_format()
-        .map_err(|err| err.to_string())
-}
-
-fn open_decoded_image(source: &Path) -> Result<image::DynamicImage, String> {
-    open_image_reader(source)?
-        .decode()
         .map_err(|err| err.to_string())
 }
 

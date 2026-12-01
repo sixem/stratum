@@ -55,9 +55,14 @@ export function releaseVisibleRemovals(layout: RemovalLayout, top: number, heigh
     else kept++;
   }
   if (!removed) return layout;
-  const rows = layout.rows.slice(0, first);
+  // Slicing at the number of removals puts the entire untouched tail at its
+  // final indices. Restore the prefix and fill the compacted viewport in place.
+  const rows = layout.rows.slice(removed);
+  let write = 0;
+  for (; write < first; write++) rows[write] = layout.rows[write];
   for (let i = first; i < index; i++) {
-    if (layout.rows[i].presence !== "pending-removal") rows.push(layout.rows[i]);
+    const row = layout.rows[i];
+    if (row.presence !== "pending-removal") rows[write++] = row;
   }
-  return { rows: rows.concat(layout.rows.slice(index)), pending: layout.pending - removed };
+  return { rows, pending: layout.pending - removed };
 }

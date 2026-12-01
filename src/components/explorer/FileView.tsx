@@ -15,6 +15,7 @@ import type {
   RenameCommitReason,
   SortState,
   RequestScopedThumbnails,
+  SetVisibleThumbnails,
   ThumbnailLookup,
   ViewMode,
   Place,
@@ -49,6 +50,7 @@ type FileViewProps = {
   canGoUp: boolean;
   onGoUp: () => void;
   searchQuery: string;
+  unsupportedNameCount?: number;
   confirmedQueryKey?: string | null;
   viewKey: string;
   scrollRestoreKey: string;
@@ -79,6 +81,7 @@ type FileViewProps = {
   thumbnailsEnabled: boolean;
   thumbnails: ThumbnailLookup;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbnailFit: ThumbnailFit;
   thumbnailAppIcons: boolean;
   thumbnailFolders: boolean;
@@ -134,6 +137,7 @@ export const FileView = ({
   thumbnailsEnabled,
   thumbnails,
   onRequestThumbs,
+  setVisibleThumbnails,
   thumbnailFit,
   thumbnailAppIcons,
   thumbnailFolders,
@@ -249,6 +253,7 @@ export const FileView = ({
               thumbnailsEnabled,
               thumbnails,
               onRequestThumbs,
+              setVisibleThumbnails,
               thumbnailFit,
               thumbnailAppIcons,
               thumbnailFolders,

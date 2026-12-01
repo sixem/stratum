@@ -14,10 +14,8 @@ use crate::domain::{
 };
 
 use super::{
-    ranking::rank_hits,
-    schema, search_index,
-    writer::{int_to_kind, kind_to_int},
-    CatalogQueryHit, DriveCatalogSnapshot, IndexedCatalogStore, JournalCheckpoint, QueryPlan,
+    ranking::rank_hits, schema, search_index, writer::int_to_kind, CatalogQueryHit,
+    DriveCatalogSnapshot, IndexedCatalogStore, JournalCheckpoint, QueryPlan,
 };
 
 const MAX_FETCH_LIMIT: usize = 300;
@@ -88,7 +86,7 @@ impl FolderPathPlan {
         })
     }
 
-    fn matches_parent(&self, path: &str) -> bool {
+    fn matches_parent_suffix(&self, path: &str) -> bool {
         let Some(relative) = path.get(3..) else {
             return false;
         };
@@ -98,7 +96,7 @@ impl FolderPathPlan {
                 actual.eq_ignore_ascii_case(expected)
                     || (!actual.is_ascii() && actual.to_lowercase() == *expected)
             })
-        }) && (!self.anchored || components.next().is_none())
+        })
     }
 }
 
@@ -119,13 +117,6 @@ pub(super) fn build_folder_path_sql(
     let mut sql = format!("{SELECT_HIT_COLUMNS} FROM indexed_entries e WHERE 1 = 1");
     let mut params = Vec::new();
     append_folder_filter(&mut sql, &mut params, Some(scope));
-    if let Some(letter) = plan.drive {
-        // The catalog's binary path index can seek into both possible letter spellings.
-        sql.push_str(" AND ((e.path >= ? AND e.path < ?) OR (e.path >= ? AND e.path < ?))");
-        for letter in [letter.to_ascii_uppercase(), letter.to_ascii_lowercase()] {
-            params.extend([format!("{letter}:\\").into(), format!("{letter}:]").into()]);
-        }
-    }
     if let Some((name, id)) = after {
         sql.push_str(" AND (e.normalized_name, e.entry_id) > (?, ?)");
         params.extend([Value::from(name.to_owned()), Value::from(id)]);
@@ -145,8 +136,28 @@ pub(super) fn build_folder_path_sql(
     }
     append_verified_volumes_filter(&mut sql, &mut params, verified_volumes);
 
-    // SQLite's NOCASE handles ASCII only. Keep the existing Unicode basename
-    // range and compare the remaining complete path components in the same SQL read.
+    if plan.anchored {
+        // A full parent can be sought even when its own catalog row is missing.
+        // Root-relative searches seek that parent on each selected drive.
+        let mut suffix = plan.parents.join("\\");
+        if !suffix.is_empty() {
+            suffix.push('\\');
+        }
+        let keys: Vec<Value> = match plan.drive {
+            Some(letter) => vec![format!("{}:\\{suffix}", letter.to_ascii_lowercase()).into()],
+            None => verified_volumes
+                .iter()
+                .map(|(root, _)| format!("{}{suffix}", root.to_ascii_lowercase()).into())
+                .collect(),
+        };
+        sql.push_str(" AND stratum_folder_parent(e.path) IN (");
+        sql.push_str(&vec!["?"; keys.len()].join(", "));
+        sql.push(')');
+        params.extend(keys);
+        return Ok((sql, params));
+    }
+    // An unanchored path can start at any depth. Match its parent suffix after
+    // applying the basename and volume filters.
     connection
         .create_scalar_function(
             "stratum_folder_parent_matches",
@@ -154,7 +165,7 @@ pub(super) fn build_folder_path_sql(
             FunctionFlags::SQLITE_DETERMINISTIC,
             move |context| {
                 let path = context.get_raw(0).as_str()?;
-                Ok(plan.matches_parent(path))
+                Ok(plan.matches_parent_suffix(path))
             },
         )
         .map_err(|error| format!("Failed to prepare folder-path matching: {error}"))?;
@@ -485,8 +496,7 @@ fn append_folder_filter(
     let Some(scope) = scope else {
         return;
     };
-    sql.push_str(" AND e.kind = ? AND length(e.path) > 3");
-    params.push(Value::from(kind_to_int(IndexedEntryKind::Directory)));
+    sql.push_str(" AND e.kind = 1 AND length(e.path) > 3");
     // In a catalog path C:\\name, each separator marks a level below the root.
     // Strip trailing separators first so an equivalent folder spelling has the same depth.
     if let Some(depth) = scope.max_depth {

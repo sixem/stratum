@@ -11,7 +11,7 @@ export type DropCandidate = {
 
 // Normalize drag/drop paths that may include URL or extended-length prefixes.
 export const sanitizeDropPath = (path: string) => {
-  if (!path.trim()) return "";
+  if (!path) return "";
   if (!/^file:\/\//i.test(path)) return path;
   try {
     const url = new URL(path);
@@ -36,7 +36,7 @@ export const dropSpelling = (path: string) => {
 export const normalizeDropPath = (path: string) => dropSpelling(path).toLowerCase().replace(/\\+$/, "");
 
 export const joinPath = (base: string, name: string) => {
-  const trimmed = base.trim().replace(/[\\/]+$/, "");
+  const trimmed = base.replace(/[\\/]+$/, "");
   if (!trimmed) return name;
   return `${trimmed}\\${name}`;
 };

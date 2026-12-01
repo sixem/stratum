@@ -92,7 +92,7 @@ export const useTabPersistence = ({
       emptyTabIdsRef.current.clear();
       // Invalidate the outgoing request before it can write into the new tabs.
       clearDir({ silent: true });
-      const path = activeTab?.path.trim();
+      const path = activeTab?.path;
       pendingNavigationRef.current = path ? { path, tabId: activeTabId } : null;
       if (path && activeTab) {
         void loadDir(path, { sort: activeTab.sort, search: activeTab.search });

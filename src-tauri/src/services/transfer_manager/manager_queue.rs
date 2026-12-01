@@ -319,6 +319,7 @@ impl TransferManagerHandle {
         window: tauri::Window,
         paths: Vec<String>,
         transfer_id: Option<String>,
+        expected_identities: Option<fs::DeleteIdentities>,
     ) -> Result<fs::DeleteReport, String> {
         let snapshot = build_initial_snapshot(
             &self.inner.next_job_id,
@@ -331,7 +332,10 @@ impl TransferManagerHandle {
         self.enqueue(TransferJobRequest {
             snapshot,
             event_emitter,
-            operation: TransferOperation::Delete { paths },
+            operation: TransferOperation::Delete {
+                paths,
+                expected_identities,
+            },
             completion_tx,
             control: TransferJobControlHandle::new(),
         })?;
@@ -362,7 +366,7 @@ impl TransferManagerHandle {
         self.enqueue(TransferJobRequest {
             snapshot,
             event_emitter,
-            operation: TransferOperation::Trash { paths },
+            operation: TransferOperation::trash(paths),
             completion_tx,
             control: TransferJobControlHandle::new(),
         })?;

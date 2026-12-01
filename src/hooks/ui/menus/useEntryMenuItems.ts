@@ -123,7 +123,7 @@ export const useEntryMenuItems = ({
     const currentFolderKey = folderPathKey(currentPath);
     const canGroupSelection = hasTargets && currentFolderKey && actionTargets.every((path) =>
       folderPathKey(getParentPath(path) ?? "") === currentFolderKey);
-    const pasteTarget = (target.isDir ? target.path : currentPath).trim();
+    const pasteTarget = target.isDir ? target.path : currentPath;
     const canPaste = Boolean((clipboard?.paths.length || remoteClipboard?.entries.length) && pasteTarget);
 
     const handleDeleteEntries = async (paths: string[]) => {

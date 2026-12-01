@@ -2,7 +2,7 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { PREVIEW_STRIP_OPEN_KEY } from "@/constants/settings";
 import { getFileKind, getPathName, isEditableElement, isPreviewableEntry } from "@/lib";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, ThumbnailLookup } from "@/types";
+import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailLookup } from "@/types";
 import type { GalleryOrigin } from "@/lib/galleryReveal";
 import { ContextMenu } from "@/components/overlay/ContextMenu";
 import { useSettingsStore } from "@/modules";
@@ -37,6 +37,7 @@ export type QuickPreviewOverlayProps = {
   thumbnailsEnabled: boolean;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbResetKey?: string;
   onSelectPreview: (path: string) => void;
   onClose: () => void;
@@ -60,6 +61,7 @@ const QuickPreviewOverlayContent = ({
   thumbnailsEnabled,
   onRequestMeta,
   onRequestThumbs,
+  setVisibleThumbnails,
   thumbResetKey,
   onSelectPreview,
   onClose,
@@ -117,7 +119,6 @@ const QuickPreviewOverlayContent = ({
     remote,
     kind,
     meta,
-    thumbnails,
     zoom,
     mediaRef,
     resetViewport,
@@ -234,7 +235,6 @@ const QuickPreviewOverlayContent = ({
         isLoading={preview.isLoading}
         dragging={dragging}
         transforming={transforming}
-        videoPoster={preview.videoPoster}
         mediaStyle={preview.mediaStyle}
         mediaVolume={preview.mediaVolume}
         mediaMuted={preview.mediaMuted}
@@ -249,6 +249,7 @@ const QuickPreviewOverlayContent = ({
         onImageLoad={preview.handleImageLoad}
         imageCrossOrigin={preview.imageCrossOrigin}
         onPlaybackMetadata={preview.handlePlaybackMetadata}
+        onPlaybackData={preview.handlePlaybackData}
         onPlaybackPlay={preview.handlePlaybackPlay}
         onPlaybackPause={preview.handlePlaybackPause}
         onMediaError={preview.handleMediaError}
@@ -278,6 +279,7 @@ const QuickPreviewOverlayContent = ({
             thumbnailsEnabled={thumbnailsEnabled}
             onRequestMeta={onRequestMeta}
             onRequestThumbs={onRequestThumbs}
+            setVisibleThumbnails={setVisibleThumbnails}
             thumbResetKey={thumbResetKey}
             onSelect={onSelectPreview}
             onOpenContextMenu={menu.openAt}

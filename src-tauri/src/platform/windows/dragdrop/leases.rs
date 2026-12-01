@@ -3,13 +3,6 @@ use super::{stage_slots::StageSlots, staging::DropStage};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-pub(crate) fn staged_path_spelling_supported(path: &str) -> bool {
-    // The transfer planners trim path strings. Reject the union of Rust and
-    // JavaScript whitespace so an offered path cannot turn into a sibling.
-    path == path
-        .trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
-}
-
 #[derive(Default)]
 pub struct IncomingDrops {
     pub(super) staging_slots: StageSlots,
@@ -109,11 +102,7 @@ impl IncomingDrops {
         let stage = receiver.pending.get(&id).ok_or_else(unavailable)?;
         // The conflict UI can skip part of a drop. Every remaining root must
         // still be one of the original paths offered by the native source.
-        if paths.is_empty()
-            || !paths
-                .iter()
-                .all(|path| stage.sources.contains(path) && staged_path_spelling_supported(path))
-        {
+        if paths.is_empty() || !paths.iter().all(|path| stage.sources.contains(path)) {
             return Err("The transfer does not match the dropped file selection.".into());
         }
         let pending = receiver.pending.remove(&id).ok_or_else(unavailable)?;
@@ -158,17 +147,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn staged_paths_reject_names_trimmed_by_either_planner() {
-        let source = r"C:\source\example";
-        assert!(staged_path_spelling_supported(source));
-        assert!(staged_path_spelling_supported(
-            r"C:\folder with spaces\ leading.txt"
-        ));
-        for whitespace in [' ', '\u{85}', '\u{a0}', '\u{feff}'] {
-            assert!(!staged_path_spelling_supported(&format!(
-                "{source}{whitespace}"
-            )));
-        }
+    fn staged_lease_matches_the_whitespace_in_the_offered_path() {
+        let drops = IncomingDrops::default();
+        drops.subscribe("main");
+        let generation = drops.generation("main").unwrap();
+        let stage = DropStage::new(&drops.staging_slots).unwrap();
+        let source = stage.path().join("notes.txt\u{a0}");
+        fs::write(&source, b"selected").unwrap();
+        let paths = [source.to_str().unwrap().to_string()];
+        let id = drops.retain("main", generation, stage, &paths).unwrap();
+        assert!(drops
+            .take_for_transfer("main", id, &[paths[0].trim_end().into()])
+            .is_err());
+        let _held = drops.take_for_transfer("main", id, &paths).unwrap();
+        assert_eq!(fs::read(source).unwrap(), b"selected");
     }
 
     #[test]

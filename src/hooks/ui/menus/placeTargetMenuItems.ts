@@ -64,7 +64,7 @@ export const buildPlaceTargetMenuItems = ({
   onOpenProperties,
 }: BuildPlaceTargetMenuItemsOptions): ContextMenuItem[] => {
   if (!target) return [];
-  const path = target.hostId ? target.path : target.path.trim();
+  const path = target.path;
   const items = [...tabActions];
   if (!path) return items;
   if (items.length) items.push({ kind: "divider", id: "place-target-divider-tab" });

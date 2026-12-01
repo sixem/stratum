@@ -133,7 +133,9 @@ enum WatchIssue {
 
 fn watch_issue(target: &Path, result: &notify::Result<Event>) -> Option<WatchIssue> {
     match result {
-        Ok(event) if event.need_rescan() => Some(WatchIssue::Rescan),
+        Ok(event) if event.need_rescan() || event.paths.iter().any(|p| p.to_str().is_none()) => {
+            Some(WatchIssue::Rescan)
+        }
         Ok(event)
             if matches!(event.kind, EventKind::Remove(_))
                 && event.paths.iter().any(|path| path == target) =>
@@ -237,7 +239,7 @@ pub fn open_dir_watch(
             let event_paths: Vec<String> = event
                 .paths
                 .iter()
-                .map(|path| path.to_string_lossy().to_string())
+                .filter_map(|path| path.to_str().map(str::to_owned))
                 .collect();
             if let EventKind::Modify(ModifyKind::Name(mode)) = event.kind {
                 match mode {
@@ -260,12 +262,12 @@ pub fn open_dir_watch(
                     }
                     RenameMode::Both => {
                         pending_rename = None;
-                        if event.paths.len() >= 2 {
+                        if let [from, to, ..] = event_paths.as_slice() {
                             let payload = DirRenamePayload {
                                 path: target_path.clone(),
-                                from: event.paths[0].to_string_lossy().to_string(),
-                                to: event.paths[1].to_string_lossy().to_string(),
-                                paths: event_paths.clone(),
+                                from: from.clone(),
+                                to: to.clone(),
+                                paths: event_paths,
                             };
                             let _ = app_handle.emit("dir_rename", payload);
                             return;

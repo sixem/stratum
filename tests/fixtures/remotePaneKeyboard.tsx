@@ -32,6 +32,7 @@ let finishUpload: (() => void) | undefined;
 let sequence = 1;
 let localCut: string[] = [];
 let skipLast = false;
+let warnedMoves: ("confirmed" | "incomplete")[] = [];
 let replaceClipboardDuringMove = false;
 const transfers: { command: string; args: any }[] = [];
 const preflightEnds: { transferId: string; cancelled: boolean }[] = [];
@@ -88,14 +89,17 @@ const preview = { registerSource: () => noop, onPress: () => false, open: noop }
         sequence++;
         localCut = ["C:\\newer-selection"];
       }
-      return { items: args.request.entries.map((_: unknown, index: number) => ({ index, result: { path: "/moved" }, error: null })), cancelled: false };
+      return { items: args.request.entries.map((_: unknown, index: number) => ({ index, result: { path: "/moved", completion: "confirmed" }, error: null })), cancelled: false };
     }
     if (command === "remote_transfer_batch") {
       if (args.dropStage === 33) throw new Error("Upload rejected before claiming the attachment");
       transfers.push({ command, args });
       if (args.dropStage === 31) await new Promise<void>(resolve => { finishUpload = resolve; });
-      return { items: args.items.map((_: unknown, index: number) => skipLast && index === args.items.length - 1
-        ? { index, result: null, skipped: true } : { index, result: { path: "/copied" }, error: null, skipped: false }), cancelled: false };
+      return { items: args.items.map((_: unknown, index: number) => {
+        if (skipLast && index === args.items.length - 1) return { index, result: null, skipped: true };
+        return { index, result: { path: "/copied", completion: warnedMoves[index] ?? "confirmed",
+          warning: warnedMoves[index] ? "Temporary cleanup needs attention" : null }, error: null, skipped: false };
+      }), cancelled: false };
     }
     throw new Error(`Unexpected fixture command: ${command}`);
   },
@@ -361,26 +365,45 @@ async function exerciseAliasAndPendingDrop() {
 }
 
 async function exerciseCutPaste() {
+  async function acknowledgeMoveWarning() {
+    await waitFor(() => usePromptStore.getState().prompt?.title === "Move needs attention", "Move warning was lost");
+    const warning = usePromptStore.getState().prompt!;
+    check(String(warning.content).includes("Temporary cleanup"), "Missing cleanup details");
+    usePromptStore.getState().hidePrompt(warning);
+    warning.onConfirm?.();
+  }
   const src = crumb("main");
   press(src, "a", { ctrlKey: true });
   await waitFor(() => selected("main").startsWith("3 selected"), "No range to cut");
   press(src, "x", { ctrlKey: true });
   await waitFor(() => useClipboardStore.getState().remote?.mode === "move", "Ctrl+X did not cut remote entries");
   skipLast = true;
-  await pasteRemoteClipboardToLocal("C:\\Downloads");
+  warnedMoves = ["confirmed", "incomplete"];
+  const downloading = pasteRemoteClipboardToLocal("C:\\Downloads");
+  await acknowledgeMoveWarning();
+  await downloading;
   check(transfers.at(-1)?.args.moving && transfers.at(-1)?.args.items[0].request.kind === "download", "Cut download became a copy");
-  check(useClipboardStore.getState().remote?.entries.length === 1, "Skipped remote cut was lost");
+  const { items, transferId } = transfers.at(-1)!.args;
+  const work = useTransferStore.getState().jobMetadata[transferId];
+  check(work?.moved === 1 && work.copied === 1 && work.skipped === 1, "Work miscounted moves with cleanup warnings");
+  const remaining = useClipboardStore.getState().remote?.entries.map(entry => entry.path);
+  check(remaining?.join() === items.slice(1).map((item: any) => item.request.remotePath).join(), "Cut clipboard lost retained sources or kept a completed move");
   skipLast = false;
+  warnedMoves = [];
   press(crumb("bottom"), "v", { ctrlKey: true });
   await waitFor(() => !useClipboardStore.getState().remote, "Completed remote cut was not consumed");
   check(transfers.at(-1)?.args.moving && transfers.at(-1)?.args.items[0].request.destProfile === "bottom", "Cross-host paste missed its destination");
+  check(transfers.at(-1)?.args.items.map((item: any) => item.request.remotePath).join() === remaining?.join(), "Second paste resubmitted a completed move");
   localCut = ["C:\\Temp\\one", "C:\\Temp\\two"];
   sequence++;
   skipLast = true;
+  warnedMoves = ["confirmed"];
   press(crumb("bottom"), "v", { ctrlKey: true });
+  await acknowledgeMoveWarning();
   await waitFor(() => localCut.length === 1, "Local cut was not reconciled");
   check(localCut[0].endsWith("two") && transfers.at(-1)?.args.moving && transfers.at(-1)?.args.items[0].request.kind === "upload", "Wrong source consumed on partial upload");
   skipLast = false;
+  warnedMoves = [];
   press(crumb("main"), "x", { ctrlKey: true });
   await waitFor(() => useClipboardStore.getState().remote?.mode === "move", "Could not cut again");
   const writes = clipboard.length;
@@ -477,6 +500,14 @@ async function exercise(pane: Pane, layout: string) {
   await waitFor(() => reads[pane] === before[pane] + 1, `${layout} ${pane}: F5 did not refresh`);
   check(reads[other] === before[other], `${layout} ${pane}: F5 refreshed the wrong pane`);
 
+  const files = document.querySelector<HTMLElement>(`[data-file-pane="${pane}"] .remote-entries`)!;
+  files.focus();
+  for (const [key, shiftKey, count] of [["ArrowDown", false, 1], ["ArrowDown", true, 2],
+    ["ArrowDown", true, 3], ["ArrowUp", true, 2]] as const) {
+    check(press(files, key, { shiftKey }).defaultPrevented, `${pane}: arrow not handled`);
+    await waitFor(() => selected(pane).startsWith(count + " selected"), `${pane}: expected range of ${count}`);
+  }
+  button = crumb(pane);
   check(press(button, "a", { ctrlKey: true }).defaultPrevented, `${layout} ${pane}: select all was not handled`);
   await waitFor(() => selected(pane).startsWith("3 selected"), `${layout} ${pane}: select all failed`);
   check(!selected(other), `${layout} ${pane}: select all changed the other pane`);

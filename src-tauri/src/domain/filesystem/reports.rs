@@ -138,6 +138,8 @@ pub(crate) type TransferProgressCallback = dyn FnMut(TransferProgressUpdate);
 pub(crate) type TransferControlCallback = dyn FnMut() -> Result<(), String>;
 
 // Delete/trash report types.
+pub type DeleteIdentities = std::collections::HashMap<String, String>;
+
 #[derive(Clone)]
 pub(crate) struct RemovedRoot {
     pub path: String,
@@ -165,6 +167,7 @@ pub struct TrashReport {
     pub cancelled: bool,
     pub failures: Vec<String>,
     pub failed_paths: Vec<String>,
+    pub fallback_identities: DeleteIdentities,
     pub recycle_undo_receipt: Option<String>,
 }
 

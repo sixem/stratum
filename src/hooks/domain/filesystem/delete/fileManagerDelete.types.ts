@@ -9,7 +9,10 @@ export type DeletePromptApi = {
 
 export type ManagedDeleteOperations = {
   runManagedTrashEntries: (paths: string[]) => Promise<TrashReport>;
-  runManagedDeleteEntries: (paths: string[]) => Promise<DeleteReport>;
+  runManagedDeleteEntries: (
+    paths: string[],
+    expectedIdentities?: Record<string, string>,
+  ) => Promise<DeleteReport>;
   runManagedTrashMove: (
     paths: string[],
     destination: string,

@@ -30,7 +30,7 @@ function Gallery({ src, upscale, kind }: { src: string; upscale: boolean; kind: 
     mediaVolume={1} mediaMuted={false} offset={input.offset} stageRef={input.stageRef} mediaRef={input.mediaRef}
     onWheel={input.handleWheel} onPointerDown={input.handlePointerDown} onPointerMove={input.handlePointerMove}
     onPointerUp={input.handlePointerUp} onPointerCancel={input.handlePointerCancel}
-    onImageLoad={media.handleImageLoad} onPlaybackMetadata={media.handlePlaybackMetadata}
+    onImageLoad={media.handleImageLoad} onPlaybackMetadata={media.handlePlaybackMetadata} onPlaybackData={media.handlePlaybackData}
     onPlaybackPlay={media.handlePlaybackPlay} onPlaybackPause={media.handlePlaybackPause}
     onMediaError={media.handleMediaError} errorContent={null} />;
 }
@@ -71,8 +71,14 @@ async function run() {
 
   render("data:video/webm;base64,AA==", true, "video");
   const video = media() as HTMLVideoElement;
-  Object.defineProperties(video, { videoWidth: { value: 100 }, videoHeight: { value: 50 } });
+  let videoReadyState = HTMLMediaElement.HAVE_METADATA;
+  Object.defineProperties(video, { videoWidth: { value: 100 }, videoHeight: { value: 50 },
+    readyState: { get: () => videoReadyState } });
   flushSync(() => video.dispatchEvent(new Event("loadedmetadata")));
+  check(video.dataset.ready === "false" && !video.hasAttribute("poster"),
+    "Video should stay hidden without a thumbnail until its first frame is ready");
+  videoReadyState = HTMLMediaElement.HAVE_CURRENT_DATA;
+  flushSync(() => video.dispatchEvent(new Event("loadeddata")));
   check(media()?.dataset.ready === "true" && near(size().width, 400) && near(size().height, 200),
     "Video should be fitted before it is revealed");
 

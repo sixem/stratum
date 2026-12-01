@@ -35,6 +35,7 @@ export type FolderThumbnail = { path: string; url: string };
 type GridFolderSamplesState = {
   folderThumbRequestCount: number;
   folderThumbSource: Map<string, FolderThumbnail>;
+  samplePathByFolder: ReadonlyMap<string, string>;
 };
 
 const FOLDER_SAMPLE_CACHE_LIMIT = 3000;
@@ -173,62 +174,54 @@ export const useGridFolderSamples = ({
     viewKey,
   ]);
 
-  const folderThumbRequests = useMemo(() => {
-    if (!thumbnailsEnabled || !thumbnailFolders || loading || interactionActive) return [];
-    const requests: ThumbnailRequest[] = [];
+  const samplePathByFolder = useMemo(() => {
+    const samples = new Map<string, string>();
+    if (!thumbnailsEnabled || !thumbnailFolders) return samples;
     for (const folderPath of folderPaths) {
       const folderKey = folderPathKey(folderPath);
       const sample = folderSampleByPath.get(folderKey);
-      if (!sample || sample.version !== getDirectoryChildVersion(folderKey)) continue;
-      const samplePath = sample.samplePath;
-      if (!samplePath) continue;
-      // Sample paths are requested verbatim, so direct map lookup avoids
-      // rebuilding a normalized index of the full thumbnail cache.
-      if (thumbSource.has(samplePath)) continue;
-      requests.push({ path: samplePath, size: null, modified: null });
+      if (sample?.samplePath && sample.version === getDirectoryChildVersion(folderPath)) {
+        samples.set(folderPath, sample.samplePath);
+      }
+    }
+    return samples;
+  }, [directoryChildRevision, folderPaths, folderSampleByPath, thumbnailFolders, thumbnailsEnabled]);
+
+  const folderThumbRequests = useMemo(() => {
+    if (loading || interactionActive) return [];
+    const requests: ThumbnailRequest[] = [];
+    for (const path of samplePathByFolder.values()) {
+      if (!thumbSource.has(path)) requests.push({ path, size: null, modified: null });
     }
     return requests;
-  }, [
-    folderPaths,
-    folderSampleByPath,
-    directoryChildRevision,
-    interactionActive,
-    loading,
-    thumbnailFolders,
-    thumbSource,
-    thumbnailsEnabled,
-  ]);
+  }, [samplePathByFolder, interactionActive, loading, thumbSource]);
 
   useEffect(() => {
-    const requested = requestedFolderSampleThumbsRef.current;
+    // Only deduplicate outstanding samples still on screen. A sample that left
+    // the window may have been evicted when its folder next scrolls into view.
+    const previous = requestedFolderSampleThumbsRef.current;
+    const requested = new Set<string>();
     const missing = folderThumbRequests.filter(({ path }) => {
       if (requested.has(path)) return false;
       requested.add(path);
-      return true;
+      return !previous.has(path);
     });
+    requestedFolderSampleThumbsRef.current = requested;
     if (missing.length > 0) onRequestThumbs(missing);
   }, [directoryChildRevision, folderThumbRequests, onRequestThumbs, viewKey]);
 
   const folderThumbSource = useMemo(() => {
     const next = new Map<string, FolderThumbnail>();
-    if (!thumbnailsEnabled || !thumbnailFolders) return next;
-    folderPaths.forEach((folderPath) => {
-      const folderKey = folderPathKey(folderPath);
-      if (!folderKey) return;
-      const sample = folderSampleByPath.get(folderKey);
-      if (!sample) return;
-      if (sample.version !== getDirectoryChildVersion(folderPath)) return;
-      const samplePath = sample.samplePath;
-      if (!samplePath) return;
+    for (const [folderPath, samplePath] of samplePathByFolder) {
       const sampleThumb = thumbSource.get(samplePath);
-      if (!sampleThumb) return;
-      next.set(folderPath, { path: samplePath, url: sampleThumb });
-    });
+      if (sampleThumb) next.set(folderPath, { path: samplePath, url: sampleThumb });
+    }
     return next;
-  }, [directoryChildRevision, folderPaths, folderSampleByPath, thumbnailFolders, thumbSource, thumbnailsEnabled]);
+  }, [samplePathByFolder, thumbSource]);
 
   return {
     folderThumbRequestCount: folderThumbRequests.length,
     folderThumbSource,
+    samplePathByFolder,
   };
 };

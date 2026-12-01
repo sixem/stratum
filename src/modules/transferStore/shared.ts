@@ -21,7 +21,7 @@ export type StartLocalTransferInput = {
 const TRANSFER_THROUGHPUT_WINDOW_MS = 4_000;
 
 export const normalizeItems = (items?: string[]) => {
-  return items?.map((value) => value.trim()).filter(Boolean);
+  return items?.filter(Boolean);
 };
 
 export const getDefaultJobLabel = (kind: TransferJob["kind"]) => {

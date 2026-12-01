@@ -150,9 +150,10 @@ mod tests {
             replace: false,
             source_changed: None,
         };
-        for (completion, expected, counts) in [
+        for (completion, wire_status, expected, counts) in [
             (
                 ItemCompletion::Confirmed(EntryKind::File),
+                "confirmed",
                 TransferOutcome::Completed,
                 TransferCounts {
                     moved: 1,
@@ -161,6 +162,7 @@ mod tests {
             ),
             (
                 ItemCompletion::Incomplete,
+                "incomplete",
                 TransferOutcome::Failed,
                 TransferCounts {
                     failed: 1,
@@ -169,6 +171,7 @@ mod tests {
             ),
             (
                 ItemCompletion::Cancelled,
+                "cancelled",
                 TransferOutcome::Cancelled,
                 TransferCounts::default(),
             ),
@@ -178,9 +181,12 @@ mod tests {
                     path: target.into(),
                     completion,
                     backup: None,
-                    warning: None,
+                    warning: Some("Cleanup needs attention".into()),
                     local_path: None,
                 };
+                let wire = serde_json::to_value(&output).unwrap();
+                assert_eq!(wire["completion"], wire_status);
+                assert_eq!(wire["warning"], "Cleanup needs attention");
                 settled(&job, 0, ItemOutcome::Published(&output));
                 TransferOperationOutcome {
                     terminal_status: TransferJobStatus::Completed,

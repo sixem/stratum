@@ -42,6 +42,7 @@ export const useDirectoryLoader = ({
   const [displayedQueryKey, setDisplayedQueryKey] = useState<string | null>(null);
   const [cachedListing, setCachedListing] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
+  const [unsupportedNameCount, setUnsupportedNameCount] = useState(0);
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   const [failedPath, setFailedPath] = useState<string | null>(null);
   const currentPathRef = useRef("");
@@ -49,8 +50,7 @@ export const useDirectoryLoader = ({
   const [requests] = useState(() => new DirectoryRequests());
   const [cache] = useState(() => new DirectoryCache(DIR_CACHE_LIMIT, DIR_CACHE_ENTRY_LIMIT));
 
-  const peekDirCache = useCallback((path: string, options?: ListDirOptions) => {
-    const target = path.trim();
+  const peekDirCache = useCallback((target: string, options?: ListDirOptions) => {
     if (!target) return null;
     const query = resolveQuery(options, requests.displayed?.query);
     return cache.get(buildQueryKey(target, query)) ?? null;
@@ -63,13 +63,13 @@ export const useDirectoryLoader = ({
     setDisplayedQueryKey(request.key);
     setCachedListing(cached);
     setTotalCount(snapshot.totalCount);
+    setUnsupportedNameCount(snapshot.unsupportedNameCount);
     setCurrentPath(request.path);
     setParentPath(snapshot.parentPath);
   }, [primeEntryMeta]);
 
   const loadDir = useCallback(
-    async (path: string, options?: LoadDirOptions) => {
-      const target = path.trim();
+    async (target: string, options?: LoadDirOptions) => {
       if (!target) return;
       const query = resolveQuery(options, requests.pending?.query ?? requests.displayed?.query);
       const canUseNameSnapshot = query.sort.key === "name" && options?.fast !== false && !options?.includeMeta;
@@ -183,6 +183,7 @@ export const useDirectoryLoader = ({
     setEntries([]);
     setDisplayedQueryKey(null);
     setTotalCount(0);
+    setUnsupportedNameCount(0);
     setCurrentPath("");
     setParentPath(null);
     setLoadingPath(null);
@@ -191,7 +192,7 @@ export const useDirectoryLoader = ({
 
   return {
     confirmedQueryKey: cachedListing ? null : displayedQueryKey,
-    currentPath, parentPath, entries, displayedQueryKey, totalCount, loadingPath, failedPath, currentPathRef,
+    currentPath, parentPath, entries, displayedQueryKey, totalCount, unsupportedNameCount, loadingPath, failedPath, currentPathRef,
     loadDir, clearDir, peekDirCache, refresh, refreshAfterChange,
   };
 };

@@ -61,6 +61,7 @@ export const useShellOverlayModel = ({
       thumbnailsEnabled: !shellView.overlayContext.remotePreview && shellView.overlayContext.thumbnailsEnabled,
       onRequestMeta: shellView.overlayContext.requestMeta,
       onRequestThumbs: shellView.overlayContext.requestThumbnails,
+      setVisibleThumbnails: shellView.overlayContext.setVisibleThumbnails,
       thumbResetKey: shellView.overlayContext.thumbnailResetKey,
       onSelectPreview: shellView.overlayContext.handlePreviewSelect,
       onClose: shellView.overlayContext.closePreview,

@@ -10,6 +10,8 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const selectedRef = useRef<Set<string>>(new Set());
   const anchorPathRef = useRef<string | null>(null);
+  // Shift keeps the anchor fixed while each arrow advances from the last target.
+  const endpointRef = useRef<string | null>(null);
   const updateSelection = useCallback((next: Set<string>) => {
     const prev = selectedRef.current;
     if (prev.size === next.size) {
@@ -48,6 +50,7 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
     selectedRef.current = next;
     setSelected(next);
     anchorPathRef.current = null;
+    endpointRef.current = null;
   }, [resetKey]);
 
   useEffect(() => {
@@ -61,6 +64,12 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
         break;
       }
     }
+    if (endpointRef.current !== null && !selectionIndexMap.has(endpointRef.current)) {
+      endpointRef.current = null;
+    }
+    if (anchorPathRef.current !== null && !selectionIndexMap.has(anchorPathRef.current)) {
+      anchorPathRef.current = endpointRef.current ?? selectedRef.current.values().next().value ?? null;
+    }
   }, [items, selectionIndexMap, updateSelection]);
 
   const clearSelection = useCallback(() => {
@@ -68,6 +77,7 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
     selectedRef.current = next;
     setSelected(next);
     anchorPathRef.current = null;
+    endpointRef.current = null;
   }, []);
 
   const selectItem = useCallback(
@@ -101,35 +111,44 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
       }
       updateSelection(next);
 
-      if (!isRange) {
-        anchorPathRef.current = path;
-      } else if (!anchorPathRef.current) {
-        anchorPathRef.current = path;
-      }
+      endpointRef.current = path;
+      if (!isRange || anchorIndex == null) anchorPathRef.current = path;
     },
-    [items, selectionIndexMap],
+    [items, selectionIndexMap, updateSelection],
   );
 
   const setSelection = useCallback(
     (paths: string[], anchor?: string) => {
       const next = new Set<string>();
+      let last: string | null = null;
       paths.forEach((path) => {
         if (selectionIndexMap.has(path)) {
           next.add(path);
+          last = path;
         }
       });
       updateSelection(next);
-      if (anchor) {
-        anchorPathRef.current = anchor;
-      } else {
-        anchorPathRef.current = paths[paths.length - 1] ?? null;
-      }
+      anchorPathRef.current = anchor && next.has(anchor) ? anchor : last;
+      endpointRef.current = anchorPathRef.current;
     },
-    [selectionIndexMap],
+    [selectionIndexMap, updateSelection],
   );
 
   const isSelected = useCallback((path: string) => selected.has(path), [selected]);
   const getAnchorPath = useCallback(() => anchorPathRef.current, []);
+  const getSelectionIndex = useCallback(() => {
+    const selected = selectedRef.current;
+    const endpoint = endpointRef.current;
+    if (endpoint !== null && selected.has(endpoint)) {
+      const index = selectionIndexMap.get(endpoint);
+      if (index != null) return index;
+    }
+    for (const path of selected) {
+      const index = selectionIndexMap.get(path);
+      if (index != null) return index;
+    }
+    return -1;
+  }, [selectionIndexMap]);
   const getSelectionSnapshot = useCallback(() => selectedRef.current, []);
 
   return {
@@ -139,6 +158,7 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
     selectItem,
     setSelection,
     getAnchorPath,
+    getSelectionIndex,
     getSelectionSnapshot,
   };
 };

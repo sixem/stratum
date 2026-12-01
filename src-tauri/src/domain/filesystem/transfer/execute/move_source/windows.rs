@@ -1,6 +1,9 @@
 // Verify and remove the same directory entry through one Windows handle.
 use super::{SourceSnapshot, TransferManifestEntry};
-use crate::domain::filesystem::file_identity::{file_change_time, remove_by_handle};
+use crate::domain::filesystem::file_identity::{
+    file_change_time, remove_by_handle, remove_by_handle_checked,
+    streams::{ensure_unnamed_only, named_streams, NamedStreams},
+};
 use std::collections::HashMap;
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;
@@ -15,11 +18,23 @@ pub(super) struct SourceFile(File);
 
 impl SourceFile {
     pub(super) fn ensure_uploadable(&self) -> io::Result<()> {
-        crate::domain::filesystem::file_identity::streams::ensure_unnamed_only(&self.0)
+        ensure_unnamed_only(&self.0)
+    }
+
+    pub(super) fn ensure_directory_copyable(&self) -> io::Result<()> {
+        if named_streams(&self.0)? != NamedStreams::None {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "This move cannot preserve the folder's named data streams.",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn remove_after_upload(&self, entry: &TransferManifestEntry) -> io::Result<()> {
-        self.ensure_uploadable()?;
+        if !entry.kind.is_traversable_directory() {
+            self.ensure_uploadable()?;
+        }
         self.remove(entry)
     }
 
@@ -50,8 +65,16 @@ impl SourceFile {
         crate::domain::filesystem::file_identity::file_id(&self.0)
     }
 
-    pub(super) fn remove(&self, _entry: &TransferManifestEntry) -> io::Result<()> {
-        remove_by_handle(&self.0)
+    pub(super) fn remove(&self, entry: &TransferManifestEntry) -> io::Result<()> {
+        if !entry.kind.is_traversable_directory() {
+            return remove_by_handle(&self.0);
+        }
+        self.ensure_directory_copyable()?;
+        self.remove_checked_directory()
+    }
+
+    pub(super) fn remove_checked_directory(&self) -> io::Result<()> {
+        remove_by_handle_checked(&self.0, || self.ensure_directory_copyable())
     }
 }
 

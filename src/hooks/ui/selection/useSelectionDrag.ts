@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { isEditableElement, makeDebug } from "@/lib";
 import {
@@ -15,7 +15,7 @@ import type {
   SelectionLayout,
 } from "./selectionDragMath";
 
-export type { SelectionBox, SelectionLayout, SelectionLayoutItem } from "./selectionDragMath";
+export type { SelectionBox, SelectionLayout } from "./selectionDragMath";
 
 type CachedItem = CachedSelectionItem;
 
@@ -121,8 +121,11 @@ export const useSelectionDrag = (
     clearSelectionRef.current = clearSelection;
   }, [clearSelection]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     layoutRef.current = layout;
+    // A scroll can release a pending row while the pointer is still down.
+    const snapshot = dragRef.current.layoutSnapshot;
+    if (layout && snapshot?.kind === layout.kind) snapshot.items = layout.items;
   }, [layout]);
 
   useEffect(() => {

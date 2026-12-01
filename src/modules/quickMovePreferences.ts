@@ -25,10 +25,9 @@ export const coerceQuickMovePreferences = (stored: unknown): QuickMovePreference
   const paths = new Map<string, string>();
   if (Array.isArray(favorites)) {
     for (const value of favorites) {
-      if (typeof value !== "string" || value.includes("\0")) continue;
-      const path = value.trim();
-      const key = folderPathKey(path);
-      if (key && !paths.has(key)) paths.set(key, path);
+      if (typeof value !== "string" || !value.trim() || value.includes("\0")) continue;
+      const key = folderPathKey(value);
+      if (key && !paths.has(key)) paths.set(key, value);
     }
   }
 

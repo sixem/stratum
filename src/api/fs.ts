@@ -114,8 +114,11 @@ export const resumeTransferJob = (jobId: string) =>
 export const cancelTransferJob = (jobId: string) =>
   invoke<boolean>("cancel_transfer_job", { jobId });
 
-export const deleteEntries = (paths: string[], transferId?: string) =>
-  invoke<DeleteReport>("delete_entries", { paths, transferId });
+export const deleteEntries = (
+  paths: string[],
+  transferId?: string,
+  expectedIdentities?: Record<string, string>,
+) => invoke<DeleteReport>("delete_entries", { paths, transferId, expectedIdentities });
 
 export const trashEntries = (paths: string[], transferId?: string) =>
   invoke<TrashReport>("trash_entries", { paths, transferId });

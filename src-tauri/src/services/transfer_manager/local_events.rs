@@ -33,7 +33,7 @@ pub(super) fn run_transfer(
     skipped: usize,
     run: impl FnOnce(&mut fs::RootReporter<'_>) -> TransferOperationOutcome,
 ) -> TransferOperationOutcome {
-    let selected = paths.iter().map(|p| Location::Local(p.trim().into()));
+    let selected = paths.iter().map(|p| Location::Local(p.into()));
     let mut report = events.operation(Some(id), Origin::User, selected);
     let mut counts = TransferCounts {
         skipped,

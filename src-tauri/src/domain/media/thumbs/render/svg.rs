@@ -43,18 +43,14 @@ fn render_svg_data(
         height as f32 / size.height() as f32,
     );
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    let rgba = if dark_preview {
-        dark_preview_pixels(pixmap)
-    } else {
-        pixmap.take()
-    };
+    let backed = dark_preview && needs_dark_preview_backdrop(pixmap.pixels());
+    let rgba = thumbnail_rgba(pixmap, backed);
     let image = image::RgbaImage::from_raw(width, height, rgba)
         .ok_or_else(|| "Invalid SVG render buffer".to_string())?;
     Ok(image::DynamicImage::ImageRgba8(image))
 }
 
-fn dark_preview_pixels(pixmap: Pixmap) -> Vec<u8> {
-    let backed = needs_dark_preview_backdrop(pixmap.pixels());
+fn thumbnail_rgba(pixmap: Pixmap, backed: bool) -> Vec<u8> {
     let mut rgba = pixmap.take();
     for pixel in rgba.chunks_exact_mut(4) {
         let alpha = u16::from(pixel[3]);
@@ -67,7 +63,7 @@ fn dark_preview_pixels(pixmap: Pixmap) -> Vec<u8> {
             }
             pixel[3] = 255;
         } else if alpha != 0 {
-            // tiny-skia uses premultiplied alpha. WebP needs straight RGBA.
+            // tiny-skia premultiplies RGB. The thumbnail encoder takes straight RGBA.
             for channel in &mut pixel[..3] {
                 *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha) as u8;
             }

@@ -6,10 +6,10 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from "react";
 import { FILE_TOOLTIP_DELAY_MS } from "@/constants";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, ThumbnailLookup, ThumbnailRequest } from "@/types";
+import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailLookup, ThumbnailRequest } from "@/types";
 import { formatBytes, formatDate, getFileKind, splitNameExtension } from "@/lib";
 import { useEntryMetaRequest, useThumbnailRequest, useVirtualRange } from "@/hooks";
-import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
+import { useThumbnailScope, useVisibleThumbnails } from "@/hooks/domain/metadata/useThumbnailScope";
 import { useRemoteThumbnails } from "@/components/remote/useRemoteThumbnails";
 import { useSettingsStore } from "@/modules/settings.store";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
@@ -25,6 +25,7 @@ type QuickPreviewStripProps = {
   thumbnailsEnabled: boolean;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbResetKey?: string;
   onSelect: (path: string) => void;
   onOpenContextMenu: (entry: FileEntry, point: { x: number; y: number; focusFirstItem?: boolean }) => void;
@@ -35,7 +36,6 @@ type QuickPreviewStripProps = {
 const STRIP_ITEM_HEIGHT = 72;
 const IDLE_FADE_DELAY_MS = 1400;
 const DRAG_THRESHOLD_PX = 4;
-const STRIP_SCROLL_RETRY_FRAMES = 12;
 const STRIP_THUMB_READY_CACHE_LIMIT = 4000;
 
 // Keep recently loaded strip thumbnails ready to prevent fade resets on remounts.
@@ -67,6 +67,7 @@ export const QuickPreviewStrip = ({
   thumbnailsEnabled,
   onRequestMeta,
   onRequestThumbs,
+  setVisibleThumbnails,
   thumbResetKey,
   onSelect,
   onOpenContextMenu,
@@ -87,8 +88,8 @@ export const QuickPreviewStrip = ({
   });
   const [stripActive, setStripActive] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const scrollRetryRef = useRef<number | null>(null);
-  const scrollRetryCountRef = useRef(0);
+  const centeredPath = useRef<string | null>(null);
+  const selectedPath = items[activeIndex]?.path;
 
   const virtual = useVirtualRange(stripRef, items.length, STRIP_ITEM_HEIGHT, 6);
   const visibleItems = useMemo(
@@ -131,65 +132,38 @@ export const QuickPreviewStrip = ({
     markStripActive();
   }, [activeIndex, markStripActive, open]);
 
-  const clearScrollRetry = useCallback(() => {
-    scrollRetryCountRef.current = 0;
-    if (scrollRetryRef.current == null) return;
-    window.cancelAnimationFrame(scrollRetryRef.current);
-    scrollRetryRef.current = null;
-  }, []);
-
-  const ensureActiveInView = useCallback(() => {
-    const container = stripRef.current;
-    if (!open || !container || activeIndex < 0 || dragRef.current.active || dragging) {
-      return false;
-    }
-
-    const viewHeight = container.clientHeight;
-    const totalHeight = items.length * STRIP_ITEM_HEIGHT;
-    if (viewHeight <= 0) {
-      // The strip can report 0 height on the first paint when the overlay opens.
-      // Retry on the next frame so we can measure and position reliably.
-      return false;
-    }
-    if (totalHeight <= viewHeight) return true;
-
-    const targetTop = activeIndex * STRIP_ITEM_HEIGHT;
-    const targetBottom = targetTop + STRIP_ITEM_HEIGHT;
-    const viewTop = container.scrollTop;
-    const viewBottom = viewTop + viewHeight;
-    const fullyVisible = targetTop >= viewTop && targetBottom <= viewBottom;
-    if (fullyVisible) return true;
-
-    const centerOffset = (viewHeight - STRIP_ITEM_HEIGHT) / 2;
-    const nextTop = clamp(targetTop - centerOffset, 0, totalHeight - viewHeight);
-    container.scrollTop = nextTop;
-    return true;
-  }, [activeIndex, dragging, items.length, open, stripRef]);
-
   useLayoutEffect(() => {
-    clearScrollRetry();
+    if (!open || !selectedPath) {
+      centeredPath.current = null;
+      return;
+    }
+    const container = stripRef.current;
+    if (!container || centeredPath.current === selectedPath) return;
 
-    const tryScroll = () => {
-      if (ensureActiveInView()) return;
-      if (scrollRetryCountRef.current >= STRIP_SCROLL_RETRY_FRAMES) return;
-      scrollRetryCountRef.current += 1;
-      scrollRetryRef.current = window.requestAnimationFrame(() => {
-        scrollRetryRef.current = null;
-        tryScroll();
-      });
+    const centerSelection = () => {
+      const height = container.clientHeight;
+      if (!height) return false;
+      container.scrollTop = activeIndex * STRIP_ITEM_HEIGHT - (height - STRIP_ITEM_HEIGHT) / 2;
+      centeredPath.current = selectedPath;
+      return true;
     };
+    if (centerSelection()) return;
 
-    tryScroll();
-  }, [activeIndex, clearScrollRetry, ensureActiveInView, items.length, open, virtual.totalHeight]);
+    // A newly opened gallery may not have a measurable viewport until its next layout.
+    const observer = new ResizeObserver(() => {
+      if (centerSelection()) observer.disconnect();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [activeIndex, open, selectedPath, stripRef]);
 
   useEffect(() => {
     return () => {
-      clearScrollRetry();
       if (idleTimerRef.current != null) {
         window.clearTimeout(idleTimerRef.current);
       }
     };
-  }, [clearScrollRetry]);
+  }, []);
 
   const { metaPaths, thumbRequests } = useMemo(() => {
     if (visibleItems.length === 0) {
@@ -215,6 +189,7 @@ export const QuickPreviewStrip = ({
   const requestLoading = !open;
   useEntryMetaRequest(requestLoading, metaPaths, onRequestMeta);
   const canRequestThumbs = thumbnailsEnabled && open;
+  useVisibleThumbnails("gallery", canRequestThumbs && !remote, metaPaths, setVisibleThumbnails);
   const requestThumbs = useThumbnailScope("gallery", "strip", canRequestThumbs, onRequestThumbs);
   useThumbnailRequest(
     requestLoading, canRequestThumbs, thumbRequests, requestThumbs,
@@ -309,7 +284,7 @@ export const QuickPreviewStrip = ({
     >
       <div
         className="quick-preview-strip-spacer"
-        style={{ height: `${virtual.totalHeight}px` }}
+        style={{ height: items.length * STRIP_ITEM_HEIGHT }}
       />
       <div
         className="quick-preview-strip-list"

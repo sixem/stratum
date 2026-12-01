@@ -2,13 +2,12 @@
 // no-replacement rename after the local source has been read successfully.
 use super::super::{
     browse::check_path,
+    file::{CHUNK, WINDOW_BYTES},
     wire::{put_string, Fields, Reply, Request},
     Remotes, Session,
 };
 use std::{fs, path::Path, sync::Arc};
 use tokio::io::AsyncReadExt;
-
-const CHUNK: usize = 64 * 1024;
 
 pub(super) struct UploadStage {
     session: Arc<Session>,
@@ -198,27 +197,30 @@ pub(super) async fn upload_open_file(
     let mut stage = UploadStage::create(session, folder).await?;
     let result: Result<(), String> = async {
         let mut file = tokio::fs::File::from_std(file);
-        let mut buffer = vec![0u8; CHUNK];
+        let size = initial.len();
+        let mut buffer = vec![0u8; size.min(WINDOW_BYTES as u64) as usize];
         let mut done = 0u64;
-        progress(done, initial.len());
-        loop {
+        progress(done, size);
+        while done < size {
             checkpoint()?;
-            let count = file
-                .read(&mut buffer)
+            let count = (size - done).min(WINDOW_BYTES as u64) as usize;
+            // Fill a write window even if the filesystem returns a short read.
+            file.read_exact(&mut buffer[..count])
                 .await
-                .map_err(|error| format!("Could not read the source file: {error}"))?;
-            if count == 0 {
-                break;
-            }
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                        "The source file changed while uploading.".to_owned()
+                    } else {
+                        format!("Could not read the source file: {error}")
+                    }
+                })?;
+            checkpoint()?;
             stage.write(done, &buffer[..count]).await?;
             done += count as u64;
-            progress(done, initial.len());
+            progress(done, size);
         }
         let final_metadata = file.metadata().await.map_err(|error| error.to_string())?;
-        if done != initial.len()
-            || final_metadata.len() != initial.len()
-            || final_metadata.modified().ok() != Some(modified)
-        {
+        if final_metadata.len() != size || final_metadata.modified().ok() != Some(modified) {
             return Err("The source file changed while uploading.".into());
         }
         checkpoint()?;

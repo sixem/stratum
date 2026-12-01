@@ -32,11 +32,16 @@ pub(super) struct FileIdentity {
 }
 
 impl FileIdentity {
-    fn of(file: &File) -> io::Result<Self> {
+    pub(super) fn of(file: &File) -> io::Result<Self> {
         Ok(Self {
             index: file_id(file)?,
             created: file.metadata()?.creation_time(),
         })
+    }
+
+    pub(super) fn fallback_id(self) -> String {
+        let (volume, file) = self.index;
+        format!("{volume:016x}:{file:032x}:{:016x}", self.created)
     }
 }
 
@@ -47,6 +52,34 @@ pub(super) fn recycle_source_identity(path: &Path) -> io::Result<FileIdentity> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
         .open(path)?;
     FileIdentity::of(&file)
+}
+
+// Classic Win32 names can resolve to a different sibling after trimming a dot/space
+// or expanding a device name. Only a verbatim path can identify those entries.
+pub(super) fn exact_fallback_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return false;
+    };
+    let verbatim = match prefix.kind() {
+        Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(..) => true,
+        Prefix::Disk(_) | Prefix::UNC(..) => false,
+        _ => return false,
+    };
+    path.is_absolute()
+        && path.file_name().is_some()
+        && parts.all(|part| match part {
+            Component::RootDir => true,
+            Component::Normal(name) => name.to_str().is_some_and(|name| {
+                if verbatim {
+                    !name.contains([':', '/', '\0'])
+                } else {
+                    plain_component(name)
+                }
+            }),
+            _ => false,
+        })
 }
 
 #[derive(Debug)]
@@ -336,6 +369,28 @@ pub(super) struct RecycleRestoreHandles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_requires_an_exact_drive_or_share_path() {
+        for path in [
+            r"C:\work\item.",
+            r"C:\work \item",
+            r"\\host\share\NUL.txt",
+            r"\\.\C:\work\item",
+            r"C:\work\item:stream",
+            r"C:\",
+        ] {
+            assert!(!exact_fallback_path(path.as_ref()), "{path}");
+        }
+        for path in [
+            r"C:\work\item",
+            r"\\host\share\item",
+            r"\\?\C:\work\item.",
+            r"\\?\UNC\host\share\item ",
+        ] {
+            assert!(exact_fallback_path(path.as_ref()), "{path}");
+        }
+    }
 
     #[test]
     fn restore_paths_require_unambiguous_local_components() {

@@ -199,6 +199,150 @@ fn partial_directory_merge_counts_each_skipped_conflict_without_a_directory_even
 }
 
 #[test]
+fn work_moves_only_the_selected_whitespace_siblings_and_reports_their_exact_paths() {
+    let names = ["notes.txt\u{a0}", "notes.txt"];
+    for selected in [&names[..1], &names[..]] {
+        let dir = TestDirectory::new();
+        let target = dir.0.join("target\u{a0}");
+        let other_target = dir.0.join("target");
+        disk::create_dir(&target).unwrap();
+        disk::create_dir(&other_target).unwrap();
+        for name in names {
+            disk::write(dir.0.join(name), name.as_bytes()).unwrap();
+        }
+        let events = OperationEvents::default();
+        let mut rx = events.subscribe();
+        let manager = TransferManagerHandle::with_events(events);
+        let options = Some(fs::TransferOptions {
+            mode: Some(fs::TransferMode::Move),
+            ..Default::default()
+        });
+        let job = request(
+            &manager,
+            "exact-names",
+            describe_transfer_job(options.as_ref()),
+            TransferOperation::Transfer {
+                paths: selected
+                    .iter()
+                    .map(|name| path(&dir.0.join(name)))
+                    .collect(),
+                destination: path(&target),
+                options,
+                #[cfg(windows)]
+                drop_stage: None,
+            },
+        );
+        let TransferOperationResult::Transfer(report) = finish(&manager, job).unwrap() else {
+            panic!("expected a move report")
+        };
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(report.moved, selected.len());
+        assert_eq!(report.moved_entries.len(), selected.len());
+        assert_eq!(disk::read_dir(&other_target).unwrap().count(), 0);
+        for (name, receipt) in selected.iter().zip(&report.moved_entries) {
+            let src = dir.0.join(name);
+            let dest = target.join(name);
+            assert!(!src.exists());
+            assert_eq!(disk::read(&dest).unwrap(), name.as_bytes());
+            assert_eq!(receipt.source_path, path(&src));
+            assert_eq!(receipt.destination_path, path(&dest));
+            let event = rx.try_recv().unwrap();
+            assert!(
+                matches!(&event.details, EventDetails::Item { change: ItemChange::Moved { source, destination }, .. }
+                if source == &Location::Local(src) && destination == &Location::Local(dest))
+            );
+        }
+        terminal(
+            &mut rx,
+            "exact-names",
+            "transfer.completed",
+            TransferCounts {
+                moved: selected.len(),
+                ..Default::default()
+            },
+        );
+        if selected.len() == 1 {
+            assert_eq!(
+                disk::read(dir.0.join(names[1])).unwrap(),
+                names[1].as_bytes()
+            );
+            assert!(!target.join(names[1]).exists());
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires STRATUM_TEST_MOVE_DESTINATION on a second volume"]
+fn cross_volume_work_move_keeps_a_tree_with_a_directory_stream() {
+    let dir = TestDirectory::new();
+    let parent = std::env::var_os("STRATUM_TEST_MOVE_DESTINATION").expect("set a second volume");
+    let target = TestDirectory::in_parent(std::path::Path::new(&parent));
+    let tree = dir.0.join("tree");
+    let nested = tree.join("nested");
+    disk::create_dir_all(&nested).unwrap();
+    let stream = tree.join("nested:review");
+    disk::write(&stream, b"folder annotation").unwrap();
+    disk::write(nested.join("child.txt"), b"child").unwrap();
+    let plain = dir.0.join("plain.txt");
+    disk::write(&plain, b"move this").unwrap();
+
+    let events = OperationEvents::default();
+    let mut rx = events.subscribe();
+    let manager = TransferManagerHandle::with_events(events);
+    let options = Some(fs::TransferOptions {
+        mode: Some(fs::TransferMode::Move),
+        ..Default::default()
+    });
+    let job = request(
+        &manager,
+        "move-with-stream",
+        describe_transfer_job(options.as_ref()),
+        TransferOperation::Transfer {
+            paths: vec![path(&tree), path(&plain)],
+            destination: path(&target.0),
+            options,
+            drop_stage: None,
+        },
+    );
+    let TransferOperationResult::Transfer(report) = finish(&manager, job).unwrap() else {
+        panic!("expected a move report")
+    };
+    assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+    assert!(
+        report.failures[0].contains(&path(&nested)),
+        "{:?}",
+        report.failures
+    );
+    assert_eq!(report.copied, 0);
+    assert_eq!(report.moved, 1);
+    assert_eq!(report.moved_entries.len(), 1);
+    assert_eq!(report.moved_entries[0].source_path, path(&plain));
+    assert_eq!(disk::read(&stream).unwrap(), b"folder annotation");
+    assert_eq!(disk::read(nested.join("child.txt")).unwrap(), b"child");
+    assert!(!target.0.join("tree").exists());
+    assert!(!plain.exists());
+    let destination = target.0.join("plain.txt");
+    assert_eq!(disk::read(&destination).unwrap(), b"move this");
+    let event = rx.try_recv().unwrap();
+    assert!(matches!(
+        &event.details,
+        EventDetails::Item { change: ItemChange::Moved { source: from, destination: to }, .. }
+            if from == &Location::Local(plain) && to == &Location::Local(destination)
+    ));
+    terminal(
+        &mut rx,
+        "move-with-stream",
+        "transfer.failed",
+        TransferCounts {
+            moved: 1,
+            failed: 1,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
 fn work_move_reports_committed_roots_partial_failure_and_preflight_skips() {
     let dir = TestDirectory::new();
     let target = dir.0.join("target");
@@ -441,6 +585,7 @@ fn native_delete_emits_only_the_selected_successful_roots() {
             paths: [&tree, &file, &dir.0.join("missing")]
                 .map(|p| path(p))
                 .to_vec(),
+            expected_identities: None,
         },
     );
     assert!(
@@ -482,8 +627,11 @@ fn a_recreated_path_does_not_erase_a_confirmed_delete() {
             disk::write(&replacement, b"replacement").unwrap();
         }
     };
-    let report = fs::delete_entries(vec![path(&file)], None, Some(&mut progress), None).unwrap();
+    let report =
+        fs::delete_entries(vec![path(&file)], None, None, Some(&mut progress), None).unwrap();
     assert_eq!(disk::read(&file).unwrap(), b"replacement");
+    assert_eq!(report.deleted, 1);
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(report.removed_roots.len(), 1);
     assert_eq!(report.removed_roots[0].path, path(&file));
 }
@@ -560,6 +708,58 @@ fn local_mutations_report_actual_creations_renames_and_guarded_folder_removal() 
 
 #[cfg(windows)]
 #[test]
+fn windows_recycle_fallback_preserves_the_replacement_and_emits_no_delete_event() {
+    let dir = TestDirectory::new();
+    // NTFS accepts a trailing dot in a verbatim path. The Recycle Bin cannot
+    // round-trip this name, so it consistently takes the fallback prompt path.
+    let file = disk::canonicalize(&dir.0).unwrap().join("selected.txt.");
+    let sibling = dir.0.join("selected.txt");
+    disk::write(&file, b"selected").unwrap();
+    disk::write(&sibling, b"unselected").unwrap();
+    let events = OperationEvents::default();
+    let mut rx = events.subscribe();
+    let manager = TransferManagerHandle::with_events(events);
+    let job = request(
+        &manager,
+        "unavailable-recycle",
+        describe_trash_job(),
+        TransferOperation::trash(vec![path(&file)]),
+    );
+    let TransferOperationResult::Trash(report) = finish(&manager, job).unwrap() else {
+        panic!("expected a recycle report")
+    };
+    assert!(!report.cancelled, "{:?}", report.failures);
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.failed_paths, vec![path(&file)]);
+    assert!(report.fallback_identities.contains_key(&path(&file)));
+    assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
+
+    // Another app publishes a new file while the fallback prompt is open.
+    let original = dir.0.join("original.txt");
+    disk::rename(&file, &original).unwrap();
+    disk::write(&file, b"replacement").unwrap();
+    let job = request(
+        &manager,
+        "permanent-fallback",
+        describe_delete_job(),
+        TransferOperation::Delete {
+            paths: report.failed_paths,
+            expected_identities: Some(report.fallback_identities),
+        },
+    );
+    let TransferOperationResult::Delete(report) = finish(&manager, job).unwrap() else {
+        panic!("expected a permanent delete report")
+    };
+    assert_eq!(report.deleted, 0);
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(disk::read(file).unwrap(), b"replacement");
+    assert_eq!(disk::read(original).unwrap(), b"selected");
+    assert_eq!(disk::read(sibling).unwrap(), b"unselected");
+    assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
+}
+
+#[cfg(windows)]
+#[test]
 #[ignore = "round-trips disposable items through the Windows user's Recycle Bin"]
 fn windows_recycle_and_restore_report_the_actual_method_and_restored_paths() {
     let dir = TestDirectory::new();
@@ -575,9 +775,7 @@ fn windows_recycle_and_restore_report_the_actual_method_and_restored_paths() {
         &manager,
         "recycle",
         describe_trash_job(),
-        TransferOperation::Trash {
-            paths: vec![path(&file), path(&folder)],
-        },
+        TransferOperation::trash(vec![path(&file), path(&folder)]),
     );
     let Ok(TransferOperationResult::Trash(report)) = finish(&manager, job) else {
         panic!("recycle job failed")

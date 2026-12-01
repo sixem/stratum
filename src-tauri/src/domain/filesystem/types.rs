@@ -66,6 +66,7 @@ pub struct ListDirOptions {
 pub struct ListDirResult {
     pub entries: Vec<FileEntry>,
     pub total_count: usize,
+    pub unsupported_name_count: usize,
 }
 
 #[derive(Clone, Serialize)]
@@ -73,6 +74,7 @@ pub struct ListDirResult {
 pub struct ListDirWithParentResult {
     pub entries: Vec<FileEntry>,
     pub total_count: usize,
+    pub unsupported_name_count: usize,
     pub parent_path: Option<String>,
 }
 

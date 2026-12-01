@@ -68,14 +68,6 @@ const FileGrid = ({
 
   const removals = useDeferredRemovals(view, thumbs.presenceEnabled ?? true);
   const viewItems = removals.rows;
-  const selectionItems = useMemo(
-    () =>
-      viewItems.map((item) => ({
-        path: item.type === "parent" ? item.path : item.entry.path,
-        selectable: item.type !== "parent" && item.presence !== "removed" && item.presence !== "pending-removal",
-      })),
-    [viewItems],
-  );
 
   const {
     viewportRef,
@@ -169,6 +161,8 @@ const FileGrid = ({
     executableIcons,
     interactionActive,
   } = useGridThumbRequests({
+    pane: grid.pane,
+    setVisibleThumbnails: thumbs.setVisibleThumbnails,
     viewportRef,
     viewKey: view.viewKey,
     visibleItems: liveVisible,
@@ -199,7 +193,7 @@ const FileGrid = ({
   const { selectionBox, dragHandlers } = useGridSelection({
     viewportRef,
     selectedPaths: selection.selectedPaths,
-    selectionItems,
+    rows: viewItems,
     canSelectPath: (path) => !isDeletePending(path) && !isTransferPending(path),
     columnCount,
     columnWidth,

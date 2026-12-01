@@ -26,7 +26,7 @@ const emit = () => {
 
 // Invalidation is deliberately case-insensitive: Windows may report a folder
 // under another spelling. Case-sensitive siblings can safely be invalidated together.
-const normalizeDirectoryKey = (path: string) => normalizePath(path.trim());
+const normalizeDirectoryKey = normalizePath;
 
 const upsertDirectoryChildVersion = (key: string, version: number) => {
   // Refresh insertion order so pruning behaves like a simple LRU.

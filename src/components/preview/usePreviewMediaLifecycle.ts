@@ -107,12 +107,16 @@ export const usePreviewMediaLifecycle = ({
   );
 
   const syncPlaybackMetadata = useCallback(
-    (media: HTMLMediaElement) => {
-      if (media instanceof HTMLVideoElement && media.videoWidth > 0 && media.videoHeight > 0) {
+    (media: HTMLMediaElement, hasFrame = media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) => {
+      const video = media instanceof HTMLVideoElement;
+      setMediaPaused(media.paused);
+      // Metadata can arrive before the video has a frame to display.
+      if (video && !hasFrame) return;
+      if (loadedSrcRef.current === src && loadStateRef.current === "ready") return;
+      if (video && media.videoWidth > 0 && media.videoHeight > 0) {
         fitMediaToViewport(media.videoWidth, media.videoHeight);
         setMediaSizeIfChanged({ width: media.videoWidth, height: media.videoHeight });
       }
-      setMediaPaused(media.paused);
       loadedSrcRef.current = src || null;
       setLoadStateIfChanged("ready");
     },
@@ -135,6 +139,13 @@ export const usePreviewMediaLifecycle = ({
   const handlePlaybackMetadata = useCallback(
     (event: ReactSyntheticEvent<HTMLMediaElement>) => {
       syncPlaybackMetadata(event.currentTarget);
+    },
+    [syncPlaybackMetadata],
+  );
+
+  const handlePlaybackData = useCallback(
+    (event: ReactSyntheticEvent<HTMLMediaElement>) => {
+      syncPlaybackMetadata(event.currentTarget, true);
     },
     [syncPlaybackMetadata],
   );
@@ -176,6 +187,7 @@ export const usePreviewMediaLifecycle = ({
     handleTogglePlayback,
     handleImageLoad,
     handlePlaybackMetadata,
+    handlePlaybackData,
     handleMediaError,
     handleOpenExternal,
     handleRevealExternal,

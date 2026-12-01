@@ -8,7 +8,7 @@ import type {
 import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type { GridNameEllipsis, GridSize, ThumbnailFit } from "@/modules";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RenameCommitReason, RequestScopedThumbnails, SortState, ThumbnailLookup } from "@/types";
+import type { EntryMeta, EntryMetaLookup, FileEntry, RenameCommitReason, RequestScopedThumbnails, SetVisibleThumbnails, SortState, ThumbnailLookup } from "@/types";
 
 export type FileGridEntryContextTarget = {
   name: string;
@@ -25,6 +25,7 @@ export type FileGridViewProps = {
   indexMap?: Map<string, number>;
   loading: boolean;
   searchQuery: string;
+  unsupportedNameCount?: number;
   removalScope: string;
   sortState: SortState;
   viewKey: string;
@@ -71,6 +72,7 @@ export type FileGridThumbProps = {
   thumbnailsEnabled: boolean;
   thumbnails: ThumbnailLookup;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbnailFit: ThumbnailFit;
   thumbnailAppIcons: boolean;
   thumbnailFolders: boolean;

@@ -42,18 +42,21 @@ async function run() {
     return { name, path: `C:\\${name}`, isDir: false, size: 0, modified: 0 };
   });
   const activeIndex = 11;
+  const cachedThumbnails = new Map([[items[activeIndex].path, "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"]]);
   let selected = "";
   const root = createRoot(document.getElementById("root")!);
   const render = (open: boolean) => flushSync(() => root.render(<QuickPreviewOverlay open={open}
-    path={items[activeIndex].path} items={items} entryMeta={new Map()} thumbnails={new Map()} thumbnailsEnabled={false}
+    path={items[activeIndex].path} items={items} entryMeta={new Map()} thumbnails={cachedThumbnails} thumbnailsEnabled={false}
     onRequestMeta={async () => []} onRequestThumbs={() => {}} onSelectPreview={path => { selected = path; }}
     onClose={() => {}} smartTabJump={false} smartTabBlocked={false} />));
   render(true);
   await waitFor(() => document.querySelector(".quick-preview-media.is-video"), "Playback element missing");
   const video = document.querySelector<HTMLVideoElement>(".quick-preview-media.is-video")!;
+  check(!video.hasAttribute("poster"), "Cached thumbnails should not appear on the video");
   await waitFor(() => video.readyState >= HTMLMediaElement.HAVE_METADATA || video.error,
     "Test video metadata did not load");
   check(!video.error, `Test video failed to load: ${video.error?.code}`);
+  await waitFor(() => video.dataset.ready === "true", "The first video frame was not revealed");
   let currentTime = 20;
   Object.defineProperties(video, {
     duration: { value: 120 }, currentTime: { get: () => currentTime, set: (value: number) => { currentTime = value; } },

@@ -13,7 +13,7 @@ type UseAppViewCleanupEffectsOptions = Pick<
   | "contextMenuOpen"
   | "loading"
 > &
-  Pick<AppEffectActions, "clearDir" | "setRenameTarget" | "setRenameValue"> & {
+  Pick<AppEffectActions, "clearDir" | "handleRenameCancel"> & {
     viewLog: (...args: unknown[]) => void;
   };
 
@@ -26,8 +26,7 @@ export const useAppViewCleanupEffects = ({
   contextMenuOpen,
   loading,
   clearDir,
-  setRenameTarget,
-  setRenameValue,
+  handleRenameCancel,
   viewLog,
 }: UseAppViewCleanupEffectsOptions) => {
   const lastActiveTabIdRef = useRef<string | null>(null);
@@ -45,9 +44,8 @@ export const useAppViewCleanupEffects = ({
 
   useEffect(() => {
     // Clear rename state on navigation or view switches.
-    setRenameTarget(null);
-    setRenameValue("");
-  }, [activeTabId, currentPath, setRenameTarget, setRenameValue, viewMode]);
+    handleRenameCancel();
+  }, [activeTabId, currentPath, handleRenameCancel, viewMode]);
 
   useEffect(() => {
     if (activeTabId === lastActiveTabIdRef.current) return;

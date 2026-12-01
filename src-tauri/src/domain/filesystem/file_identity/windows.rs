@@ -41,7 +41,29 @@ pub(crate) fn open_regular_for_removal(path: &Path, share: u32) -> io::Result<Fi
 }
 
 pub(crate) fn remove_by_handle(file: &File) -> io::Result<()> {
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    set_delete_pending(file, true)
+}
+
+// Once delete-pending, NTFS rejects new stream opens. Existing streams can still
+// be inspected through this handle before its close makes deletion final.
+pub(crate) fn remove_by_handle_checked(
+    file: &File,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    remove_by_handle(file)?;
+    if let Err(error) = check() {
+        set_delete_pending(file, false).map_err(|rollback| {
+            io::Error::other(format!("{error} Could not cancel deletion: {rollback}"))
+        })?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn set_delete_pending(file: &File, pending: bool) -> io::Result<()> {
+    let disposition = FILE_DISPOSITION_INFO {
+        DeleteFile: pending.into(),
+    };
     let ok = unsafe {
         SetFileInformationByHandle(
             file.as_raw_handle() as isize,

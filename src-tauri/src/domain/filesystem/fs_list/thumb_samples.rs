@@ -98,14 +98,16 @@ fn list_folder_thumb_sample(
             continue;
         }
 
-        let normalized_name = normalize_name(&name.to_string_lossy());
+        let Some(name) = name.to_str() else { continue };
+        let normalized_name = normalize_name(name);
         match best_candidate.as_ref() {
             Some((best_name, _))
                 if compare_normalized_names(&normalized_name, best_name) != Ordering::Less => {}
             // Only build the full path for a candidate that can become the result.
             _ => {
-                best_candidate =
-                    Some((normalized_name, entry.path().to_string_lossy().into_owned()))
+                if let Ok(path) = entry.path().into_os_string().into_string() {
+                    best_candidate = Some((normalized_name, path));
+                }
             }
         }
     }

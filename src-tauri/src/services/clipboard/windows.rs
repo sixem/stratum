@@ -197,7 +197,10 @@ pub fn set_remote_clipboard(
 }
 
 fn validate_path(path: &str) -> Result<(), String> {
-    if !Path::new(path).is_absolute() || path.trim() != path || path.contains('\0') {
+    if !Path::new(path).is_absolute()
+        || path.contains('\0')
+        || crate::platform::windows::file_names::has_ambiguous_trailing_space(path)
+    {
         return Err(format!(
             "Cannot transfer an invalid or ambiguous file path: {path}"
         ));

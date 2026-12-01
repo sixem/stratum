@@ -20,7 +20,6 @@ mod staging;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use leases::staged_path_spelling_supported;
 #[cfg(test)]
 pub(crate) use leases::tests::claimed_test_file;
 pub use leases::IncomingDrops;

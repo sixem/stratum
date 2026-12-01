@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 
 // Ensure a directory tree exists before filesystem operations.
 pub fn ensure_dir(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return Err("Empty path".to_string());
     }
-    fs::create_dir_all(trimmed).map_err(|err| err.to_string())
+    fs::create_dir_all(path).map_err(|err| err.to_string())
 }
 
 fn validate_new_entry_path(target: &Path) -> Result<(), String> {
@@ -30,11 +29,10 @@ fn validate_new_entry_path(target: &Path) -> Result<(), String> {
 
 // Create a new folder entry at the requested path.
 pub fn create_folder(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return Err("Empty path".to_string());
     }
-    let target = PathBuf::from(trimmed);
+    let target = PathBuf::from(path);
     validate_new_entry_path(&target)?;
     if target.exists() {
         return Err("A file or folder with that name already exists.".to_string());
@@ -50,11 +48,10 @@ pub fn create_folder(path: String) -> Result<(), String> {
 
 // Create a new empty file entry at the requested path.
 pub fn create_file(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.trim().is_empty() {
         return Err("Empty path".to_string());
     }
-    let target = PathBuf::from(trimmed);
+    let target = PathBuf::from(path);
     validate_new_entry_path(&target)?;
     if target.exists() {
         return Err("A file or folder with that name already exists.".to_string());
