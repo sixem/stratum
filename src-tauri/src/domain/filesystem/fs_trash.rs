@@ -42,22 +42,24 @@ pub(crate) fn trash_entries(
     mut on_control: Option<&mut TransferControlCallback>,
 ) -> Result<TrashReport, String> {
     let skipped = skipped_trash_paths(&paths);
-    let mut report = shell_delete_entries(
+    let report = shell_delete_entries(
         discovery,
         paths,
-        ShellDeleteMode::Recycle,
+        ShellDeleteMode::Recycle(&identities),
         &mut on_progress,
         &mut on_control,
     )?;
 
     let mut fallback_identities = DeleteIdentities::new();
-    for path in &report.remaining_paths {
-        if let Some(id) = identities.remove(path) {
-            fallback_identities.insert(path.clone(), id);
-        } else if !report.cancelled {
-            report.failures.push(format!(
-                "{path}: Could not identify the original item for permanent deletion."
-            ));
+    if !report.stopped_for_identity {
+        for path in &report.remaining_paths {
+            if let Some(id) = identities.remove(path) {
+                if super::fs_recycle_windows::recycle_source_identity(path.as_ref())
+                    .is_ok_and(|actual| actual.fallback_id() == id)
+                {
+                    fallback_identities.insert(path.clone(), id);
+                }
+            }
         }
     }
     Ok(TrashReport {
@@ -265,6 +267,73 @@ mod tests {
         assert_eq!(fs::read(outside.join("keep")).unwrap(), b"external");
         assert_eq!(fs::read(swapped.join("keep")).unwrap(), b"replacement");
         assert_eq!(fs::read(unknown).unwrap(), b"no identity");
+    }
+
+    #[test]
+    fn recycle_keeps_replaced_and_unidentified_roots() {
+        let temp = test_directory();
+        let original = temp.0.join("selected");
+        let moved = temp.0.join("moved");
+        let missing_id = temp.0.join("unidentified");
+        fs::write(&original, b"original").unwrap();
+        fs::write(&missing_id, b"keep").unwrap();
+        let paths: Vec<_> = [&original, &missing_id]
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        let ids = capture_recycle_identities(&paths[..1]);
+        assert_eq!(ids.len(), 1);
+        fs::rename(&original, &moved).unwrap();
+        fs::write(&original, b"replacement").unwrap();
+
+        let report = trash_entries(paths.clone(), ids, None, None, None).unwrap();
+        assert_eq!(report.deleted, 0);
+        assert!(!report.cancelled);
+        assert_eq!(report.failed_paths, paths);
+        assert!(report.failures.iter().any(|e| e.contains("was replaced")));
+        assert!(report
+            .failures
+            .iter()
+            .any(|e| e.contains("could not be identified")));
+        assert!(report.removed_roots.is_empty() && report.fallback_identities.is_empty());
+        assert!(report.recycle_undo_receipt.is_none());
+        assert_eq!(fs::read(original).unwrap(), b"replacement");
+        assert_eq!(fs::read(moved).unwrap(), b"original");
+        assert_eq!(fs::read(missing_id).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn recycle_rechecks_after_the_shell_batch_was_queued() {
+        let temp = test_directory();
+        let selected = temp.0.join("selected");
+        let saved = temp.0.join("saved");
+        fs::write(&selected, b"original").unwrap();
+        let paths = vec![selected.display().to_string()];
+        let ids = capture_recycle_identities(&paths);
+        let source = selected.clone();
+        let previous = saved.clone();
+        let mut changed = false;
+        let mut progress = move |update: crate::domain::filesystem::TransferProgressUpdate| {
+            if !changed && update.current_path.is_some() && update.completed_item.is_none() {
+                if fs::rename(&source, &previous).is_ok() {
+                    let _ = fs::write(&source, b"replacement");
+                }
+                changed = true;
+            }
+        };
+        let report = trash_entries(paths.clone(), ids, None, Some(&mut progress), None).unwrap();
+        assert_eq!(report.deleted, 0);
+        assert!(!report.cancelled);
+        assert_eq!(report.failed_paths, paths);
+        assert!(
+            report.failures.iter().any(|e| e.contains("was replaced")),
+            "{:?}",
+            report.failures
+        );
+        assert!(report.removed_roots.is_empty() && report.fallback_identities.is_empty());
+        assert!(report.recycle_undo_receipt.is_none());
+        assert_eq!(fs::read(selected).unwrap(), b"replacement");
+        assert_eq!(fs::read(saved).unwrap(), b"original");
     }
 
     #[test]

@@ -1,86 +1,28 @@
 // Encode privately. Only the short publication step can change a selected original.
 use super::ConversionJobItem;
 use crate::domain::filesystem::{
-    file_identity::file_id,
     staging::{rename_new, retry_sharing, StageDirectory},
+    transfer::recovery::OverwriteJournal,
 };
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+mod backup;
+use backup::{Backup, Original};
 
-// Keep the file object alive to prevent ID reuse while the encoder is running.
-// On Windows allow renames but exclude in-place writers. Verify the actual
-// staged object before retiring it, even if another app replaced the name.
-pub(super) struct Original {
-    path: PathBuf,
-    _file: File,
-    version: ((u64, u128), u64, SystemTime),
-}
+#[cfg(test)]
+#[path = "output_tests.rs"]
+mod tests;
 
-impl Original {
-    pub(super) fn open(path: &Path) -> io::Result<Self> {
-        let mut options = File::options();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
-            };
-            options
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        }
-        let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || fs::symlink_metadata(path)?.is_symlink() {
-            return Err(io::Error::other("Only a regular file can be replaced"));
-        }
-        #[cfg(windows)]
-        check_streams(&file)?;
-        let version = (file_id(&file)?, metadata.len(), metadata.modified()?);
-        Ok(Self {
-            path: path.into(),
-            _file: file,
-            version,
-        })
-    }
-
-    #[cfg(windows)]
-    fn remove_backup(&self, path: &Path) -> io::Result<()> {
-        use crate::domain::filesystem::file_identity::{
-            open_regular_for_removal, remove_by_handle_checked,
-        };
-        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-        let file = open_regular_for_removal(path, FILE_SHARE_READ)?;
-        let metadata = file.metadata()?;
-        if (file_id(&file)?, metadata.len(), metadata.modified()?) != self.version {
-            return Err(io::Error::other("Backup changed during conversion"));
-        }
-        check_streams(&file)?;
-        remove_by_handle_checked(&file, || check_streams(&file))
-    }
-
-    #[cfg(not(windows))]
-    fn remove_backup(&self, path: &Path) -> io::Result<()> {
-        if Original::open(path)?.version != self.version {
-            return Err(io::Error::other("Backup changed during conversion"));
-        }
-        fs::remove_file(path)
-    }
-}
-
-#[cfg(windows)]
-fn check_streams(file: &File) -> io::Result<()> {
-    use crate::domain::filesystem::file_identity::streams::{named_streams, NamedStreams};
-    if named_streams(file)? != NamedStreams::None {
-        return Err(io::Error::other("Conversion cannot preserve named data streams. Choose a new output path to keep the original."));
-    }
-    Ok(())
+// Use physical parents for both the live renames and their restart records.
+fn physical_path(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(fs::canonicalize(parent)?.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?))
 }
 
 pub(super) struct ConversionOutput {
+    pub(super) source: PathBuf,
     pub(super) payload: PathBuf,
     destination: PathBuf,
     _workspace: StageDirectory,
@@ -93,34 +35,36 @@ impl ConversionOutput {
         let parent = destination.parent().ok_or("Missing output folder")?;
         fs::create_dir_all(parent)
             .map_err(|err| format!("Cannot open {}: {err}", parent.display()))?;
+        let destination = physical_path(destination).map_err(|err| err.to_string())?;
+        let source = physical_path(Path::new(item.source_path())).map_err(|err| err.to_string())?;
         let mut originals = Vec::new();
         if item.delete_source_after_success() {
-            let source = Path::new(item.source_path());
             originals.push(
-                Original::open(source)
+                Original::open(&source)
                     .map_err(|err| format!("Cannot replace {}: {err}", source.display()))?,
             );
         }
-        match fs::symlink_metadata(destination) {
+        match fs::symlink_metadata(&destination) {
             Ok(_) if !item.overwrite() => {
                 return Err(format!("Output already exists: {}", destination.display()))
             }
             Ok(_) => originals.push(
-                Original::open(destination)
+                Original::open(&destination)
                     .map_err(|err| format!("Cannot replace {}: {err}", destination.display()))?,
             ),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(format!("Cannot check {}: {err}", destination.display())),
         }
-        let workspace = StageDirectory::beside(destination, "conversion")
+        let workspace = StageDirectory::beside(&destination, "conversion")
             .map_err(|err| format!("Cannot stage output in {}: {err}", parent.display()))?;
         let mut payload = workspace.path.join("output");
         if let Some(extension) = destination.extension() {
             payload.set_extension(extension);
         }
         Ok(Self {
+            source,
             payload,
-            destination: destination.into(),
+            destination,
             _workspace: workspace,
             originals,
         })
@@ -137,77 +81,51 @@ impl ConversionOutput {
         }
     }
 
-    pub(super) fn commit(mut self) -> Result<Option<String>, String> {
+    pub(super) fn commit(mut self, journal: &OverwriteJournal) -> Result<Option<String>, String> {
         let mut backups = Vec::new();
         let publish = (|| {
+            // Record every original before vacating the first filename.
             for original in self.originals.drain(..) {
-                // Each backup stays on its own volume, including for an explicit output folder.
-                let directory = StageDirectory::beside(&original.path, "conversion-backup")
-                    .map_err(|err| format!("Cannot stage {}: {err}", original.path.display()))?;
-                let backup = directory.path.join("original");
-                retry_sharing(|| rename_new(&original.path, &backup))
-                    .map_err(|err| format!("Cannot stage {}: {err}", original.path.display()))?;
-                let verified = Original::open(&backup)
-                    .and_then(|staged| {
-                        if staged.version == original.version {
-                            Ok(())
-                        } else {
-                            Err(io::Error::other("File identity or contents changed"))
-                        }
-                    })
-                    .map_err(|err| {
-                        format!(
-                            "{} changed during conversion: {err}",
-                            original.path.display()
-                        )
-                    });
-                backups.push((original, directory));
-                verified?;
+                backups.push(Backup::prepare(
+                    original,
+                    journal,
+                    &self.payload,
+                    &self.destination,
+                )?);
             }
-            // A file created after planning or while originals were staged belongs to its creator.
+            for backup in &mut backups {
+                backup.stage()?;
+            }
             retry_sharing(|| rename_new(&self.payload, &self.destination))
                 .map_err(|err| format!("Cannot publish {}: {err}", self.destination.display()))
         })();
         if let Err(mut error) = publish {
-            for (original, directory) in backups.into_iter().rev() {
-                let backup = directory.path.join("original");
-                if let Err(restore) = retry_sharing(|| rename_new(&backup, &original.path)) {
-                    error.push_str(&format!(
-                        ". Could not restore {} ({restore}). Recover it from {}",
-                        original.path.display(),
-                        backup.display()
-                    ));
+            let mut restored = true;
+            for backup in backups.into_iter().rev() {
+                if let Err(restore) = backup.rollback() {
+                    error.push_str(&format!(". {restore}"));
+                    restored = false;
                 }
             }
-            if let Err(cleanup) = self.discard() {
-                error.push_str(&format!(". {cleanup}"));
+            // Recovery uses the pending payload's identity to verify an interrupted rename.
+            if restored {
+                if let Err(cleanup) = self.discard() {
+                    error.push_str(&format!(". {cleanup}"));
+                }
             }
             return Err(error);
         }
-        // Publication is final. A cleanup error must never roll back an output
-        // after a previous backup has already been permanently removed.
-        Ok(cleanup_backups(&self.destination, backups))
+        // Publication is final. Each failed cleanup leaves its own record in Work.
+        let failures: Vec<_> = backups
+            .into_iter()
+            .filter_map(|backup| backup.retire().err())
+            .collect();
+        Ok((!failures.is_empty()).then(|| {
+            format!(
+                "Saved {}. {}",
+                self.destination.display(),
+                failures.join(". ")
+            )
+        }))
     }
-}
-
-pub(super) fn cleanup_backups(
-    destination: &Path,
-    backups: Vec<(Original, StageDirectory)>,
-) -> Option<String> {
-    let mut failures = Vec::new();
-    for (original, directory) in backups {
-        let backup = directory.path.join("original");
-        if let Err(err) = retry_sharing(|| original.remove_backup(&backup)) {
-            failures.push(format!("{} ({err})", backup.display()));
-        }
-        drop(original);
-    }
-    if failures.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "Saved {}. Could not remove backups: {}",
-        destination.display(),
-        failures.join(", ")
-    ))
 }

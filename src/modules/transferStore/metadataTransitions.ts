@@ -25,10 +25,10 @@ export const registerJobMetadataTransition = (
   };
 };
 
-const updateMetadata = (
+export const recordJobOutcomeTransition = (
   state: TransferStoreState,
   id: string,
-  patch: Partial<TransferJobMetadata>,
+  patch: Partial<Pick<TransferJobMetadata, "copied" | "moved" | "skipped" | "failures">>,
 ): TransferStoreState => {
   const metadata = state.jobMetadata[id];
   const label = metadata?.label
@@ -45,12 +45,3 @@ const updateMetadata = (
     ...updateJobCollections(state, id, (job) => patchJob(job, patch)),
   };
 };
-
-export const updateJobLabelTransition = (state: TransferStoreState, id: string, label: string) =>
-  updateMetadata(state, id, { label });
-
-export const recordJobOutcomeTransition = (
-  state: TransferStoreState,
-  id: string,
-  patch: Partial<Pick<TransferJobMetadata, "copied" | "moved" | "skipped" | "failures">>,
-): TransferStoreState => updateMetadata(state, id, patch);

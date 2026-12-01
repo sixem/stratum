@@ -81,7 +81,7 @@ async function run() {
 
   // Worker completions for previously visited paths must not evict either visible pane.
   const background = Array.from({ length: 2048 }, (_, i) => folder + "background-" + i + ".jpg");
-  await Promise.all(background.map(path => emit("thumb_ready", {
+  await Promise.all(background.map(path => emit("thumb_ready", { scope: { view: "main", generation: 1 },
     path, key: cache.optionsKey, signature: path, thumbPath: path + ".webp",
   })));
   await until(() => has(background[2047]), "Worker completions were not published");

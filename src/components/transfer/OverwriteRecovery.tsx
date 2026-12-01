@@ -9,7 +9,8 @@ export function OverwriteRecovery() {
     {error && <p role="alert">{error} <button type="button" className="btn ghost" onClick={() => void refreshOverwrites()}>Retry</button></p>}
     {notices.map(item => <article className="recovery-item" key={item.id}>
       <dl>
-        <dt>Destination</dt><dd>{item.destination}</dd>
+        <dt>{item.conversionOutput ? "Original path" : "Destination"}</dt><dd>{item.destination}</dd>
+        {item.conversionOutput && item.conversionOutput !== item.destination && <><dt>Output</dt><dd>{item.conversionOutput}</dd></>}
         {item.previous && <><dt>Previous item</dt><dd>{item.previous}</dd></>}
         {item.incoming && <><dt>Incoming item</dt><dd>{item.incoming}</dd></>}
       </dl>

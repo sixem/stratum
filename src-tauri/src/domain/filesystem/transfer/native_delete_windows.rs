@@ -4,9 +4,11 @@
 // getting Explorer-like delete semantics.
 use super::delete_discovery::{DeleteDiscoveryPlan, DeleteDiscoveryRoot};
 use crate::domain::filesystem::fs_recycle_windows::{
-    can_use_recycle_bin, current_user_sid, RecycleEntry,
+    can_use_recycle_bin, current_user_sid, recycle_source_identity, FileIdentity, RecycleEntry,
 };
-use crate::domain::filesystem::{TransferControlCallback, TransferProgressCallback};
+use crate::domain::filesystem::{
+    DeleteIdentities, TransferControlCallback, TransferProgressCallback,
+};
 use crate::platform::windows::com::StaComGuard;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,11 +21,11 @@ use self::file_operation::{create_file_operation, file_operation_flags};
 use self::progress_sink::{create_progress_sink, DeleteOperationState, SelectedRoot};
 use self::shell_items::{read_shell_item_path, shell_item_from_path};
 use windows::Win32::Foundation::{E_ABORT, HWND};
-use windows::Win32::UI::Shell::IFileOperationProgressSink;
+use windows::Win32::UI::Shell::{IFileOperationProgressSink, IShellItem};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellDeleteMode {
-    Recycle,
+#[derive(Clone, Copy)]
+pub(crate) enum ShellDeleteMode<'a> {
+    Recycle(&'a DeleteIdentities),
     Permanent,
 }
 
@@ -35,12 +37,41 @@ pub(crate) struct ShellDeleteReport {
     pub remaining_paths: Vec<String>,
     pub cancelled: bool,
     pub failures: Vec<String>,
+    pub stopped_for_identity: bool,
+}
+
+fn prepare_root(
+    path: &str,
+    mode: ShellDeleteMode<'_>,
+) -> Result<(IShellItem, String, Option<FileIdentity>), String> {
+    if matches!(mode, ShellDeleteMode::Recycle(_)) && !can_use_recycle_bin(Path::new(path)) {
+        return Err("Recycle Bin unavailable".into());
+    }
+    let item = shell_item_from_path(path)?;
+    let shell_path = read_shell_item_path(&item);
+    let identity = if let ShellDeleteMode::Recycle(identities) = mode {
+        let expected = identities
+            .get(path)
+            .ok_or("The original item could not be identified.")?;
+        let shell_path = shell_path
+            .as_deref()
+            .ok_or("The Shell item could not be identified.")?;
+        let actual =
+            recycle_source_identity(Path::new(shell_path)).map_err(|err| err.to_string())?;
+        if &actual.fallback_id() != expected {
+            return Err("The original item was replaced. The current item was kept.".into());
+        }
+        Some(actual)
+    } else {
+        None
+    };
+    Ok((item, shell_path.unwrap_or_else(|| path.into()), identity))
 }
 
 pub(crate) fn shell_delete_entries(
     discovery: Option<&DeleteDiscoveryPlan>,
     paths: Vec<String>,
-    mode: ShellDeleteMode,
+    mode: ShellDeleteMode<'_>,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<ShellDeleteReport, String> {
@@ -82,13 +113,15 @@ pub(crate) fn shell_delete_entries(
                         path: root.path.clone(),
                         kind: None,
                         processed: false,
+                        recycle_identity: None,
                     },
                 )
             })
             .collect(),
         successful_posts: Vec::new(),
         root_failures: HashMap::new(),
-        recycle_source_ids: (mode == ShellDeleteMode::Recycle).then(HashMap::new),
+        recycle_source_ids: matches!(mode, ShellDeleteMode::Recycle(_)).then(HashMap::new),
+        identity_failure: None,
         recycled_items: Vec::new(),
         aborted: false,
     }));
@@ -114,18 +147,7 @@ pub(crate) fn shell_delete_entries(
             }
         }
 
-        if mode == ShellDeleteMode::Recycle && !can_use_recycle_bin(Path::new(&root.path)) {
-            report.remaining_paths.push(root.path.clone());
-            report
-                .failures
-                .push(format!("{}: Recycle Bin unavailable", root.path));
-            if let Ok(mut state) = sink_state.lock() {
-                state.mark_processed(Some(root.path.clone()), false, None);
-            }
-            continue;
-        }
-
-        let item = match shell_item_from_path(&root.path) {
+        let (item, shell_path, identity) = match prepare_root(&root.path, mode) {
             Ok(item) => item,
             Err(error) => {
                 report.remaining_paths.push(root.path.clone());
@@ -137,10 +159,11 @@ pub(crate) fn shell_delete_entries(
             }
         };
 
-        if let Some(shell_path) = read_shell_item_path(&item).filter(|p| *p != root.path) {
+        {
             // Shell callbacks can expand an 8.3 path supplied by the caller.
             let mut state = sink_state.lock().expect("delete progress lock");
-            if let Some(selected) = state.roots.remove(Path::new(&root.path)) {
+            if let Some(mut selected) = state.roots.remove(Path::new(&root.path)) {
+                selected.recycle_identity = identity;
                 state.roots.insert(shell_path.into(), selected);
             }
         }
@@ -167,14 +190,18 @@ pub(crate) fn shell_delete_entries(
     let mut sink_state = sink_state
         .lock()
         .map_err(|_| "delete progress lock".to_string())?;
-    report.cancelled = any_aborted
-        || sink_state.aborted
-        || perform_error
-            .as_ref()
-            .map(|error| error.code() == E_ABORT)
-            .unwrap_or(false);
+    report.stopped_for_identity = sink_state.identity_failure.is_some();
+    report.cancelled = !report.stopped_for_identity
+        && (any_aborted
+            || sink_state.aborted
+            || perform_error
+                .as_ref()
+                .map(|error| error.code() == E_ABORT)
+                .unwrap_or(false));
 
-    if let Some(error) = perform_error.as_ref() {
+    if let Some(message) = sink_state.identity_failure.take() {
+        report.failures.push(message);
+    } else if let Some(error) = perform_error.as_ref() {
         if error.code() != E_ABORT {
             report.failures.push(error.to_string());
         }
@@ -215,8 +242,9 @@ pub(crate) fn shell_delete_entries(
         .collect();
     for root in queued_roots {
         if removed.contains(root.as_str())
-            || std::fs::symlink_metadata(&root)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            || (!report.stopped_for_identity
+                && std::fs::symlink_metadata(&root)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
         {
             report.completed_paths.push(root);
         } else {

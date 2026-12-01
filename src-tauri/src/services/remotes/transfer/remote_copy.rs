@@ -1,7 +1,8 @@
 // Stream remote files between sessions in bounded chunks. The destination is
 // published only after every item has been copied into a staging directory.
 use super::{
-    tree::{remote_mkdir, remote_private_mkdir, remote_remove, remote_rename},
+    permissions::MoveMode,
+    tree::{remote_mkdir_with_permissions, remote_private_mkdir, remote_remove, remote_rename},
     upload::UploadStage,
     Remotes,
 };
@@ -47,7 +48,7 @@ pub(crate) async fn copy_transfer(
     let id = format!("{:032x}", u128::from_le_bytes(random));
     let _active = crate::services::remotes::recovery::ActiveMove::start(&id)?;
     let (path, backup, kind) =
-        super::destination_stage::copy(job, &id, remote_path, checkpoint, progress).await?;
+        super::destination_stage::copy(job, &id, remote_path, None, checkpoint, progress).await?;
     Ok(super::TransferResult {
         completion: super::ItemCompletion::Confirmed(kind),
         path,
@@ -69,6 +70,10 @@ fn invalid_same_host_destination(source: &str, folder: &str, is_dir: bool) -> bo
         .unwrap_or("/");
     folder == parent || (is_dir && (folder == source || folder.starts_with(&format!("{source}/"))))
 }
+
+#[cfg(test)]
+#[path = "remote_copy/permission_tests.rs"]
+mod permission_tests;
 
 #[cfg(test)]
 mod tests {
@@ -141,6 +146,7 @@ mod tests {
                     (profile, id),
                     &source,
                     &destination,
+                    None,
                     &mut || Ok(()),
                     &mut |done, _| progress.push(done),
                 )
@@ -193,6 +199,7 @@ mod tests {
                 ("copy-check", id),
                 &source,
                 &destination,
+                None,
                 &mut || {
                     if done.get() >= super::file::WINDOW_BYTES as u64 {
                         Err("Cancelled".into())
@@ -213,6 +220,7 @@ mod tests {
                 ("copy-check", id),
                 &source,
                 &destination,
+                None,
                 &mut || Ok(()),
                 &mut |value, _| {
                     if value > 0 && !changed.replace(true) {
@@ -261,6 +269,7 @@ async fn copy_file(
     dst: (&str, u32),
     source: &str,
     folder: &str,
+    copied: Option<&mut super::move_source::CopiedSource>,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
 ) -> Result<String, String> {
@@ -279,7 +288,14 @@ async fn copy_file(
         return Err("The server did not provide a modification time.".into());
     }
     let session = remotes.current(dst.0, Some(dst.1))?;
-    let mut stage = UploadStage::create(session, folder).await?;
+    let mode = copied
+        .as_ref()
+        .map(|_| MoveMode::from_source(&initial))
+        .transpose()?;
+    let mut digest = copied
+        .map(|source_files| source_files.file(source))
+        .transpose()?;
+    let mut stage = UploadStage::create(session, folder, mode).await?;
     let result: Result<(), String> = async {
         let reader = remotes.current(src.0, Some(src.1))?;
         let handle = {
@@ -306,6 +322,9 @@ async fn copy_file(
                         || handle_attrs.kind() != 0o100000
                         || handle_attrs.size != Some(size)
                         || handle_attrs.modified != initial.modified
+                        || (mode.is_some()
+                            && (path_attrs.mode != initial.mode
+                                || handle_attrs.mode != initial.mode))
                     {
                         return Err("The remote source changed while copying.".into());
                     }
@@ -319,6 +338,9 @@ async fn copy_file(
                 // Release the source wire before writing, even on a shared session.
                 checkpoint()?;
                 stage.write(offset, &bytes).await?;
+                if let Some(digest) = &mut digest {
+                    digest.update(&bytes);
+                }
                 offset += bytes.len() as u64;
                 progress(offset, size);
             }
@@ -333,6 +355,9 @@ async fn copy_file(
         closed?;
         checkpoint()?;
         stage.publish(&target).await?;
+        if let Some(digest) = digest {
+            digest.finish();
+        }
         Ok(())
     }
     .await;
@@ -351,6 +376,7 @@ pub(super) async fn copy_entry(
     dst: (&str, u32),
     source: &str,
     folder: &str,
+    mut copied: Option<&mut super::move_source::CopiedSource>,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
 ) -> Result<(String, super::EntryKind), String> {
@@ -358,9 +384,11 @@ pub(super) async fn copy_entry(
     check_path(folder, false).map_err(|e| e.message().to_owned())?;
     let kind = remotes.stat(src.0, src.1, source).await?.kind();
     if kind == 0o100000 {
-        return copy_file(remotes, src, dst, source, folder, checkpoint, progress)
-            .await
-            .map(|path| (path, super::EntryKind::File));
+        return copy_file(
+            remotes, src, dst, source, folder, copied, checkpoint, progress,
+        )
+        .await
+        .map(|path| (path, super::EntryKind::File));
     }
     if kind != 0o040000 {
         return Err("Links and special files cannot be copied.".into());
@@ -382,10 +410,11 @@ pub(super) async fn copy_entry(
     let session = remotes.current(dst.0, Some(dst.1))?;
     remote_private_mkdir(&session, &stage).await?;
     let mut created = vec![(stage.clone(), true)];
+    let moving = copied.is_some();
     let result: Result<(), String> = async {
         // Keep incomplete contents private without leaving the final folder at 0700.
         let payload = format!("{stage}/{name}");
-        remote_mkdir(&session, &payload).await?;
+        remote_mkdir_with_permissions(&session, &payload, moving).await?;
         created.push((payload.clone(), true));
         let mut pending = vec![(source.to_owned(), payload.clone(), 0usize)];
         let mut checked = Vec::new();
@@ -407,7 +436,12 @@ pub(super) async fn copy_entry(
             if listing.omitted_entries > 0 {
                 return Err("Some remote names could not be represented.".into());
             }
-            checked.push((from.clone(), modified));
+            let mode = if moving {
+                Some(MoveMode::from_source(&attrs)?)
+            } else {
+                None
+            };
+            checked.push((from.clone(), to.clone(), modified, mode));
             for entry in listing.entries {
                 checkpoint()?;
                 count += 1;
@@ -421,7 +455,7 @@ pub(super) async fn copy_entry(
                 let to_child = format!("{to}/{}", entry.name);
                 check_path(&to_child, false).map_err(|e| e.message().to_owned())?;
                 if entry.is_dir {
-                    remote_mkdir(&session, &to_child).await?;
+                    remote_mkdir_with_permissions(&session, &to_child, moving).await?;
                     created.push((to_child.clone(), true));
                     pending.push((from_child, to_child, depth + 1));
                 } else {
@@ -433,6 +467,7 @@ pub(super) async fn copy_entry(
                         dst,
                         &from_child,
                         &to,
+                        copied.as_deref_mut(),
                         checkpoint,
                         &mut |n, _| {
                             done.set(n);
@@ -445,11 +480,22 @@ pub(super) async fn copy_entry(
                 }
             }
         }
-        for (path, modified) in checked {
+        // Finish children first so a read-only parent can still be populated.
+        for (path, to, modified, mode) in checked.into_iter().rev() {
             checkpoint()?;
             let attrs = remotes.stat(src.0, src.1, &path).await?;
             if attrs.kind() != 0o040000 || attrs.modified != Some(modified) {
                 return Err("A source folder changed while copying.".into());
+            }
+            if let Some(mode) = mode {
+                if !mode.matches(&attrs) {
+                    return Err("Source folder permissions changed while copying.".into());
+                }
+                let mut wire = session.wire.lock().await;
+                session
+                    .complete(mode.apply(&mut wire, to.as_bytes()), 60)
+                    .await
+                    .map_err(|err| format!("Cannot preserve permissions for {path}: {err}"))?;
             }
         }
         checkpoint()?;

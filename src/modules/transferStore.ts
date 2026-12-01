@@ -18,7 +18,6 @@ import {
   recordJobOutcomeTransition,
   registerJobMetadataTransition,
   startLocalJobTransition,
-  updateJobLabelTransition,
   updateLocalJobLabelTransition,
   updateLocalJobProgressTransition,
 } from "./transferStore.reducers";
@@ -66,7 +65,6 @@ type TransferStore = TransferStoreState & {
   registerJob: (input: { id?: string; label: string; items?: string[] }) => TransferJobRegistration;
   registerFileJob: (input: { id?: string; label: string; items: string[]; kind: FileJobKind }) => FileJobRegistration;
   settleFilePaths: (settled: SettledFilePaths) => void;
-  updateJobLabel: (id: string, label: string) => void;
   recordJobOutcome: (
     id: string,
     patch: Partial<Pick<TransferJobMetadata, "copied" | "moved" | "skipped" | "failures">>,
@@ -147,8 +145,6 @@ export const useTransferStore = createWithEqualityFn<TransferStore>((set) => ({
     const pendingFileJobs = removeSettledFilePaths(state.pendingFileJobs, settled);
     return pendingFileJobs === state.pendingFileJobs ? state : { pendingFileJobs };
   }),
-  updateJobLabel: (id, label) =>
-    set((state) => updateJobLabelTransition(state, id, label)),
   recordJobOutcome: (id, patch) =>
     set((state) => recordJobOutcomeTransition(state, id, patch)),
   applyQueueSnapshot: (snapshot) =>

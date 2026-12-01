@@ -47,7 +47,6 @@ export function useIndexedSearchThumbnails({ visible, enabled, results, query, o
   const flushTimer = useRef<number | null>(null);
   const contextRef = useRef<Context | null>(null);
   const listenerReady = useRef<Promise<unknown> | null>(null);
-  const rechecking = useRef(new Set<string>());
 
   const context = useMemo<Context | null>(() => active && options && optionsKey ? {
     options, key: optionsKey, requests: new Map(candidates.map(request => [request.path, request])),
@@ -95,26 +94,16 @@ export function useIndexedSearchThumbnails({ visible, enabled, results, query, o
     if (!active) return;
     const opening = listen<ThumbnailEvent>("thumb_ready", ({ payload }) => {
       const current = contextRef.current;
-      const expected = current?.requests.get(payload.path);
-      if (!current || !expected || !current.scope) return;
-      if (readyRef.current.get(payload.path)?.signature === expected.signature) return;
-      if (payload.key === current.key && payload.signature === expected.signature) {
+      if (current?.scope && payload.scope.view === "indexed" && payload.scope.generation === current.scope.generation) {
         publish(current, [payload]);
-        return;
       }
-      // A shared job may have been started by another view with its own signature.
-      // Recheck the cache after it finishes rather than accepting an unverified image.
-      const id = `${current.scope.generation}:${payload.path}`;
-      if (rechecking.current.has(id)) return;
-      rechecking.current.add(id);
-      void send(current, current.scope, [expected]).finally(() => rechecking.current.delete(id));
     });
     listenerReady.current = opening;
     return () => {
       if (listenerReady.current === opening) listenerReady.current = null;
       void opening.then(stop => stop()).catch(() => {});
     };
-  }, [active, publish, send]);
+  }, [active, publish]);
 
   const enqueue = useCallback((requests: ThumbnailRequest[], scope: ThumbnailScope) => {
     const current = contextRef.current;

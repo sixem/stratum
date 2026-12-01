@@ -16,6 +16,7 @@ import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
 import { openRemoteTab } from "@/modules/remoteTabs";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { useTransferStore } from "@/modules/transferStore";
+import type { RemoteTransferReport } from "@/modules/remoteTransferReport";
 import { TransferStatusItemActions } from "@/components/transfer/TransferStatusItemActions";
 import { DropTargetSubmenu } from "@/components/overlay/DropTargetSubmenu";
 import { pasteIntoRemote, pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
@@ -31,10 +32,10 @@ const releasedDropStages: number[] = [];
 let finishUpload: (() => void) | undefined;
 let sequence = 1;
 let localCut: string[] = [];
-let skipLast = false;
-let warnedMoves: ("confirmed" | "incomplete")[] = [];
+let nextReport: RemoteTransferReport | undefined;
 let replaceClipboardDuringMove = false;
 const transfers: { command: string; args: any }[] = [];
+const localDrops: { paths: string[]; mode: string; stage: number | null }[] = [];
 const preflightEnds: { transferId: string; cancelled: boolean }[] = [];
 const callbacks = new Map<number, (event: any) => void>();
 const listeners = new Map<string, number>();
@@ -42,8 +43,28 @@ let nextCallback = 1;
 let connectingHost: string | undefined;
 let finishConnection: (() => void) | undefined;
 let disconnects = 0;
+let includeLink = false;
 const noop = () => {};
 const preview = { registerSource: () => noop, onPress: () => false, open: noop };
+
+const published = (index: number, outcome: "copied" | "moved" | "failed" | "cancelled", warning: string | null = null) =>
+  ({ index, outcome, result: { path: `/destination/${index}`, backup: null, warning }, error: null });
+
+function finishTransfer(id: string, total: number, moving: boolean) {
+  const report: RemoteTransferReport = nextReport ?? {
+    status: "completed", error: null,
+    counts: { moved: moving ? total : 0, copied: moving ? 0 : total, failed: 0, skipped: 0 },
+    items: Array.from({ length: total }, (_, index) => published(index, moving ? "moved" : "copied")),
+  };
+  nextReport = undefined;
+  const work = useTransferStore.getState();
+  work.applyQueueSnapshot({ revision: work.snapshotRevision + 1, activeJobs: [], queuedJobs: [], completedJobs: [{
+    id, kind: moving ? "move" : "copy", status: report.status, phase: "finalizing", counts: report.counts,
+    capabilities: { canPause: false, canCancel: false },
+    work: { rootsTotal: total, rootsCompleted: report.counts.moved + report.counts.copied, filesCompleted: 0, bytesCompleted: 0 },
+  }] });
+  return report;
+}
 
 (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -65,11 +86,20 @@ const preview = { registerSource: () => noop, onPress: () => false, open: noop }
     if (command === "remote_list") {
       const pane = args.profileId as Pane;
       reads[pane]++;
-      return { path: `/${pane}`, sessionId: args.sessionId, omittedEntries: 0,
-        entries: ["alpha.txt", "beta.txt", "folder"].map(name => ({ name, path: `/${pane}/${name}`,
-          isDir: name === "folder", isSymlink: false, size: 10, modified: 1 })) };
+      const path = args.path === "/archive" ? "/archive" : `/${pane}`;
+      const names = includeLink ? ["alpha.txt", "beta.txt", "folder", "link"] : ["alpha.txt", "beta.txt", "folder"];
+      return { path, sessionId: args.sessionId, omittedEntries: 0,
+        entries: names.map(name => ({ name, path: `${path}/${name}`,
+          isDir: name === "folder", isSymlink: name === "link", size: 10, modified: 1 })) };
     }
+    if (command === "remote_link_target") return { kind: "file", path: "/original" };
     if (command === "remote_resolve_target" && args.path === "/alias") return { kind: "directory", path: "/archive" };
+    if (command === "remote_resolve_target" && args.path === "/hidden-alias") return { kind: "directory", path: "/unlisted" };
+    if (command === "inspect_overwrite_targets") return {};
+    if (command === "transfer_entries") {
+      localDrops.push({ paths: args.paths, mode: args.options.mode, stage: args.dropStage });
+      return { status: "completed", published: true, copied: 0, moved: 1, skipped: 0, failures: [], movedEntries: [] };
+    }
     if (command === "set_remote_clipboard") {
       if (args.expectedSequence !== undefined && args.expectedSequence !== sequence) return 0;
       clipboard.push(String(args.text)); localCut = []; sequence++;
@@ -89,17 +119,13 @@ const preview = { registerSource: () => noop, onPress: () => false, open: noop }
         sequence++;
         localCut = ["C:\\newer-selection"];
       }
-      return { items: args.request.entries.map((_: unknown, index: number) => ({ index, result: { path: "/moved", completion: "confirmed" }, error: null })), cancelled: false };
+      return finishTransfer(args.transferId, args.request.entries.length, true);
     }
     if (command === "remote_transfer_batch") {
       if (args.dropStage === 33) throw new Error("Upload rejected before claiming the attachment");
       transfers.push({ command, args });
       if (args.dropStage === 31) await new Promise<void>(resolve => { finishUpload = resolve; });
-      return { items: args.items.map((_: unknown, index: number) => {
-        if (skipLast && index === args.items.length - 1) return { index, result: null, skipped: true };
-        return { index, result: { path: "/copied", completion: warnedMoves[index] ?? "confirmed",
-          warning: warnedMoves[index] ? "Temporary cleanup needs attention" : null }, error: null, skipped: false };
-      }), cancelled: false };
+      return finishTransfer(args.transferId, args.items.length, args.moving);
     }
     throw new Error(`Unexpected fixture command: ${command}`);
   },
@@ -109,26 +135,28 @@ useRemoteHosts.setState({
   profiles: ["main", "bottom"].map(id => ({ id, name: id, destination: `${id}.example`, startPath: "" })),
   connections: { main: { status: "connected", sessionId: 1, epoch: 1, path: "/main" }, bottom: { status: "connected", sessionId: 2, epoch: 1, path: "/bottom" } },
 });
+const tabIds = { main: openRemoteTab("main", displayedPath("main"), "main"), bottom: openRemoteTab("bottom", "/bottom", "bottom") };
 useBottomPaneStore.setState({ open: true, active: false });
 useSettingsStore.setState({ showParentEntry: false, remoteThumbnails: false, remoteVideoThumbnails: false });
 
-function PaneView({ pane }: { pane: Pane }) {
-  return <RemoteFolderView pane={pane} tabId={`${pane}-tab`} path={displayedPath(pane)} hostId={pane} search=""
+function PaneView({ pane, sharedHost = false }: { pane: Pane; sharedHost?: boolean }) {
+  return <RemoteFolderView pane={pane} tabId={tabIds[pane]} path={sharedHost ? "/archive" : displayedPath(pane)} hostId={sharedHost ? "main" : pane} search=""
     sort={{ key: "name", dir: "asc" }} viewMode="list" preview={preview} canBack={false} canForward={false}
     onBack={noop} onForward={noop} onNavigate={noop} onOpenTab={noop} onSort={noop} />;
 }
 
-function Crumbs({ pane }: { pane: Pane }) {
+function Crumbs({ pane, sharedHost = false }: { pane: Pane; sharedHost?: boolean }) {
   const target = useRemoteDrag(state => state.remoteTarget?.kind === "remote-crumb" && state.remoteTarget.pane === pane
     ? state.remoteTarget.path : null);
-  return <PathCrumbsBar pane={pane} remoteHost={pane} remoteProfileId={pane} dropTargetPath={target}
-    path={displayedPath(pane)} onNavigate={noop} />;
+  const host = sharedHost ? "main" : pane;
+  return <PathCrumbsBar pane={pane} remoteHost={host} remoteProfileId={host} dropTargetPath={target}
+    path={sharedHost ? "/archive" : displayedPath(pane)} onNavigate={noop} />;
 }
 
 function DragDriver() {
-  const entries = useMemo(() => new Map([["/main/alpha.txt", {
-    name: "alpha.txt", path: "/main/alpha.txt", isDir: false, isSymlink: false, size: 10, modified: 1,
-  }]]), []);
+  const entries = useMemo(() => new Map(["alpha.txt", "link"].map(name => [`/main/${name}`, {
+    name, path: `/main/${name}`, isDir: false, isSymlink: name === "link", size: 10, modified: 1,
+  }])), []);
   const start = useRemoteEntryDrag("main", "main", 1, "/main", entries);
   useEffect(() => {
     (window as any).startFixtureDrag = (paths = ["/main/alpha.txt"]) => start(paths, undefined,
@@ -141,6 +169,7 @@ function DragDriver() {
 function Fixture() {
   const preflights = useTransferStore(state => state.localJobs);
   const [fullWidth, setFullWidth] = useState(false);
+  const [sharedHost, setSharedHost] = useState(false);
   const drop = useFileDrop({ beginFileActivity: () => noop, currentPath: "", enabled: true, enableTabDropParentFolder: true, enableTabDropSubfolders: true });
   const crumbs = <Crumbs pane="main" />;
   return <div data-layout={fullWidth ? "full" : "default"}>
@@ -152,13 +181,14 @@ function Fixture() {
     <main data-file-pane="main" data-pane-path="" data-remote-pane="true" onFocusCapture={() => setBottomPaneActive(false)}><PaneView pane="main" /></main>
     <section className="bottom-pane" onFocusCapture={() => setBottomPaneActive(true)}>
       <input id="bottom-input" aria-label="Bottom path" />
-      <Crumbs pane="bottom" />
-      <div data-file-pane="bottom" data-pane-path="" data-remote-pane="true"><PaneView pane="bottom" /></div>
+      <Crumbs pane="bottom" sharedHost={sharedHost} />
+      <div data-file-pane="bottom" data-pane-path="" data-remote-pane="true"><PaneView pane="bottom" sharedHost={sharedHost} /></div>
     </section>
     <button id="outside">Outside pane</button>
     <button id="sidebar-place" data-is-dir="true" data-path={"C:\\Downloads"}
       data-drop-target={drop.dropTargetPath === "C:\\Downloads" ? "true" : "false"}>Downloads</button>
     <button id="toggle-layout" onClick={() => setFullWidth(value => !value)}>Change layout</button>
+    <button id="toggle-host" onClick={() => setSharedHost(value => !value)}>Switch destination host</button>
     <DragDriver />
     <RemoteDragPreview />
     <DropTargetSubmenu open={!!drop.tabDropSubmenu.hostTabId} anchorElement={document.getElementById("fixture-drop-tab")}
@@ -194,6 +224,7 @@ function crumb(pane: Pane) {
 const selected = (pane: Pane) => useRemoteStatus.getState()[pane]?.selectionLabel ?? "";
 
 function point(element: Element) {
+  element.scrollIntoView({ block: "nearest", inline: "nearest" });
   const box = element.getBoundingClientRect();
   check(box.width && box.height, "Drop target is not visible");
   return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -209,6 +240,100 @@ function crumbTarget(pane: Pane, path: string) {
   const target = document.querySelector<HTMLButtonElement>(`[data-breadcrumb-pane="${pane}"] .crumb[data-remote-crumb-path="${path}"]`);
   check(target, `Missing ${pane} drop breadcrumb ${path}`);
   return target;
+}
+
+async function exercisePaneTransfers() {
+  const settings = useSettingsStore.getState();
+  const panes = ["main", "bottom"] as const;
+  const files = (pane: Pane) => document.querySelector<HTMLElement>(`[data-file-pane="${pane}"] .remote-entries`)!;
+  const openMenu = () => document.querySelector<HTMLElement>('.context-menu[data-open="true"]');
+  const action = (label: string) => Array.from(openMenu()!.querySelectorAll<HTMLButtonElement>("button:enabled"))
+    .find(button => button.querySelector(".context-label")?.textContent === label + " to other pane");
+  const keys = { ctrlKey: true, shiftKey: true };
+  const openOn = async (pane: Pane, path: string) => {
+    const row = files(pane).querySelector<HTMLElement>(`[data-remote-path="${path}"]`);
+    check(row, `${pane} is missing ${path}`);
+    row.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 2 }));
+    await waitFor(openMenu, "Missing remote context menu");
+  };
+  const dismiss = async () => {
+    document.getElementById("outside")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await waitFor(() => !openMenu(), "Context menu stayed open");
+  };
+  includeLink = true;
+  useSettingsStore.setState({ showParentEntry: true, menuPaneTransfers: true,
+    keybinds: { ...settings.keybinds, copyToOtherPane: "Control+Shift+y", moveToOtherPane: "Control+Shift+h" } });
+  for (const pane of panes) {
+    press(crumb(pane), "F5");
+    await waitFor(() => files(pane).querySelector('[data-remote-symlink="true"]'), "Missing link in fixture listing");
+  }
+  for (const pane of panes) {
+    const dest = pane === "main" ? "bottom" : "main";
+    const list = files(pane);
+    list.focus(); press(list, "Home");
+    await waitFor(() => list.querySelector('[data-index="0"][aria-selected="true"]'), "Home did not select parent");
+    press(list, "ArrowDown", { shiftKey: true });
+    await waitFor(() => list.querySelectorAll('[aria-selected="true"]').length === 2, "Range did not include parent");
+    const item = list.querySelector<HTMLElement>('[data-index="1"]')!.dataset.remotePath!;
+    await openOn(pane, item);
+    check(action("Copy") && action("Move"), "File pane commands missing");
+    let before = transfers.length;
+    action("Copy")!.click();
+    await waitFor(() => transfers.length === before + 1, "Menu copy did not reach dispatcher");
+    const copy = transfers[before].args;
+    check(!copy.moving && copy.profileId === pane && copy.items.length === 1 &&
+      copy.items[0].request.remotePath === item && copy.items[0].request.destProfile === dest, "Menu copied the parent or used the wrong host");
+
+    useSettingsStore.setState({ menuPaneTransfers: false });
+    await openOn(pane, item);
+    check(!action("Copy") && !action("Move"), "Hidden pane menu commands were offered");
+    await dismiss();
+    before = transfers.length;
+    press(crumb(pane), "y", keys);
+    await waitFor(() => transfers.length === before + 1, "Hiding the pane menu disabled its copy shortcut");
+    check(transfers[before].args.items.length === 1 && transfers[before].args.items[0].request.remotePath === item &&
+      !transfers[before].args.moving, "Copy shortcut did not preserve the menu selection");
+    before = transfers.length;
+    press(crumb(pane), "h", keys);
+    await waitFor(() => transfers.length === before + 1, "Hiding the pane menu disabled its move shortcut");
+    const move = transfers[before].args;
+    check(move.moving && move.profileId === pane && move.items.length === 1 &&
+      move.items[0].request.remotePath === item && move.items[0].request.destProfile === dest, "Shortcut used a different selection or host");
+    useSettingsStore.setState({ menuPaneTransfers: true });
+
+    await openOn(pane, `/${pane}/link`);
+    check(!action("Copy") && !action("Move"), "Menu offered a cross-host link transfer");
+    await dismiss();
+    before = transfers.length;
+    press(crumb(pane), "h", keys); press(crumb(pane), "y", keys);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    check(transfers.length === before, "Shortcut submitted a cross-host link");
+  }
+
+  // Switch the bottom pane to a different folder on the main pane's connection.
+  document.getElementById("toggle-host")!.click();
+  await waitFor(() => files("bottom")?.querySelector('[data-remote-path="/archive/link"]'), "Second folder did not open on the same session");
+  for (const pane of panes) {
+    const from = pane === "main" ? "/main" : "/archive", to = pane === "main" ? "/archive" : "/main";
+    await openOn(pane, from + "/link");
+    check(!action("Copy") && action("Move"), "Same-session link must offer only a move");
+    const before = transfers.length;
+    if (pane === "main") action("Move")!.click();
+    else { await dismiss(); press(crumb(pane), "h", keys); }
+    await waitFor(() => transfers.length === before + 1, "Same-session link did not move");
+    const { command, args } = transfers[before];
+    check(command === "remote_transfer_file" && args.request.kind === "rename" && args.request.parent === from &&
+      args.request.destination === to && args.request.entries[0].isSymlink, "Same-session link bypassed rename");
+  }
+  includeLink = false;
+  document.getElementById("toggle-host")!.click();
+  await waitFor(() => getPaneDirectory("bottom")?.path === "/bottom", "Cross-host destination was not restored");
+  useSettingsStore.setState({ showParentEntry: settings.showParentEntry, menuPaneTransfers: settings.menuPaneTransfers, keybinds: settings.keybinds });
+  for (const pane of panes) {
+    press(crumb(pane), "F5");
+    await waitFor(() => !files(pane).querySelector('[data-remote-symlink="true"]'), "Link stayed after restoring listing");
+    press(crumb(pane), "Escape");
+  }
 }
 
 async function exerciseDrops(layout: string) {
@@ -273,11 +398,25 @@ async function exerciseDrops(layout: string) {
   check(useRemoteDrag.getState().preview?.action === "unavailable", `${layout}: Alt advertised an unsupported action`);
   dragPointer("pointerup", point(root), { altKey: true });
 
+  for (const pane of ["main", "bottom"] as const) {
+    const at = point(crumbTarget(pane, "/"));
+    const before = transfers.length;
+    (window as any).startFixtureDrag(["/main/link"]);
+    dragPointer("pointermove", at);
+    check(useRemoteDrag.getState().preview?.action === (pane === "main" ? "move" : "unavailable"),
+      "Drag preview disagreed with link capabilities");
+    dragPointer("pointerup", at);
+    if (pane === "main") {
+      await waitFor(() => transfers.length === before + 1, "Link drop did not reach same-session rename");
+      check(transfers[before].args.request.entries[0].isSymlink, "Link drop lost its identity");
+    } else check(transfers.length === before, "Cross-host link drop submitted work");
+  }
+
   const folder = document.querySelector('[data-file-pane="main"] [data-remote-path="/main/folder"]');
   check(folder, `${layout}: remote folder row missing`);
   startDrag();
   dragPointer("pointermove", point(folder));
-  check(useRemoteDrag.getState().remoteTarget?.kind === "remote-entry", `${layout}: folder row did not accept the drag`);
+  check(useRemoteDrag.getState().remoteTarget?.kind === "remote-entry", `${layout}: folder row did not accept the drag (${useRemoteDrag.getState().target?.kind})`);
   const folderCount = transfers.length;
   dragPointer("pointerup", point(folder));
   await waitFor(() => transfers.length === folderCount + 1, `${layout}: folder move was not submitted`);
@@ -296,6 +435,17 @@ async function exerciseDrops(layout: string) {
 
   await waitFor(() => listeners.has("stratum-file-drag"), `${layout}: native drop listener missing`);
   const listener = callbacks.get(listeners.get("stratum-file-drag")!)!;
+  const localPoint = point(sidebar);
+  const localPosition = { x: localPoint.x * devicePixelRatio, y: localPoint.y * devicePixelRatio };
+  const beforeLocal = localDrops.length;
+  listener({ payload: { type: "drop", paths: ["C:\\Downloads\\stay.txt", "C:\\Elsewhere\\selected.txt"], mode: "move", stage: null, position: localPosition } });
+  await waitFor(() => localDrops.length === beforeLocal + 1, "An explicit local drop failed to move eligible roots");
+  check(localDrops[beforeLocal].mode === "move" && localDrops[beforeLocal].paths.join() === "C:\\Elsewhere\\selected.txt", "Local mixed-selection drop submitted its same-parent file");
+  const mixedDrives = ["C:\\Elsewhere\\first.txt", "D:\\Elsewhere\\second.txt"];
+  listener({ payload: { type: "drop", paths: mixedDrives, mode: "auto", stage: null, position: localPosition } });
+  await waitFor(() => localDrops.length === beforeLocal + 2, "A mixed-drive drop did not reach the local queue");
+  const mixed = localDrops[beforeLocal + 1];
+  check(mixed.mode === "auto" && mixed.paths.join() === mixedDrives.join(), "A mixed-drive drop lost its per-drive behavior");
   for (const pane of ["main", "bottom"] as const) {
     const target = crumbTarget(pane, "/");
     const at = point(target);
@@ -324,6 +474,26 @@ async function exerciseAliasAndPendingDrop() {
   check(transfers[before].args.request.destination === "/archive", "Move used the displayed alias");
 
   const listener = callbacks.get(listeners.get("stratum-file-drag")!)!;
+  const tab = document.createElement("button");
+  Object.assign(tab.dataset, { dropKind: "remote-tab", dropProfile: "main", dropPath: displayedPath("main"), dropId: tabIds.main });
+  tab.style.cssText = "position:fixed;top:2px;right:120px;width:80px;height:25px";
+  document.body.append(tab);
+  const tabPoint = point(tab);
+  const tabPosition = { x: tabPoint.x * devicePixelRatio, y: tabPoint.y * devicePixelRatio };
+  startDrag();
+  dragPointer("pointermove", tabPoint);
+  check(useRemoteDrag.getState().preview?.action === "unavailable", "Displayed alias advertised a move back into the source folder");
+  dragPointer("pointerup", tabPoint);
+  for (const [id, displayed, canonical] of [[tabIds.main, displayedPath("main"), "/main"],
+    [openRemoteTab("main", "/hidden-alias", "main"), "/hidden-alias", "/unlisted"]]) {
+    Object.assign(tab.dataset, { dropPath: displayed, dropId: id });
+    const n = transfers.length;
+    listener({ payload: { type: "drop", paths: ["C:\\Temp\\local.txt"], mode: "copy", stage: null, position: tabPosition } });
+    await waitFor(() => transfers.length === n + 1, "Tab upload did not dispatch");
+    check(transfers[n].args.items[0].request.remoteFolder === canonical, "Tab upload used a different folder's identity");
+  }
+  tab.remove();
+  const pendingIndex = transfers.length;
   const at = point(alias);
   const position = { x: at.x * devicePixelRatio, y: at.y * devicePixelRatio };
   const receive = (pendingDrop: number) => listener({ payload: { type: "receiving", pendingDrop, position } });
@@ -335,10 +505,10 @@ async function exerciseAliasAndPendingDrop() {
   original.refresh();
   await waitFor(() => getPaneDirectory("main")?.kind === "remote" && getPaneDirectory("main") !== original, "Listing did not refresh");
   finish(1);
-  await waitFor(() => transfers.length === before + 2, "Refresh lost the pending drop");
-  check(transfers[before + 1].args.items[0].request.remoteFolder === "/archive", "Upload lost its resolved destination");
+  await waitFor(() => transfers.length === pendingIndex + 1, "Refresh lost the pending drop");
+  check(transfers[pendingIndex].args.items[0].request.remoteFolder === "/archive", "Upload lost its resolved destination");
 
-  check(transfers[before + 1].args.dropStage === 31 && !transfers[before + 1].args.moving, "Attachment upload did not claim its stage for copying");
+  check(transfers[pendingIndex].args.dropStage === 31 && !transfers[pendingIndex].args.moving, "Attachment upload did not claim its stage for copying");
   check(!releasedDropStages.includes(31), "Temporary files were released during upload");
   finishUpload!();
   await waitFor(() => releasedDropStages.includes(31), "Temporary files were not released after upload");
@@ -346,7 +516,7 @@ async function exerciseAliasAndPendingDrop() {
   await waitFor(() => alias.dataset.remoteCrumbPath === "/archive", "Alias did not resolve after refresh");
   receive(3);
   finish(3);
-  await waitFor(() => usePromptStore.getState().prompt?.title === "Copy completed with issues", "Rejected upload did not report the error");
+  await waitFor(() => usePromptStore.getState().prompt?.title === "Copy failed", "Rejected upload did not report the error");
   await waitFor(() => releasedDropStages.includes(33), "An open error notice held the temporary file");
   const failure = usePromptStore.getState().prompt!;
   usePromptStore.getState().hidePrompt(failure);
@@ -359,16 +529,16 @@ async function exerciseAliasAndPendingDrop() {
   }, "Destination did not reconnect");
   finish(2);
   await waitFor(() => usePromptStore.getState().prompt?.title === "Drop failed", "Changed session did not report a failed drop");
-  check(transfers.length === before + 2, "Drop was sent to a replacement session");
+  check(transfers.length === pendingIndex + 1, "Drop was sent to a replacement session");
   await waitFor(() => releasedDropStages.includes(32), "Rejected attachment drop leaked its stage");
   usePromptStore.getState().hidePrompt();
 }
 
 async function exerciseCutPaste() {
-  async function acknowledgeMoveWarning() {
-    await waitFor(() => usePromptStore.getState().prompt?.title === "Move needs attention", "Move warning was lost");
+  async function acknowledgeMoveWarning(title = "Move needs attention", detail = "Temporary cleanup") {
+    await waitFor(() => usePromptStore.getState().prompt?.title === title, "Move warning was lost");
     const warning = usePromptStore.getState().prompt!;
-    check(String(warning.content).includes("Temporary cleanup"), "Missing cleanup details");
+    check(String(warning.content).includes(detail), "Missing cleanup details");
     usePromptStore.getState().hidePrompt(warning);
     warning.onConfirm?.();
   }
@@ -377,35 +547,58 @@ async function exerciseCutPaste() {
   await waitFor(() => selected("main").startsWith("3 selected"), "No range to cut");
   press(src, "x", { ctrlKey: true });
   await waitFor(() => useClipboardStore.getState().remote?.mode === "move", "Ctrl+X did not cut remote entries");
-  skipLast = true;
-  warnedMoves = ["confirmed", "incomplete"];
+  nextReport = { status: "failed", error: null, counts: { copied: 0, moved: 1, failed: 1, skipped: 1 },
+    items: [published(0, "moved", "Temporary cleanup needs attention"), published(1, "failed", "Original retained"),
+      { index: 2, outcome: "skipped", result: null, error: null }] };
   const downloading = pasteRemoteClipboardToLocal("C:\\Downloads");
-  await acknowledgeMoveWarning();
+  await waitFor(() => useClipboardStore.getState().remote?.entries.length === 2, "Open failure notice blocked remote Cut reconciliation");
   await downloading;
+  await acknowledgeMoveWarning("Move failed", "Original retained");
   check(transfers.at(-1)?.args.moving && transfers.at(-1)?.args.items[0].request.kind === "download", "Cut download became a copy");
   const { items, transferId } = transfers.at(-1)!.args;
-  const work = useTransferStore.getState().jobMetadata[transferId];
-  check(work?.moved === 1 && work.copied === 1 && work.skipped === 1, "Work miscounted moves with cleanup warnings");
+  const work = useTransferStore.getState().backendJobs.find(job => job.id === transferId);
+  check(work?.status === "failed" && work.moved === 1 && work.copied === 0 && work.failures === 1 && work.skipped === 1,
+    "Work miscounted moves with cleanup warnings");
   const remaining = useClipboardStore.getState().remote?.entries.map(entry => entry.path);
   check(remaining?.join() === items.slice(1).map((item: any) => item.request.remotePath).join(), "Cut clipboard lost retained sources or kept a completed move");
-  skipLast = false;
-  warnedMoves = [];
+  nextReport = { status: "cancelled", error: null, counts: { copied: 0, moved: 0, failed: 0, skipped: 0 },
+    items: [published(0, "cancelled", "Original restored after cancellation"),
+      { index: 1, outcome: "notStarted", result: null, error: null }] };
+  const cancelling = pasteIntoRemote({ profileId: "bottom", sessionId: 2, path: "/bottom" });
+  await acknowledgeMoveWarning("Move cancelled", "Original restored");
+  await cancelling;
+  const cancelled = useTransferStore.getState().backendJobs.find(job => job.id === transfers.at(-1)!.args.transferId);
+  check(cancelled?.status === "cancelled" && cancelled.copied === 0 && cancelled.moved === 0 && cancelled.failures === 0,
+    "A destination published before cancellation was counted as a completed transfer");
+  check(useClipboardStore.getState().remote?.entries.map(entry => entry.path).join() === remaining?.join(),
+    "Cancelled and unstarted items left the Cut clipboard");
   press(crumb("bottom"), "v", { ctrlKey: true });
   await waitFor(() => !useClipboardStore.getState().remote, "Completed remote cut was not consumed");
   check(transfers.at(-1)?.args.moving && transfers.at(-1)?.args.items[0].request.destProfile === "bottom", "Cross-host paste missed its destination");
   check(transfers.at(-1)?.args.items.map((item: any) => item.request.remotePath).join() === remaining?.join(), "Second paste resubmitted a completed move");
   localCut = ["C:\\Temp\\one", "C:\\Temp\\two"];
   sequence++;
-  skipLast = true;
-  warnedMoves = ["confirmed"];
+  nextReport = { status: "completed", error: null, counts: { copied: 0, moved: 1, failed: 0, skipped: 1 },
+    items: [published(0, "moved", "Temporary cleanup needs attention"),
+      { index: 1, outcome: "skipped", result: null, error: null }] };
   press(crumb("bottom"), "v", { ctrlKey: true });
+  await waitFor(() => localCut.length === 1, "Open cleanup warning blocked local Cut reconciliation");
   await acknowledgeMoveWarning();
-  await waitFor(() => localCut.length === 1, "Local cut was not reconciled");
   check(localCut[0].endsWith("two") && transfers.at(-1)?.args.moving && transfers.at(-1)?.args.items[0].request.kind === "upload", "Wrong source consumed on partial upload");
-  skipLast = false;
-  warnedMoves = [];
   press(crumb("main"), "x", { ctrlKey: true });
   await waitFor(() => useClipboardStore.getState().remote?.mode === "move", "Could not cut again");
+  const sources = useClipboardStore.getState().remote!.entries;
+  nextReport = { status: "failed", error: null, counts: { copied: 0, moved: 0, failed: sources.length, skipped: 0 },
+    items: sources.map((_, index) => ({ index, outcome: "failed", result: null, error: "Destination exists" })) };
+  await pasteIntoRemote({ profileId: "main", sessionId: 1, path: "/archive" });
+  await acknowledgeMoveWarning("Move failed", "Destination exists");
+  nextReport = { status: "cancelled", error: null, counts: { copied: 0, moved: 1, failed: 0, skipped: 0 },
+    items: [published(0, "moved"), ...sources.slice(1).map((_, i) => ({
+      index: i + 1, outcome: "notStarted" as const, result: null, error: null,
+    }))] };
+  await pasteIntoRemote({ profileId: "main", sessionId: 1, path: "/archive" });
+  check(useClipboardStore.getState().remote?.entries.map(entry => entry.path).join() === sources.slice(1).map(entry => entry.path).join(),
+    "Same-session cancellation kept a confirmed move or consumed an unstarted item");
   const writes = clipboard.length;
   replaceClipboardDuringMove = true;
   await pasteIntoRemote({ profileId: "main", sessionId: 1, path: "/archive" });
@@ -543,7 +736,7 @@ async function run() {
   await waitFor(() => useRemoteStatus.getState().main?.countLabel && useRemoteStatus.getState().bottom?.countLabel,
     "Remote listings did not load");
   for (const pane of ["main", "bottom"] as const) {
-    queueRemoteGalleryReveal({ tabId: `${pane}-tab`, hostId: pane, tabPath: displayedPath(pane), path: `/${pane}/beta.txt` });
+    queueRemoteGalleryReveal({ tabId: tabIds[pane], hostId: pane, tabPath: displayedPath(pane), path: `/${pane}/beta.txt` });
     await waitFor(() => !useGalleryReveal.getState().remote, `${pane}: remote gallery reveal did not finish`);
     await waitFor(() => document.querySelector(`[data-file-pane="${pane}"] [data-remote-path="/${pane}/beta.txt"][aria-selected="true"]`),
       `${pane}: remote gallery reveal did not select the requested file`);
@@ -552,6 +745,7 @@ async function run() {
   }
   for (const layout of ["default", "full"]) {
     for (const pane of ["main", "bottom"] as const) await exercise(pane, layout);
+    await exercisePaneTransfers();
     await exerciseDrops(layout);
     if (layout === "default") {
       document.getElementById("toggle-layout")!.click();

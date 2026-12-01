@@ -54,9 +54,7 @@ pub(super) fn operation(event: &OperationEvent) -> Value {
             ItemChange::Deleted { source, method } => json!({"source":location(source),
                 "method":match method { DeleteMethod::Permanent => "permanent", DeleteMethod::RecycleBin => "recycleBin" }}),
         },
-        EventDetails::Transfer { counts, .. } => json!({"counts":{
-            "copied":counts.copied, "moved":counts.moved, "skipped":counts.skipped, "failed":counts.failed
-        }}),
+        EventDetails::Transfer { counts, .. } => json!({"counts": counts}),
     };
     json!({"version":1, "eventId":event.id.to_string(), "operationId":event.operation_id,
         "timestampMs":millis(event.timestamp), "type":event.name(),

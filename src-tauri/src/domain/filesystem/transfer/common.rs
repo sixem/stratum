@@ -69,7 +69,7 @@ pub(crate) struct PathInspection {
 #[derive(Default)]
 pub(crate) struct CopyExecution {
     pub copied_root: bool,
-    pub skipped: usize,
+    pub skipped_any: bool,
 }
 
 #[derive(Default)]

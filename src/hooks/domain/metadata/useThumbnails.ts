@@ -133,7 +133,7 @@ export const useThumbnails = (
       const stop = await listen<ThumbnailEvent>("thumb_ready", (event) => {
         if (!active) return;
         const payload = event.payload;
-        if (!payload) return;
+        if (!payload || payload.scope.view === "indexed") return;
         // A raster job in flight also serves the other SVG theme.
         if (payload.key !== optionsKeyRef.current && (
           payload.key !== otherSvgThemeKeyRef.current ||

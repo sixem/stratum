@@ -6,9 +6,11 @@ import { remoteParent } from "@/lib/remotePaths";
 import { remoteDirectoryChanged } from "./remoteDirectoryChanges";
 import { usePromptStore } from "./promptStore";
 
+export type RecoveryAction = "retry" | "acknowledge";
 export type RecoveryDetail = {
   id: string; kind: "move" | "delete" | "destination"; host: string;
   original: string | null; sourceHost: string | null; location: string; state: string;
+  partialDeletionRisk: boolean; atOriginal: boolean; actions: RecoveryAction[];
 };
 export const useRecovery = create<{ details: RecoveryDetail[]; error: string }>(() => ({ details: [], error: "" }));
 let generation = 0;

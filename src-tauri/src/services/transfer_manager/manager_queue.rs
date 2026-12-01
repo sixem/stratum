@@ -485,6 +485,7 @@ impl TransferManagerHandle {
             let _ = request.control.cancel();
             let mut cancelled = request.snapshot.clone();
             cancelled.status = TransferJobStatus::Cancelled;
+            cancelled.counts = request.operation.unstarted_counts();
             cancelled.phase = TransferJobPhase::Finalizing;
             guard.push_completed_job(cancelled);
             (request, snapshot_from_state(&mut guard))
@@ -497,9 +498,11 @@ impl TransferManagerHandle {
             TransferJobStatus::Cancelled,
         );
         self.inner.queue_signal.notify_all();
-        let _ = request
-            .completion_tx
-            .send(Err(TRANSFER_CANCELLED_MESSAGE.to_string()));
+        let result = super::manager_events::unstarted_result(
+            &request.operation,
+            TRANSFER_CANCELLED_MESSAGE.into(),
+        );
+        let _ = request.completion_tx.send(result);
         drop(request);
         if let Ok(mut guard) = self.inner.state.lock() {
             guard.releasing_jobs -= 1;

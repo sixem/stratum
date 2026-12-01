@@ -4,25 +4,24 @@ import { isTransferCancelledError, getTransferErrorMessage } from "@/hooks/domai
 import { usePromptStore } from "@/modules/promptStore";
 import { useTransferStore } from "@/modules/transferStore";
 import { refreshRemoteTransferDirectory } from "@/modules/remoteTransferRefresh";
+import { readRemoteTransferReport, type RemoteTransferReport } from "@/modules/remoteTransferReport";
 import type { RemoteEntry } from "./remoteDirectory";
 
-export async function moveRemoteEntries(entries: RemoteEntry[], profileId: string, sessionId: number, parent: string, destination: string, transferId?: string) {
+export async function moveRemoteEntries(entries: readonly RemoteEntry[], profileId: string, sessionId: number, parent: string, destination: string, transferId?: string) {
   if (!entries.length) return [];
-  const registration = useTransferStore.getState().registerJob({ id: transferId, label: "Move remote items", items: entries.map(entry => entry.path) });
+  const paths = entries.map(entry => entry.path);
+  const registration = useTransferStore.getState().registerJob({ id: transferId, label: "Move remote items", items: paths });
   try {
-    const report = await invoke<{ items: { index: number; result: unknown | null; error: string | null }[]; cancelled: boolean }>("remote_transfer_file", { profileId, sessionId, transferId: registration.id,
+    const report = await invoke<RemoteTransferReport>("remote_transfer_file", { profileId, sessionId, transferId: registration.id,
       request: { kind: "rename", parent, destination, entries } });
-    const moved = report.items.filter(item => item.result).map(item => entries[item.index].path);
-    const failures = report.items.filter(item => item.error);
-    useTransferStore.getState().recordJobOutcome(registration.id, { moved: moved.length, failures: failures.length });
-    if (failures.length) usePromptStore.getState().showPrompt({ title: "Some items could not be moved",
-      content: failures.map(item => `${entries[item.index]?.name ?? "Item"}: ${item.error}`).join("\n"), confirmLabel: "OK", cancelLabel: null });
-    return moved;
+    const { movedPaths, notice } = readRemoteTransferReport(paths, report, "Move");
+    if (notice) usePromptStore.getState().showPrompt({ ...notice, confirmLabel: "OK", cancelLabel: null });
+    return movedPaths;
   } catch (error) {
-    if (transferId) useTransferStore.getState().failJob(transferId);
-    if (!isTransferCancelledError(error)) {
-      useTransferStore.getState().recordJobOutcome(registration.id, { failures: 1 });
-      usePromptStore.getState().showPrompt({ title: "Some items could not be moved",
+    const cancelled = isTransferCancelledError(error);
+    if (transferId) useTransferStore.getState().finishPreflight(transferId, cancelled ? "cancelled" : "failed");
+    if (!cancelled) {
+      usePromptStore.getState().showPrompt({ title: "Move failed",
         content: getTransferErrorMessage(error, "Could not move the selected items."), confirmLabel: "OK", cancelLabel: null });
     }
     return [];

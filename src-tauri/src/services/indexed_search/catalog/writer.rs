@@ -5,7 +5,6 @@
 // catalog in its previous coherent state.
 use std::{fs::Metadata, path::Path};
 
-#[cfg(windows)]
 use rusqlite::OptionalExtension;
 use rusqlite::{params, Connection};
 
@@ -153,41 +152,43 @@ impl IndexedCatalogWriter {
         paths::remove_exact_path_tree(&self.connection, path)
     }
 
-    #[cfg(windows)]
-    pub(in crate::services::indexed_search) fn adjust_saved_entry_count(
-        &self,
+    pub(in crate::services::indexed_search) fn finish_incremental(
+        self,
         drive: &str,
+        volume_id: &str,
         removed: usize,
-    ) -> Result<Option<usize>, String> {
-        self.connection
-            .query_row(
-                "UPDATE indexed_drive_catalog_state
-                 SET saved_entry_count = MAX(0, saved_entry_count + ?2 - ?3)
-                 WHERE drive_path = ?1 AND saved_entry_count IS NOT NULL
-                 RETURNING saved_entry_count",
-                params![drive, self.entries_written, removed],
-                |row| row.get(0),
-            )
+    ) -> Result<super::CatalogChange, String> {
+        let delta = self.entries_written as i64 - removed as i64;
+        // Validate the volume even for metadata-only writes, which leave the saved total alone.
+        let entry_count = if self.entries_written != 0 || removed != 0 {
+            self.connection.query_row(
+                "UPDATE indexed_drive_catalog_state SET saved_entry_count = MAX(0, saved_entry_count + ?3)
+                 WHERE drive_path = ?1 AND volume_id = ?2 RETURNING saved_entry_count",
+                params![drive, volume_id, delta], |row| row.get(0))
+        } else {
+            self.connection.query_row(
+                "SELECT NULL FROM indexed_drive_catalog_state WHERE drive_path = ?1 AND volume_id = ?2",
+                params![drive, volume_id], |row| row.get(0))
+        }
             .optional()
-            .map_err(|error| format!("Failed to adjust indexed-search entry count: {error}"))
+            .map_err(|error| format!("Failed to commit indexed-search count: {error}"))?
+            .ok_or("Indexed volume changed before commit.")?;
+        self.finish()?;
+        Ok(super::CatalogChange {
+            drive: drive.into(),
+            volume_id: volume_id.into(),
+            delta,
+            entry_count,
+        })
     }
 
-    // A false result requires rolling back this writer and rescanning the
+    // An ambiguous result requires rolling back this writer and rescanning the
     // volume. Some paths may already have been deleted in the transaction.
     pub(in crate::services::indexed_search) fn remove_path_trees(
         &mut self,
         paths: &[String],
-    ) -> Result<bool, String> {
-        paths::remove_path_trees(&self.connection, paths, None).map(|removed| removed.is_some())
-    }
-
-    pub(in crate::services::indexed_search) fn remove_watched_path_trees(
-        &mut self,
-        paths: &[String],
-        limit: usize,
-    ) -> Result<bool, String> {
-        self.remove_bounded_path_trees(paths, limit)
-            .map(|removed| removed.is_some())
+    ) -> Result<Option<usize>, String> {
+        paths::remove_path_trees(&self.connection, paths, None)
     }
 
     pub(in crate::services::indexed_search) fn remove_bounded_path_trees(
@@ -386,6 +387,10 @@ impl CatalogEntryRecord {
         size_bytes: Option<i64>,
     ) -> Option<Self> {
         let name = path.file_name()?.to_str()?;
+        #[cfg(windows)]
+        if !crate::platform::windows::file_names::plain_component(name) {
+            return None;
+        }
         if name.is_empty() {
             return None;
         }

@@ -1,39 +1,31 @@
 // Preserve each completed move when a later move fails or is cancelled.
-use super::{BatchItemResult, BatchResult, TransferResult};
+use super::{BatchItemResult, BatchResult, RootOutcome};
 
 pub(crate) fn collect_moves<T>(
     entries: &[T],
     mut checkpoint: impl FnMut() -> Result<(), String>,
-    mut move_one: impl FnMut(usize, &T) -> Result<TransferResult, String>,
+    mut move_one: impl FnMut(usize, &T) -> BatchItemResult,
 ) -> BatchResult {
     let mut items = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
-        if checkpoint().is_err() {
-            return BatchResult {
-                items,
-                cancelled: true,
-            };
+        if let Err(error) = checkpoint() {
+            return BatchResult::finish(entries.len(), items, Some(error));
         }
-        let (result, error) = match move_one(index, entry) {
-            Ok(result) => (Some(result), None),
-            Err(error) => (None, Some(error)),
-        };
-        items.push(BatchItemResult {
-            index,
-            result,
-            error,
-            skipped: false,
-        });
+        let item = move_one(index, entry);
+        let cancelled = item.outcome == RootOutcome::Cancelled;
+        items.push(item);
+        if cancelled {
+            break;
+        }
     }
-    BatchResult {
-        items,
-        cancelled: false,
-    }
+    BatchResult::finish(entries.len(), items, None)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::TransferResult;
     use super::*;
+    use crate::services::operation_events::TransferOutcome;
 
     #[test]
     fn failures_and_cancellation_keep_the_results_of_completed_moves() {
@@ -48,23 +40,28 @@ mod tests {
                     Ok(())
                 }
             },
-            |_, entry| {
+            |index, entry| {
                 if *entry == "conflict" {
-                    return Err("Destination exists".into());
+                    return BatchItemResult::settled(index, true, Err("Destination exists".into()));
                 }
-                Ok(TransferResult {
-                    completion: crate::services::remotes::transfer::ItemCompletion::Confirmed(
-                        crate::services::operation_events::EntryKind::File,
-                    ),
-                    path: entry.to_string(),
-                    backup: None,
-                    warning: None,
-                    local_path: None,
-                })
+                BatchItemResult::settled(
+                    index,
+                    true,
+                    Ok(TransferResult {
+                        completion: crate::services::remotes::transfer::ItemCompletion::Confirmed(
+                            crate::services::operation_events::EntryKind::File,
+                        ),
+                        path: entry.to_string(),
+                        backup: None,
+                        warning: None,
+                        local_path: None,
+                    }),
+                )
             },
         );
-        assert!(report.cancelled);
-        assert_eq!(report.items.len(), 2);
+        assert_eq!(report.status, TransferOutcome::Cancelled);
+        assert_eq!(report.items.len(), 3);
+        assert_eq!(report.items[2].outcome, RootOutcome::NotStarted);
         assert_eq!(report.items[0].result.as_ref().unwrap().path, "first");
         assert_eq!(report.items[1].error.as_deref(), Some("Destination exists"));
     }
@@ -145,7 +142,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .unwrap()
             .unwrap();
-        assert!(!report.cancelled);
+        assert_eq!(report.status, TransferOutcome::Failed);
         assert!(report.items[0].result.is_some());
         assert!(report.items[1].error.is_some());
         observed.item(Some("move-partial"), EntryKind::File, moved("first"));
@@ -189,8 +186,9 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .unwrap()
             .unwrap();
-        assert!(report.cancelled);
-        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.status, TransferOutcome::Cancelled);
+        assert_eq!(report.items.len(), 2);
+        assert_eq!(report.items[1].outcome, RootOutcome::NotStarted);
         observed.terminal(
             "move-cancel",
             TransferOutcome::Cancelled,

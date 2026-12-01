@@ -6,6 +6,7 @@ import { toMessage } from "@/lib/fsUtils";
 type OverwriteNotice = {
   id: string;
   destination: string;
+  conversionOutput?: string;
   previous: string | null;
   incoming: string | null;
   message: string;

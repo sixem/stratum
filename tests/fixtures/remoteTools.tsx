@@ -9,6 +9,7 @@ import { openRemoteTab, updateRemoteTab } from "@/modules/remoteTabs";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { useSettingsStore } from "@/modules/settings.store";
+import type { RemoteTransferReport } from "@/modules/remoteTransferReport";
 import { toggleQuickMoveFavorite } from "@/modules/quickMoveStore";
 import "@/styles/app.scss";
 
@@ -53,7 +54,8 @@ async function run() {
     }
     if (command === "remote_transfer_batch" || command === "remote_transfer_file") {
       transfers.push({ command, args });
-      return { items: [{ index: 0, result: { path: "/moved", completion: "confirmed" } }], cancelled: false };
+      return { status: "completed", error: null, counts: { copied: 0, moved: 1, skipped: 0, failed: 0 },
+        items: [{ index: 0, outcome: "moved", result: { path: "/moved", backup: null, warning: null }, error: null }] } satisfies RemoteTransferReport;
     }
     return [];
   }, { shouldMockEvents: true });

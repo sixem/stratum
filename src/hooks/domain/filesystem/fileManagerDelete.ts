@@ -114,7 +114,6 @@ export const useFileManagerDelete = ({
     (label: string, items: string[]) => {
       const job = registerTransferJob({ label, items, kind: "delete" });
       const recordOutcome = (patch: {
-        moved?: number;
         skipped?: number;
         failures?: number;
       }) => {
@@ -173,7 +172,7 @@ export const useFileManagerDelete = ({
     async (paths: string[], destination: string): Promise<TransferReport> => {
       const managedJob = registerManagedDeleteJob("Delete", paths);
       try {
-        const report = await transferEntries(
+        return await transferEntries(
           paths,
           destination,
           {
@@ -182,17 +181,6 @@ export const useFileManagerDelete = ({
           },
           managedJob.jobId,
         );
-        managedJob.recordOutcome({
-          moved: report.moved,
-          skipped: report.skipped,
-          failures: report.failures.length,
-        });
-        return report;
-      } catch (error) {
-        if (!isManagedJobCancelledError(error)) {
-          managedJob.recordOutcome({ failures: 1 });
-        }
-        throw error;
       } finally {
         managedJob.finish();
       }

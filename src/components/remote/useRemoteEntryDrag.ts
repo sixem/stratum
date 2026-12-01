@@ -2,37 +2,38 @@
 import { useCallback, useEffect, useRef } from "react";
 import { getDropTargetFromPoint, type DropTarget } from "@/lib/dropTarget";
 import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
-import { copyRemoteFiles } from "@/modules/remoteTransfer";
+import { dispatchTransfer } from "@/modules/remoteTransfer";
+import { createTransferCheck } from "@/lib/transferCommand";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { usePromptStore } from "@/modules/promptStore";
 import type { LinkedPane } from "@/lib/paneLink";
 import { remoteParent, type RemoteEntry } from "./remoteDirectory";
-import { moveRemoteEntries } from "./remoteMove";
 import { useRemoteHosts } from "@/modules/remoteHosts";
-import { prepareRemoteTabDrop } from "@/modules/remoteTabDrop";
+import { captureRemoteTabDrop, prepareRemoteTabDrop } from "@/modules/remoteTabDrop";
 import type { EntryDragStart } from "@/types";
-import { remoteDragAction } from "./remoteDragFeedback";
-import { resolveRemoteDragTarget } from "./remoteDragPolicy";
+import { resolveRemoteDrop } from "./remoteDragPolicy";
 
 // Preserve target identity between pointer moves within the same destination.
 const sameTarget = (a: DropTarget | null, b: DropTarget | null) =>
   a === b || Boolean(a && b && a.kind === b.kind && a.pane === b.pane && a.tabId === b.tabId &&
     (a.kind === "tab-submenu" || b.kind === "tab-submenu" || a.path === b.path) && a.profileId === b.profileId && a.sessionId === b.sessionId && a.tabPath === b.tabPath);
 
-export function useRemoteEntryDrag(pane: LinkedPane, profileId: string, sessionId: number, remotePath: string, entryByPath: ReadonlyMap<string, RemoteEntry>) {
+export function useRemoteEntryDrag(pane: LinkedPane, profileId: string, sessionId: number, remotePath: string,
+  entryByPath: ReadonlyMap<string, RemoteEntry>, parentRowPath: string | null = remoteParent(remotePath)) {
   const release = useRef<() => void>(() => {});
   useEffect(() => () => release.current(), []);
   return useCallback((paths: string[], _folderPath?: string, start?: EntryDragStart) => {
     release.current();
     // Parent rows can be part of a range selection, but are not draggable entries.
-    const sourcePaths = paths.filter(path => path !== remoteParent(remotePath));
+    const sourcePaths = paths.filter(path => path !== parentRowPath);
     const entries = sourcePaths.flatMap(path => entryByPath.has(path) ? [entryByPath.get(path)!] : []);
     if (entries.length !== sourcePaths.length) {
       usePromptStore.getState().showPrompt({ title: "Drag unavailable", content: "The selection changed. Refresh and try again.", confirmLabel: "OK", cancelLabel: null });
       return;
     }
     if (!entries.length) return;
-    const source = { pane, profileId, sessionId, parent: remotePath, entries };
+    const source = { kind: "remote" as const, folder: { profileId, sessionId, path: remotePath }, entries };
+    const blocked = createTransferCheck(source);
     let target: DropTarget | null = null;
     let point = start ? { x: start.x, y: start.y } : { x: 0, y: 0 };
     const firstEntry = entries[0];
@@ -49,15 +50,21 @@ export function useRemoteEntryDrag(pane: LinkedPane, profileId: string, sessionI
     const update = (modifiers: { ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) => {
       const hit = getDropTargetFromPoint(point.x, point.y);
       const location = hit?.pane ? getPaneDirectory(hit.pane) : undefined;
-      const connection = useRemoteHosts.getState().connections[profileId];
-      const nextTarget = connection?.status === "connected" && connection.sessionId === sessionId
-        ? resolveRemoteDragTarget(hit, source, location, modifiers) : null;
+      const connections = useRemoteHosts.getState().connections;
+      const connection = connections[profileId];
+      const tabConnection = hit?.kind === "remote-tab" && hit.profileId ? connections[hit.profileId] : undefined;
+      const tab = hit?.kind === "remote-tab" && (hit.sessionId === undefined || hit.sessionId === tabConnection?.sessionId)
+        ? captureRemoteTabDrop(hit) : undefined;
+      const drop = connection?.status === "connected" && connection.sessionId === sessionId
+        ? resolveRemoteDrop(hit, pane, location, modifiers, blocked, tab)
+        : null;
+      const nextTarget = drop?.target ?? null;
       if (!sameTarget(target, nextTarget)) target = nextTarget;
-      const action = remoteDragAction(target, modifiers);
       const remote = target?.kind === "remote-pane" || target?.kind === "remote-entry" || target?.kind === "remote-crumb";
       useRemoteDrag.setState({ target, remoteTarget: remote ? target : null,
         preview: { name: firstEntry.name, isDir: firstEntry.isDir,
-          count: entries.length, ...point, action } });
+          count: entries.length, ...point, action: drop?.mode ?? "unavailable" } });
+      return drop;
     };
     const move = (event: PointerEvent) => {
       if (!(event.buttons & 1)) { clear(); return; }
@@ -66,47 +73,20 @@ export function useRemoteEntryDrag(pane: LinkedPane, profileId: string, sessionI
     };
     const up = (event: PointerEvent) => {
       point = { x: event.clientX, y: event.clientY };
-      update(event);
-      const chosen = target;
+      const drop = update(event);
       clear();
-      if (!chosen || chosen.kind === "tab-submenu") return;
-      if (chosen.kind === "tab" || chosen.kind === "tab-destination") {
-        void copyRemoteFiles(sourcePaths, { profileId, sessionId, path: remotePath }, chosen.path, "download", event.shiftKey, { sourceEntries: entryByPath });
-        return;
-      }
-      if (chosen.kind === "remote-tab") {
-        void (async () => {
-          try {
-            const dest = await prepareRemoteTabDrop(chosen, sourcePaths, !event.ctrlKey);
-            if (!dest) return;
-            if (dest.profileId === profileId && dest.sessionId === sessionId && !event.ctrlKey) {
-              await moveRemoteEntries(entries, profileId, sessionId, remotePath, dest.path, dest.transferId);
-            } else {
-              await copyRemoteFiles(sourcePaths, { profileId, sessionId, path: remotePath }, "", "download", !event.ctrlKey,
-                { remoteTarget: dest, sourceEntries: entryByPath, transferId: dest.transferId });
-            }
-          } catch (error) { usePromptStore.getState().showPrompt({ title: "Transfer failed", content: String(error), confirmLabel: "OK", cancelLabel: null }); }
-        })();
-        return;
-      }
-      if (chosen.kind === "entry" && !chosen.pane) {
-        void copyRemoteFiles(sourcePaths, { profileId, sessionId, path: remotePath }, chosen.path, "download", event.shiftKey, { sourceEntries: entryByPath });
-        return;
-      }
-      if (!chosen.pane) return;
-      const location = getPaneDirectory(chosen.pane);
-      if ((chosen.kind === "remote-pane" || chosen.kind === "remote-entry" || chosen.kind === "remote-crumb") && location?.kind === "remote") {
-        const destination = chosen.kind === "remote-pane" ? location.path : chosen.path;
-        if (location.profileId === profileId && location.sessionId === sessionId && !event.ctrlKey) {
-          void moveRemoteEntries(entries, profileId, sessionId, remotePath, destination);
+      if (!drop) return;
+      const submit = async () => {
+        if ("tab" in drop) {
+          const destination = await prepareRemoteTabDrop(drop.tab, sourcePaths, drop.mode === "move");
+          if (destination) await dispatchTransfer(source, destination, drop.mode, { transferId: destination.transferId });
         } else {
-          void copyRemoteFiles(sourcePaths, { profileId, sessionId, path: remotePath }, "", "download", !event.ctrlKey,
-            { remoteTarget: { ...location, path: destination }, sourceEntries: entryByPath });
+          await dispatchTransfer(source, drop.destination, drop.mode);
         }
-        return;
-      }
-      if (!location || location.kind !== "local") return;
-      void copyRemoteFiles(sourcePaths, { profileId, sessionId, path: remotePath }, chosen.path, "download", event.shiftKey, { sourceEntries: entryByPath });
+      };
+      void submit().catch(error => usePromptStore.getState().showPrompt({
+        title: "Transfer failed", content: String(error), confirmLabel: "OK", cancelLabel: null,
+      }));
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); clear(); }
@@ -120,5 +100,5 @@ export function useRemoteEntryDrag(pane: LinkedPane, profileId: string, sessionI
     window.addEventListener("keydown", key, true);
     window.addEventListener("keyup", key, true);
     if (start) update(start);
-  }, [pane, profileId, sessionId, remotePath, entryByPath]);
+  }, [pane, profileId, sessionId, remotePath, entryByPath, parentRowPath]);
 }

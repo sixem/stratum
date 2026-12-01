@@ -1,5 +1,6 @@
 // Derive destinations from this workspace's tab sessions. Only connected hosts are eligible.
 import { useMemo } from "react";
+import { remoteFolderKey } from "@/lib/placeLocation";
 import { useRemoteHosts, type RemoteConnection } from "./remoteHosts";
 import { useBottomSessionStore, useSessionStore } from "./sessionStore";
 
@@ -29,7 +30,7 @@ export function useRemoteQuickMoveFolders() {
       const connection = connections[profileId];
       const profile = hosts.get(profileId);
       if (!profile || connection?.status !== "connected" || connection.sessionId === undefined || !path.startsWith("/")) return;
-      const key = JSON.stringify([profileId, path]);
+      const key = remoteFolderKey(profileId, path);
       if (!folders.has(key)) folders.set(key, { path, profileId, epoch: connection.epoch, sessionId: connection.sessionId,
         host: profile.destination, hostName: profile.name });
     };

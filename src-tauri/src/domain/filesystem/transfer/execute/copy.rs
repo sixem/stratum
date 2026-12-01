@@ -126,7 +126,7 @@ pub(super) fn execute_copy_manifest_root(
 ) -> Result<CopyExecution, String> {
     let mut outcome = CopyExecution {
         copied_root: true,
-        skipped: 0,
+        skipped_any: false,
     };
     let mut remaining = root.entries.as_slice();
     while let Some((entry, rest)) = remaining.split_first() {
@@ -169,7 +169,7 @@ pub(super) fn execute_copy_manifest_root(
         remaining = next;
         if skip {
             on_skip();
-            outcome.skipped += 1;
+            outcome.skipped_any = true;
             if entry.source == root.source {
                 outcome.copied_root = false;
             }
@@ -239,6 +239,7 @@ pub(super) fn execute_copy_manifest_root(
                 &mut report.folder_backups,
             )
             .map_err(|err| err.to_string())?;
+        report.published = true;
         for (path, observed) in batch_outputs {
             if let Ok(version) = observed.published() {
                 decisions.published.insert(path.clone(), version);

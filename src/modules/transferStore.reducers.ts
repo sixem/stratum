@@ -11,7 +11,6 @@ export {
 export {
   recordJobOutcomeTransition,
   registerJobMetadataTransition,
-  updateJobLabelTransition,
 } from "./transferStore/metadataTransitions";
 export { applyProgressHintTransition } from "./transferStore/progressTransitions";
 export { applyQueueSnapshotTransition } from "./transferStore/snapshotTransitions";

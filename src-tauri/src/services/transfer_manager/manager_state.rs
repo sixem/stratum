@@ -7,8 +7,8 @@ use crate::domain::filesystem as fs;
 use crate::domain::filesystem::transfer::destination::TransferDestination;
 use crate::domain::filesystem::transfer::job_plan::{PlannedTransferJob, TransferProgressKind};
 use crate::domain::filesystem::transfer::types::{
-    TransferJobCapabilities, TransferJobKind, TransferJobPhase, TransferJobSnapshot,
-    TransferJobStatus, TransferQueueSnapshot, TransferWorkEstimate,
+    TransferCounts, TransferJobCapabilities, TransferJobKind, TransferJobPhase,
+    TransferJobSnapshot, TransferJobStatus, TransferQueueSnapshot, TransferWorkEstimate,
 };
 use crate::domain::media::conversion_jobs;
 use std::collections::VecDeque;
@@ -110,6 +110,21 @@ pub(super) enum TransferOperation {
 }
 
 impl TransferOperation {
+    // No root has run. Local drag preflight can already have user-approved skips.
+    pub(super) fn unstarted_counts(&self) -> Option<TransferCounts> {
+        let skipped = match self {
+            Self::Copy { .. } => 0,
+            Self::Transfer { options, .. } => options.as_ref().map_or(0, |o| o.skipped_by_prompt),
+            #[cfg(windows)]
+            Self::Remote(_) | Self::RemoteBatch(_) => 0,
+            _ => return None,
+        };
+        Some(TransferCounts {
+            skipped,
+            ..Default::default()
+        })
+    }
+
     pub(super) fn trash(paths: Vec<String>) -> Self {
         let identities = fs::capture_recycle_identities(&paths);
         Self::Trash { paths, identities }
@@ -117,8 +132,6 @@ impl TransferOperation {
 }
 
 pub(super) enum TransferOperationResult {
-    #[cfg(windows)]
-    Remote(crate::services::remotes::transfer::TransferResult),
     #[cfg(windows)]
     RemoteBatch(crate::services::remotes::transfer::BatchResult),
     Copy(fs::CopyReport),
@@ -131,9 +144,26 @@ pub(super) enum TransferOperationResult {
 pub(super) struct TransferOperationOutcome {
     pub(super) result: Result<TransferOperationResult, String>,
     pub(super) terminal_status: TransferJobStatus,
+    pub(super) counts: Option<TransferCounts>,
 }
 
 impl TransferOperationOutcome {
+    pub(super) fn new(
+        terminal_status: TransferJobStatus,
+        result: Result<TransferOperationResult, String>,
+    ) -> Self {
+        let counts = match &result {
+            #[cfg(windows)]
+            Ok(TransferOperationResult::RemoteBatch(report)) => Some(report.counts),
+            _ => None,
+        };
+        Self {
+            result,
+            terminal_status,
+            counts,
+        }
+    }
+
     pub(super) fn destination(&self) -> Option<TransferDestination> {
         if self.terminal_status != TransferJobStatus::Completed {
             return None;
@@ -142,15 +172,6 @@ impl TransferOperationOutcome {
             TransferOperationResult::Copy(report) => report.destination.target(),
             TransferOperationResult::Transfer(report) => report.destination.target(),
             TransferOperationResult::Conversion(report) => report.destination.target(),
-            #[cfg(windows)]
-            TransferOperationResult::Remote(result) => {
-                let path = result.local_path.as_ref()?;
-                let parent = path.parent().filter(|parent| parent.is_absolute())?;
-                Some(TransferDestination {
-                    folder_path: parent.to_owned(),
-                    entry_path: Some(path.clone()),
-                })
-            }
             #[cfg(windows)]
             TransferOperationResult::RemoteBatch(report) => {
                 let mut paths = report
@@ -380,6 +401,7 @@ pub(super) fn build_initial_snapshot(
         capabilities: descriptor.capabilities,
         current_path: None,
         destination: None,
+        counts: None,
         work: TransferWorkEstimate {
             roots_total,
             roots_completed: 0,
@@ -499,55 +521,46 @@ mod stage_tests {
     }
 
     #[test]
-    fn remote_download_exposes_only_a_local_destination() {
-        let path = std::env::temp_dir().join("download.txt");
-        let mut result = crate::services::remotes::transfer::TransferResult {
-            completion: crate::services::remotes::transfer::ItemCompletion::Confirmed(
-                crate::services::operation_events::EntryKind::File,
-            ),
-            path: path.to_string_lossy().into_owned(),
-            backup: None,
-            warning: None,
-            local_path: Some(path.clone()),
-        };
-        let outcome = |result| TransferOperationOutcome {
-            result: Ok(TransferOperationResult::Remote(result)),
-            terminal_status: TransferJobStatus::Completed,
-        };
-        let destination = outcome(result.clone()).destination().unwrap();
-        assert_eq!(destination.entry_path.as_deref(), Some(path.as_path()));
-        assert_eq!(destination.folder_path, path.parent().unwrap());
-        result.local_path = None;
-        assert!(outcome(result).destination().is_none());
-    }
-
-    #[test]
     fn remote_batch_opens_the_shared_local_folder_only() {
         use crate::services::remotes::transfer::{BatchItemResult, BatchResult, TransferResult};
         let folder = std::env::temp_dir();
-        let item = |index, path: Option<std::path::PathBuf>| BatchItemResult {
-            index,
-            error: None,
-            skipped: false,
-            result: Some(TransferResult {
-                completion: crate::services::remotes::transfer::ItemCompletion::Confirmed(
-                    crate::services::operation_events::EntryKind::File,
-                ),
-                path: String::new(),
-                backup: None,
-                warning: None,
-                local_path: path,
-            }),
+        let item = |index, path: Option<std::path::PathBuf>| {
+            BatchItemResult::settled(
+                index,
+                false,
+                Ok(TransferResult {
+                    completion: crate::services::remotes::transfer::ItemCompletion::Confirmed(
+                        crate::services::operation_events::EntryKind::File,
+                    ),
+                    path: String::new(),
+                    backup: None,
+                    warning: None,
+                    local_path: path,
+                }),
+            )
         };
-        let outcome = |items, status| TransferOperationOutcome {
-            result: Ok(TransferOperationResult::RemoteBatch(BatchResult {
-                items,
-                cancelled: false,
-            })),
-            terminal_status: status,
+        let outcome = |items: Vec<BatchItemResult>, status| {
+            TransferOperationOutcome::new(
+                status,
+                Ok(TransferOperationResult::RemoteBatch(BatchResult::finish(
+                    items.len(),
+                    items,
+                    None,
+                ))),
+            )
         };
         let one = folder.join("one.txt");
         let two = folder.join("two.txt");
+        let single = outcome(
+            vec![item(0, Some(one.clone()))],
+            TransferJobStatus::Completed,
+        )
+        .destination()
+        .unwrap();
+        assert_eq!(single.entry_path.as_deref(), Some(one.as_path()));
+        assert!(outcome(vec![item(0, None)], TransferJobStatus::Completed)
+            .destination()
+            .is_none());
         let target = outcome(
             vec![item(0, Some(one.clone())), item(1, Some(two))],
             TransferJobStatus::Completed,

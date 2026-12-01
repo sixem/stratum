@@ -1,6 +1,7 @@
 // Named workspaces are explicit snapshots. Keep a draft when leaving a changed workspace.
 import { createWithEqualityFn } from "zustand/traditional";
 import { folderPathKey } from "@/lib/paths";
+import { placeKey } from "@/lib/placeLocation";
 import { coercePaneLink } from "@/lib/paneLink";
 import type { Place } from "@/types";
 import { writeBackupRecords } from "./backup/persistence";
@@ -234,7 +235,8 @@ const havePlacesChanged = (saved: PlacesState, current: PlacesState) => {
   const currentPlaces = (current.initialized ? current : defaultPlaces).places;
   return savedPlaces.length !== currentPlaces.length || savedPlaces.some((place, index) => {
     const other = currentPlaces[index];
-    return place.hostId !== other.hostId || place.path !== other.path || place.name !== other.name || Boolean(place.pinned) !== Boolean(other.pinned) || place.pinColor !== other.pinColor;
+    return placeKey(place) !== placeKey(other) || place.name !== other.name ||
+      Boolean(place.pinned) !== Boolean(other.pinned) || place.pinColor !== other.pinColor;
   });
 };
 

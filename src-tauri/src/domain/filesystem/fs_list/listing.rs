@@ -141,16 +141,11 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     } else {
         PathBuf::from(path)
     };
-    let options = options.unwrap_or(ListDirOptions {
-        sort: None,
-        search: None,
-        fast: None,
-        include_meta: None,
-        generation: None,
-        snapshot_generation: None,
-        capture_name_snapshot: None,
-        pane: Default::default(),
-    });
+    #[cfg(windows)]
+    if crate::platform::windows::file_names::has_unsupported_component(&target) {
+        return Err("This folder path contains a name Windows cannot address reliably.".into());
+    }
+    let options = options.unwrap_or_default();
     let generation = start_list_dir_generation(options.pane, options.generation)?;
     let sort = options.sort.unwrap_or_else(default_sort_state);
     let search = FileSearch::parse(options.search.as_deref().unwrap_or_default());
@@ -219,11 +214,16 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             Err(_) => continue,
         };
         total_count += 1;
-        // A lossy path can identify a different, actionable sibling over JSON IPC.
+        // Only expose names that both JSON and the Windows Shell can address exactly.
         let Ok(name) = entry.file_name().into_string() else {
             unsupported_name_count += 1;
             continue;
         };
+        #[cfg(windows)]
+        if !crate::platform::windows::file_names::plain_component(&name) {
+            unsupported_name_count += 1;
+            continue;
+        }
 
         if let Some(scanned_entry) = scan_dir_entry(
             entry,
@@ -373,6 +373,47 @@ mod tests {
         )));
         fs::create_dir(&root.0).unwrap();
         root
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ambiguous_windows_names_are_hidden_and_cannot_rename_a_sibling() {
+        use crate::domain::filesystem::{rename_entry, validate_batch_rename, BatchRenameRequest};
+        let root = test_folder();
+        let exact = fs::canonicalize(&root.0).unwrap();
+        let sibling = root.0.join("notes.txt");
+        fs::write(&sibling, b"ordinary").unwrap();
+        for name in ["notes.txt.", "notes.txt ", "NUL.txt"] {
+            fs::write(exact.join(name), name.as_bytes()).unwrap();
+        }
+        let folder = root.0.to_str().unwrap().to_owned();
+        for pane in [FilePane::Main, FilePane::Bottom] {
+            let listed = list_dir_with_parent(
+                folder.clone(),
+                Some(ListDirOptions {
+                    pane,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            assert_eq!((listed.total_count, listed.unsupported_name_count), (4, 3));
+            assert_eq!(listed.entries.len(), 1);
+            assert_eq!(Path::new(&listed.entries[0].path), sibling);
+        }
+        for name in ["notes.txt.", "notes.txt ", "NUL.txt"] {
+            let path = root.0.join(name).to_str().unwrap().to_owned();
+            let request = BatchRenameRequest {
+                path: path.clone(),
+                next_name: "renamed.txt".into(),
+            };
+            assert!(validate_batch_rename(vec![request])[0].is_some());
+            assert!(rename_entry(path, "renamed.txt".into(), None).is_err());
+            assert_eq!(fs::read(exact.join(name)).unwrap(), name.as_bytes());
+        }
+        assert_eq!(fs::read(&sibling).unwrap(), b"ordinary");
+        assert!(!root.0.join("renamed.txt").exists());
+        // Remove the fixture through its exact native path.
+        fs::remove_dir_all(exact).unwrap();
     }
 
     #[cfg(windows)]

@@ -30,7 +30,7 @@ impl EntryIdentity {
         Ok(Self::from_parts(id))
     }
 
-    pub(super) fn from_parts((volume, file): (u64, u128)) -> Self {
+    pub(crate) fn from_parts((volume, file): (u64, u128)) -> Self {
         Self(format!("{volume:016x}:{file:032x}"))
     }
 
@@ -81,7 +81,7 @@ impl ObservedEntry {
 
 // Opening, checking, and renaming through one handle protects even a path
 // that is replaced after this verification.
-pub(super) fn rename_verified(
+pub(crate) fn rename_verified(
     source: &Path,
     destination: &Path,
     expected: &EntryIdentity,

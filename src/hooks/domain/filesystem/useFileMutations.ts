@@ -107,7 +107,7 @@ export const useFileMutations = ({
       renames.forEach((item) => {
         const path = item.path;
         const nextName = item.nextName;
-        if (!path.trim() || !nextName.trim()) return;
+        if (!path || !nextName) return;
         if (seen.has(path)) return;
         seen.add(path);
         nextRenames.push(item);

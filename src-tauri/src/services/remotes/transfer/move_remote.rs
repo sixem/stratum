@@ -7,7 +7,7 @@ use super::{
 };
 use crate::services::remotes::{
     browse,
-    recovery::{stage_path, ActiveMove, RecoveryEntry},
+    recovery::{stage_path, ActiveMove, RecoveredMove, RecoveryEntry},
     wire::{Fields, Reply, Request},
 };
 
@@ -63,7 +63,7 @@ pub(crate) async fn move_entry(
     let result: Result<TransferResult, String> = async {
     remote_private_mkdir(&session, &directory)
         .await?;
-    journal.state(&id, "prepared")?;
+    journal.advance(&id, "planned", "prepared")?;
     checkpoint()?;
     // Recheck the parent and metadata immediately before the no-replace rename.
     let (parent, _) = source.rsplit_once('/').ok_or("Invalid remote source.")?;
@@ -101,16 +101,22 @@ pub(crate) async fn move_entry(
     if let Some(notify) = &job.source_changed {
         notify(parent.to_owned());
     }
-    journal.state(&id, "staged")?;
-    let copied_source = CopiedSource::capture(&job.remotes, &job.profile, job.session, &staged, checkpoint).await?;
-    let (path, _, kind) = destination_stage::copy(job, &id, &staged, checkpoint, progress)
+    journal.advance(&id, "prepared", "staged")?;
+    let mut copied_source = CopiedSource::capture(&job.remotes, &job.profile, job.session, &staged, checkpoint).await?;
+    let (path, _, kind) = destination_stage::copy(job, &id, &staged, Some(&mut copied_source), checkpoint, progress)
         .await?;
     let cleanup = async {
-        journal.state(&id, "published")?;
-        copied_source.remove(&job.remotes, &job.profile, job.session, &staged, &session).await?;
+        journal.advance(&id, "staged", "destination_published")?;
+        copied_source.verify_destination_modes(job, &staged, &path, checkpoint).await?;
+        copied_source.remove(&job.remotes, &job.profile, job.session, &staged, &session, checkpoint,
+            || journal.advance(&id, "destination_published", "deleting")).await?;
         Ok::<(), String>(())
     }.await;
-    let completion = if cleanup.is_ok() { super::ItemCompletion::Confirmed(kind) } else { super::ItemCompletion::Incomplete };
+    let completion = match &cleanup {
+        Ok(()) => super::ItemCompletion::Confirmed(kind),
+        Err(error) if error == "Transfer cancelled" => super::ItemCompletion::Cancelled,
+        Err(_) => super::ItemCompletion::Incomplete,
+    };
     let warning = match cleanup {
         Ok(()) => {
             let directory_cleanup = super::tree::remote_remove(&session, &directory, true).await;
@@ -122,10 +128,13 @@ pub(crate) async fn move_entry(
         }
         Err(error) => {
             let restored = crate::services::remotes::recovery::recover_active(&job.remotes, journal, &id, &job.profile, job.session).await;
-            Some(match restored {
-                Ok(()) => format!("Copy completed, but the original could not be fully removed: {error}. Check {source} on {}.", session.host),
-                Err(_) => format!("Copy completed, but the original could not be fully removed: {error}. Remaining files may be at {staged} on {}.", session.host),
-            })
+            let location = match restored {
+                Ok(RecoveredMove::AtOriginal) => format!("The original is at {source} on {}.", session.host),
+                Ok(RecoveredMove::RestoredPartial) => format!("Remaining items are at {source} on {}. Some original contents may have been removed.", session.host),
+                Ok(RecoveredMove::SourceAbsent) => format!("The source is no longer at {source} on {}.", session.host),
+                Err(_) => format!("Check {staged} on {} for the original.", session.host),
+            };
+            Some(format!("A copy was saved at {path}. {location} {error}"))
         }
     };
     Ok(TransferResult {
@@ -151,7 +160,7 @@ pub(crate) async fn move_entry(
             }
         }
         return Err(match restored {
-            Ok(()) => error,
+            Ok(_) => error,
             Err(_) if error == "Transfer cancelled" => format!(
                 "{}{} on {}",
                 super::RECOVERY_CANCELLED_PREFIX,
@@ -166,6 +175,9 @@ pub(crate) async fn move_entry(
     }
     result
 }
+
+#[cfg(test)]
+mod edit_tests;
 
 #[cfg(test)]
 mod tests {
@@ -425,7 +437,9 @@ mod tests {
                     "source",
                     source.session_id,
                     &remote_mutable,
-                    &session
+                    &session,
+                    &mut || Ok(()),
+                    || panic!("changed source must be retained before the first removal"),
                 )
                 .await
                 .is_err());

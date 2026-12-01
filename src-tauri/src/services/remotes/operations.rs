@@ -2,8 +2,9 @@
 // creation/rename never intentionally replace an existing entry.
 use super::{
     browse, manager,
+    transfer::tree::{remote_remove as remove, remote_remove_after},
     wire::{put_string, Attrs, Error, Fields, Reply, Request, Wire},
-    Remotes, Session,
+    Remotes,
 };
 use crate::services::operation_events::{EntryKind, ItemSuccess, Location, OperationEvents};
 use serde::{Deserialize, Serialize};
@@ -326,28 +327,6 @@ pub(crate) async fn move_entry(
     Ok(to)
 }
 
-async fn remove(session: &Arc<Session>, path: &str, directory: bool) -> Result<(), String> {
-    let mut wire = session.wire.lock().await;
-    session
-        .complete(
-            async {
-                wire.path_request(
-                    if directory {
-                        Request::Rmdir
-                    } else {
-                        Request::Remove
-                    },
-                    path.as_bytes(),
-                    Reply::Status,
-                )
-                .await?;
-                Ok(())
-            },
-            60,
-        )
-        .await
-}
-
 // Restore a journalled stage only when its paths and current entries still match.
 pub(super) async fn recover_delete_stage(
     remotes: &Remotes,
@@ -667,14 +646,17 @@ pub(crate) async fn delete_managed(
         };
         moved.map_err(|error| (error, false))?;
         checkpoint().map_err(|error| (error, false))?;
-        let mut deleting = false;
         let result = async {
+            let mut mark_started = || {
+                if !record.deleting {
+                    journal.mark_delete_started(&record.id)?;
+                    record.deleting = true;
+                }
+                Ok(())
+            };
             if !entry.is_dir || entry.is_symlink {
-                journal.mark_delete_started(&record.id)?;
-                record.deleting = true;
                 checkpoint()?;
-                deleting = true;
-                return remove(&session, &staged, false).await;
+                return remote_remove_after(&session, &staged, false, mark_started).await;
             }
             let mut pending = vec![(staged.clone(), 0usize)];
             let mut files = Vec::new();
@@ -706,23 +688,19 @@ pub(crate) async fn delete_managed(
                     }
                 }
             }
-            journal.mark_delete_started(&record.id)?;
-            record.deleting = true;
-            for path in files {
+            let entries = files
+                .into_iter()
+                .map(|p| (p, false))
+                .chain(directories.into_iter().rev().map(|p| (p, true)));
+            for (path, directory) in entries {
                 checkpoint()?;
-                deleting = true;
-                remove(&session, &path, false).await?;
-            }
-            for path in directories.into_iter().rev() {
-                checkpoint()?;
-                deleting = true;
-                remove(&session, &path, true).await?;
+                remote_remove_after(&session, &path, directory, &mut mark_started).await?;
             }
             Ok(())
         }
         .await;
         if let Err(error) = result {
-            return Err((error, deleting));
+            return Err((error, record.deleting));
         }
         remove(&session, &stage, true).await.map_err(|error| {
             (
@@ -975,6 +953,16 @@ mod tests {
                 &journal,
                 &mut || {
                     checkpoints += 1;
+                    // The last cancellable check before the first unlink still has an
+                    // intact source. By the next check, one child has been removed.
+                    if matches!(checkpoints, 5 | 6) {
+                        let state: String = journal.open().unwrap().query_row(
+                            "SELECT state FROM remote_deletes WHERE original=?1",
+                            [&cancelled],
+                            |row| row.get(0),
+                        ).unwrap();
+                        assert_eq!(state, if checkpoints == 5 { "staged" } else { "deleting" });
+                    }
                     if checkpoints == 6 {
                         Err("Transfer cancelled".into())
                     } else {
@@ -1489,6 +1477,25 @@ mod tests {
                 .is_err());
             assert!(remotes
                 .exists("operations", id, &format!("{parent}/unsafe"))
+                .await
+                .unwrap());
+            let unsafe_path = format!("{parent}/unsafe");
+            let listing = remotes
+                .list("operations", &unsafe_path, Some(id))
+                .await
+                .unwrap();
+            let link = selected(listing.entries.iter().find(|item| item.name == "link").unwrap());
+            assert!(link.is_symlink);
+            let moved = move_entry(&remotes, "operations", id, &unsafe_path, &destination, &link)
+                .await
+                .unwrap();
+            assert_eq!(moved, format!("{destination}/link"));
+            assert_eq!(
+                remotes.stat("operations", id, &moved).await.unwrap().kind(),
+                0o120000
+            );
+            assert!(!remotes
+                .exists("operations", id, &format!("{unsafe_path}/link"))
                 .await
                 .unwrap());
             assert!(remotes

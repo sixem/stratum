@@ -1,6 +1,8 @@
 // Confirmed outcomes use the final paths supplied by the operation. No filesystem
 // queries are needed after a source has moved or disappeared.
+pub(crate) use crate::domain::filesystem::transfer::outcome::TransferOutcome;
 use crate::domain::filesystem::transfer::same_path;
+pub(crate) use crate::domain::filesystem::transfer::types::TransferCounts;
 pub(crate) use crate::domain::filesystem::transfer::EntryKind;
 use std::{
     path::PathBuf,
@@ -126,21 +128,6 @@ pub(crate) enum ItemChange {
         source: Location,
         method: DeleteMethod,
     },
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct TransferCounts {
-    pub copied: usize,
-    pub moved: usize,
-    pub skipped: usize,
-    pub failed: usize,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TransferOutcome {
-    Completed,
-    Failed,
-    Cancelled,
 }
 
 #[derive(Debug)]

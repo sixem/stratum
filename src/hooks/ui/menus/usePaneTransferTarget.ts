@@ -1,10 +1,12 @@
 // Keep transfer destinations tied to open, displayed directory views.
-import { useLayoutEffect, useMemo } from "react";
+import { useLayoutEffect } from "react";
 import { create } from "zustand";
+import { folderPathKey } from "@/lib/paths";
+import type { TransferDestination } from "@/lib/transferCommand";
 
 type Pane = "main" | "bottom";
 type PaneDirectory = { kind: "local"; path: string; refresh?: () => Promise<void> };
-export type RemotePaneDirectory = { kind: "remote"; path: string; displayedPath: string; profileId: string; sessionId: number; refresh: () => void };
+export type RemotePaneDirectory = { kind: "remote"; tabId: string; path: string; displayedPath: string; profileId: string; sessionId: number; refresh: () => void };
 type PaneLocation = PaneDirectory | RemotePaneDirectory;
 const usePaneDirectories = create<Partial<Record<Pane, PaneLocation>>>(() => ({}));
 
@@ -25,8 +27,12 @@ export function useOtherPaneDirectory(pane: Pane) {
   return usePaneDirectories(state => state[otherPane]);
 }
 
-export function isCurrentPaneDirectory(pane: Pane, directory: PaneLocation) {
-  return usePaneDirectories.getState()[pane === "main" ? "bottom" : "main"] === directory;
+export function matchesPaneDirectory(pane: Pane, folder: TransferDestination) {
+  const current = getPaneDirectory(pane);
+  return typeof folder === "string"
+    ? current?.kind === "local" && folderPathKey(current.path) === folderPathKey(folder)
+    : current?.kind === "remote" && current.profileId === folder.profileId &&
+      current.sessionId === folder.sessionId && current.path === folder.path;
 }
 
 export function getPaneDirectory(pane: Pane) {
@@ -40,28 +46,11 @@ export function useDisplayedRemoteDirectory(pane: Pane, profileId: string | unde
   });
 }
 
-export function usePaneTransferTarget(pane: Pane, path: string, refresh?: PaneDirectory["refresh"]) {
-  const otherPane = pane === "main" ? "bottom" : "main";
-  const target = usePaneDirectories((state) => path && state[otherPane]?.kind === "local" ? state[otherPane] as PaneDirectory : undefined);
-
+export function useLocalPaneDirectory(pane: Pane, path: string, refresh?: PaneDirectory["refresh"]) {
   useLayoutEffect(() => {
     if (!path) return;
     const directory: PaneDirectory = { kind: "local", path, refresh };
     usePaneDirectories.setState({ [pane]: directory });
     return () => { if (usePaneDirectories.getState()[pane] === directory) usePaneDirectories.setState({ [pane]: undefined }); };
   }, [pane, path, refresh]);
-
-  return useMemo(() => target && {
-    path: target.path,
-    run: async (transfer: (destination: string) => Promise<unknown> | void) => {
-      // The destination shown in the menu must still be open when invoked.
-      if (usePaneDirectories.getState()[otherPane] !== target) return;
-      try {
-        await transfer(target.path);
-      } finally {
-        const current = usePaneDirectories.getState()[otherPane];
-        if (current?.path === target.path) await current.refresh?.();
-      }
-    },
-  }, [otherPane, target]);
 }

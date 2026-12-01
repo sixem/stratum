@@ -18,7 +18,7 @@ export const QuickMoveOverlay = () => {
   if (!request || !valid) return null;
 
   return <QuickMovePicker
-    itemCount={request.paths.length}
+    itemCount={request.itemCount}
     workspaceId={request.workspaceId}
     recentPaths={destinations}
     isDestinationDisabled={request.isDestinationDisabled}

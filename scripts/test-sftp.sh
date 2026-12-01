@@ -8,18 +8,36 @@ fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 export MSYS=winsymlinks:sys
 # Pass SFTP paths verbatim to the Windows test binary.
-export MSYS2_ENV_CONV_EXCL='STRATUM_SFTP_TEST_FOLDER;STRATUM_SFTP_OPERATIONS_DIR;STRATUM_SFTP_TEST_RANGE;STRATUM_SFTP_UNSAFE_TREE;STRATUM_SFTP_LINK_FIXTURE'
+export MSYS2_ENV_CONV_EXCL='STRATUM_SFTP_TEST_FOLDER;STRATUM_SFTP_OPERATIONS_DIR;STRATUM_SFTP_TEST_RANGE;STRATUM_SFTP_UNSAFE_TREE;STRATUM_SFTP_LINK_FIXTURE;STRATUM_SFTP_TEST_MODES;STRATUM_SFTP_TEST_EDITS'
 export STRATUM_SFTP_TEST_HOST=stratum-disposable
 export STRATUM_SFTP_TEST_SUBSYSTEM="$(cygpath -w "$server")"
 export STRATUM_SFTP_TEST_FOLDER="$fixture/transfers"
 export STRATUM_SFTP_TEST_LOCAL_FOLDER="$(cygpath -w "$fixture/transfers")"
+export STRATUM_SFTP_TEST_EDITS="$fixture/edits"
+export STRATUM_SFTP_TEST_LOCAL_EDITS="$(cygpath -w "$fixture/edits")"
 export STRATUM_SFTP_OPERATIONS_DIR="$fixture/operations"
 export STRATUM_SFTP_TEST_RANGE="$fixture/range.bin"
 export STRATUM_SFTP_LINK_FIXTURE="$fixture/recovery"
+export STRATUM_SFTP_TEST_MODES="$fixture/modes"
+export STRATUM_SFTP_TEST_LOCAL_MODES="$(cygpath -w "$fixture/modes")"
 export STRATUM_SFTP_UNSAFE_TREE="$fixture/unsafe-download"
 ops=$STRATUM_SFTP_OPERATIONS_DIR
 links=$STRATUM_SFTP_LINK_FIXTURE
+mkdir -p "$fixture"/edits/{download,remote-tree,cancel}/out "$fixture/edits/remote-tree/input"
+printf before > "$fixture/edits/download/input"
+printf before > "$fixture/edits/remote-tree/input/edited"
+printf keep > "$fixture/edits/remote-tree/input/unchanged-sibling"
+printf before > "$fixture/edits/cancel/input"
 mkdir -p "$STRATUM_SFTP_TEST_FOLDER" "$ops"/{move-source,move-destination,tree/nested,unsafe,outside} "$links/outside" "$STRATUM_SFTP_UNSAFE_TREE"
+mode_source="$STRATUM_SFTP_TEST_MODES/mode-source/tree"
+mkdir -p "$mode_source/nested" "$STRATUM_SFTP_TEST_MODES/mode-destination"
+printf private > "$mode_source/private"
+printf executable > "$mode_source/nested/program"
+printf group > "$mode_source/group"
+chmod 0600 "$mode_source/private"
+chmod 0755 "$mode_source/nested/program"
+chmod 0660 "$mode_source/group"
+chmod 0750 "$mode_source/nested"
 mkdir -p "$fixture/properties"
 printf data > "$fixture/properties/file"
 ln -s 'missing target' "$fixture/properties/link"

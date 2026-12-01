@@ -195,7 +195,7 @@ impl IndexedSearchHandle {
         }) {
             Ok(UserReconcileOutcome::Committed {
                 changed_paths,
-                entry_count,
+                change,
             }) => {
                 // Update the in-memory cursor even if enable/disable happened
                 // just after the catalog transaction committed.
@@ -204,13 +204,10 @@ impl IndexedSearchHandle {
                     if snapshot.volume_id.as_deref() == Some(&mount.identity) {
                         snapshot.journal_checkpoint = Some(next);
                         snapshot.pending_renames = false;
-                        if let Some(count) = entry_count {
-                            snapshot.entry_count = Some(count);
-                            let source = snapshot.last_scan_source.clone();
-                            state.set_drive_summary(&mount.drive_path, Some(count as u64), source);
-                        }
                     }
                 }
+                drop(state);
+                self.apply_catalog_change(change);
                 if changed_paths {
                     self.bump_catalog_revision();
                 }

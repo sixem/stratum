@@ -44,6 +44,6 @@ export type ThumbnailHit = {
   signature?: string;
 };
 
-export type ThumbnailEvent = ThumbnailHit;
+export type ThumbnailEvent = ThumbnailHit & { scope: ThumbnailScope };
 
 export type ThumbnailLookup = Pick<ReadonlyMap<string, string>, "get" | "has">;

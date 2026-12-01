@@ -82,6 +82,30 @@ pub(super) fn convert_image(
         }
         Some(ImageFormat::Png) if replacing => png::decode_static(reader.into_inner())?,
         Some(ImageFormat::WebP) if replacing => webp::decode_static(reader.into_inner())?,
+        Some(ImageFormat::Ico) if replacing => {
+            // The decoder selects one directory entry, even for ICO-to-ICO output.
+            let mut input = reader.into_inner();
+            let mut header = [0; 6];
+            input
+                .read_exact(&mut header)
+                .map_err(|err| err.to_string())?;
+            if header[..4] != [0, 0, 1, 0] {
+                return Err(
+                    "Cannot verify the ICO directory. Choose Create new to keep the original."
+                        .into(),
+                );
+            }
+            if u16::from_le_bytes([header[4], header[5]]) > 1 {
+                return Err(
+                    "This ICO contains multiple images. Choose Create new to keep the original."
+                        .into(),
+                );
+            }
+            input.rewind().map_err(|err| err.to_string())?;
+            image::io::Reader::with_format(input, ImageFormat::Ico)
+                .decode()
+                .map_err(|err| err.to_string())?
+        }
         Some(ImageFormat::Tiff) if replacing => {
             let mut input = reader.into_inner();
             let mut pages =

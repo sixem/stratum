@@ -2,7 +2,7 @@
 use super::*;
 use crate::services::operation_events::{
     DeleteMethod, EntryKind, EventDetails, ItemChange, Location, OperationEvent, OperationEvents,
-    TransferCounts,
+    TransferCounts, TransferOutcome,
 };
 use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 
@@ -131,7 +131,11 @@ fn work_copy_reports_final_duplicate_names_and_skips_conflicts() {
             }),
         },
     );
-    assert!(finish(&manager, job).is_ok());
+    let Ok(TransferOperationResult::Copy(copy)) = finish(&manager, job) else {
+        panic!("expected copy report")
+    };
+    assert_eq!(copy.status, TransferOutcome::Completed);
+    assert_eq!((copy.copied, copy.skipped, copy.published), (0, 1, false));
     assert_eq!(disk::read(skipped).unwrap(), b"keep");
     terminal(
         &mut rx,
@@ -182,7 +186,28 @@ fn partial_directory_merge_counts_each_skipped_conflict_without_a_directory_even
             }),
         },
     );
-    assert!(finish(&manager, job).is_ok());
+    let Ok(TransferOperationResult::Copy(copy)) = finish(&manager, job) else {
+        panic!("expected copy report")
+    };
+    assert_eq!(copy.status, TransferOutcome::Completed);
+    assert_eq!((copy.copied, copy.skipped, copy.published), (0, 2, true));
+    let snapshot = manager.snapshot();
+    let completed = snapshot
+        .completed_jobs
+        .iter()
+        .find(|job| job.id == "merge")
+        .unwrap();
+    assert!(matches!(
+        completed.status,
+        fs::transfer::types::TransferJobStatus::Completed
+    ));
+    assert_eq!(
+        completed.counts,
+        Some(TransferCounts {
+            skipped: 2,
+            ..Default::default()
+        })
+    );
     for file in conflicts {
         assert_eq!(disk::read(file).unwrap(), b"keep");
     }
@@ -372,8 +397,33 @@ fn work_move_reports_committed_roots_partial_failure_and_preflight_skips() {
             drop_stage: None,
         },
     );
-    assert!(
-        matches!(finish(&manager, job), Ok(TransferOperationResult::Transfer(r)) if r.moved == 1 && r.failures.len() == 1)
+    let Ok(TransferOperationResult::Transfer(report)) = finish(&manager, job) else {
+        panic!("expected move report")
+    };
+    assert_eq!(report.status, TransferOutcome::Failed);
+    assert!(report.published);
+    assert_eq!(
+        (report.moved, report.skipped, report.failures.len()),
+        (1, 2, 1)
+    );
+    let snapshot = manager.snapshot();
+    let completed = snapshot
+        .completed_jobs
+        .iter()
+        .find(|job| job.id == "move")
+        .unwrap();
+    assert!(matches!(
+        completed.status,
+        fs::transfer::types::TransferJobStatus::Failed
+    ));
+    assert_eq!(
+        completed.counts,
+        Some(TransferCounts {
+            moved: 1,
+            skipped: 2,
+            failed: 1,
+            ..Default::default()
+        })
     );
     let event = rx.try_recv().unwrap();
     assert_eq!(event.name(), "directory.moved");
@@ -485,7 +535,7 @@ fn cancellation_keeps_completed_copy_counts_when_the_caller_gets_an_error() {
             Ok(())
         }
     };
-    local_events::run_transfer(&events, "cancel", &sources, 0, |report| {
+    let outcome = local_events::run_transfer(&events, "cancel", &sources, 0, |report| {
         let result = fs::transfer::copy_entries_reported(
             &fs::transfer::recovery::OverwriteJournal::for_test(),
             &sources,
@@ -498,11 +548,19 @@ fn cancellation_keeps_completed_copy_counts_when_the_caller_gets_an_error() {
         let Err(error) = result else {
             panic!("copy did not cancel")
         };
-        TransferOperationOutcome {
-            terminal_status: terminal_status_for_error(&error),
-            result: Err(error),
-        }
+        TransferOperationOutcome::new(terminal_status_for_error(&error), Err(error))
     });
+    assert!(matches!(
+        outcome.terminal_status,
+        fs::transfer::types::TransferJobStatus::Cancelled
+    ));
+    assert_eq!(
+        outcome.counts,
+        Some(TransferCounts {
+            copied: 1,
+            ..Default::default()
+        })
+    );
     assert!(target.join("one").exists() && !target.join("two").exists());
     assert_eq!(rx.try_recv().unwrap().name(), "file.copied");
     terminal(
@@ -765,6 +823,8 @@ fn windows_recycle_and_restore_report_the_actual_method_and_restored_paths() {
     let dir = TestDirectory::new();
     let file = dir.0.join("file.txt");
     let folder = dir.0.join("folder");
+    let replaced = dir.0.join("replaced.txt");
+    disk::write(&replaced, b"selected").unwrap();
     disk::write(&file, b"keep").unwrap();
     disk::create_dir(&folder).unwrap();
     disk::write(folder.join("child"), b"keep").unwrap();
@@ -775,14 +835,20 @@ fn windows_recycle_and_restore_report_the_actual_method_and_restored_paths() {
         &manager,
         "recycle",
         describe_trash_job(),
-        TransferOperation::trash(vec![path(&file), path(&folder)]),
+        TransferOperation::trash(vec![path(&replaced), path(&file), path(&folder)]),
     );
+    disk::rename(&replaced, dir.0.join("saved.txt")).unwrap();
+    disk::write(&replaced, b"replacement").unwrap();
     let Ok(TransferOperationResult::Trash(report)) = finish(&manager, job) else {
         panic!("recycle job failed")
     };
     let restored = events
         .restore_recycle_items(report.recycle_undo_receipt.unwrap())
         .unwrap();
+    assert_eq!(report.deleted, 2);
+    assert_eq!(report.failed_paths, [path(&replaced)]);
+    assert!(report.fallback_identities.is_empty());
+    assert_eq!(disk::read(replaced).unwrap(), b"replacement");
     assert!(restored.failures.is_empty(), "{:?}", restored.failures);
     assert_eq!(disk::read(&file).unwrap(), b"keep");
     assert_eq!(disk::read(folder.join("child")).unwrap(), b"keep");

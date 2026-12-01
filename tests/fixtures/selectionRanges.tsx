@@ -6,6 +6,7 @@ import { bottomPaneKeys } from "@/components/explorer/bottomPane/bottomPaneKeys"
 import { useFileViewSelection } from "@/hooks/ui/selection/useFileViewSelection";
 import { useSelectionShortcuts } from "@/hooks/ui/selection/useSelectionShortcuts";
 import { useFileViewModel } from "@/hooks/ui/view/useFileViewModel";
+import { useFileViewInteractions } from "@/hooks/ui/view/useFileViewInteractions";
 import { setBottomPaneActive, useBottomPaneStore } from "@/modules/bottomPaneStore";
 import type { ViewMode } from "@/types";
 
@@ -74,8 +75,44 @@ function run() {
   }
 }
 
+function checkSavedSelections() {
+  const first = { id: "first" }, second = { id: "second" };
+  let selection: ReturnType<typeof useFileViewInteractions>;
+  function Folder({ active, tabs, path }: { active: string; tabs: { id: string }[]; path: string }) {
+    selection = useFileViewInteractions({
+      viewModel: useFileViewModel(entries, null), activeTabId: active, tabs, currentPath: path,
+      viewMode: "list", deferredSearchValue: "", navigationRevealPath: null, blockReveal: false,
+      previewOpenRef: useRef(false), mainRef: useRef(null), settingsOpen: false, promptOpen: false,
+      contextMenuOpen: false, loading: false, requestScrollToIndex: noop,
+    });
+    return null;
+  }
+  const visit = (id: string, path: string, tabs = [first, second]) =>
+    flushSync(() => root.render(<Folder active={id} path={path} tabs={tabs} />));
+  const choose = (path: string) => flushSync(() => selection.setSelection([path], path));
+  const expect = (paths: string) => {
+    if ([...selection.selected].join() !== paths) throw Error("Unexpected restored selection: " + [...selection.selected]);
+  };
+  visit(first.id, "/one");
+  choose("a");
+  visit(first.id, "/two");
+  choose("b");
+  visit(second.id, "/one");
+  expect("");
+  choose("c");
+  visit(first.id, "/one");
+  expect("a");
+  visit(second.id, "/one", [second]);
+  expect("c");
+  visit(first.id, "/one");
+  expect("");
+  visit(first.id, "/two");
+  expect("");
+}
+
 try {
   run();
+  checkSavedSelections();
   document.documentElement.dataset.testResult = "passed";
 } catch (error) {
   document.documentElement.dataset.testResult = "failed";

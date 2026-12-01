@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    catalog::{CatalogEntryRecord, IndexedCatalogStore},
+    catalog::{CatalogChange, CatalogEntryRecord, IndexedCatalogStore},
     resumable_scan::open_frontier,
     scan::{can_descend_into, excluded_path},
     volume_tracking::VolumeMount,
@@ -34,63 +34,69 @@ pub(super) fn refresh_visited_folder(
     mount: &VolumeMount,
     folder: &str,
     should_cancel: &impl Fn() -> bool,
-) -> Result<(bool, Option<usize>), String> {
+) -> Result<Option<CatalogChange>, String> {
     let logical = Path::new(folder);
     if should_cancel() || excluded_path(logical, catalog.directory()) || mount.verify().is_err() {
-        return Ok((false, None));
+        return Ok(None);
     }
     let Some(relative) = folder.strip_prefix(&mount.drive_path) else {
-        return Ok((false, None));
+        return Ok(None);
     };
     let Some((physical, _pinned, _)) = open_frontier(Path::new(&mount.guid), relative) else {
-        return Ok((false, None));
+        return Ok(None);
     };
     let Ok(entries) = fs::read_dir(&physical) else {
-        return Ok((false, None));
+        return Ok(None);
     };
     let mut records = Vec::new();
     for (index, entry) in entries.enumerate() {
         if index == MAX_VISITED_CHILDREN || should_cancel() {
-            return Ok((false, None));
+            return Ok(None);
         }
         let Ok(entry) = entry else {
-            return Ok((false, None));
+            return Ok(None);
         };
         let name = entry.file_name();
         if !name.to_str().is_some_and(plain_component) {
             // An incomplete or ambiguous listing cannot prove a deletion.
-            return Ok((false, None));
+            return Ok(None);
         }
         let path = logical.join(name);
         if excluded_path(&path, catalog.directory()) {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
-            return Ok((false, None));
+            return Ok(None);
         };
         let Some(record) = CatalogEntryRecord::from_metadata(&path, &metadata) else {
-            return Ok((false, None));
+            return Ok(None);
         };
         records.push(record);
     }
     if should_cancel() {
-        return Ok((false, None));
+        return Ok(None);
     }
-    apply_visited_children(catalog, &mount.drive_path, folder, records, &|| {
-        mount.verify().is_ok() && !should_cancel()
-    })
+    apply_visited_children(
+        catalog,
+        &mount.drive_path,
+        &mount.identity,
+        folder,
+        records,
+        &|| mount.verify().is_ok() && !should_cancel(),
+    )
 }
 
 fn apply_visited_children(
     catalog: &IndexedCatalogStore,
     drive: &str,
+    volume_id: &str,
     folder: &str,
     records: Vec<CatalogEntryRecord>,
     can_commit: &impl Fn() -> bool,
-) -> Result<(bool, Option<usize>), String> {
+) -> Result<Option<CatalogChange>, String> {
     let mut writer = catalog.begin_write()?;
     let Some(mut existing) = writer.bounded_indexed_children(folder, MAX_VISITED_CHILDREN)? else {
-        return Ok((false, None));
+        return Ok(None);
     };
     let prefix = format!("{}\\", folder.trim_end_matches('\\'));
     let mut removals = Vec::new();
@@ -123,10 +129,10 @@ fn apply_visited_children(
     }
     removals.extend(existing.into_keys().map(|name| format!("{prefix}{name}")));
     if removals.is_empty() && additions.is_empty() && sizes.is_empty() {
-        return Ok((false, None));
+        return Ok(None);
     }
     let Some(removed) = writer.remove_bounded_path_trees(&removals, MAX_WATCH_ENTRIES)? else {
-        return Ok((false, None));
+        return Ok(None);
     };
     writer.insert_batch(&additions)?;
     let changed_paths = removed > 0 || !additions.is_empty();
@@ -135,15 +141,11 @@ fn apply_visited_children(
         changed |= writer.update_file_size(&path, size)?;
     }
     if !changed || !can_commit() {
-        return Ok((false, None));
+        return Ok(None);
     }
-    let entry_count = if changed_paths {
-        writer.adjust_saved_entry_count(drive, removed)?
-    } else {
-        None
-    };
-    writer.finish()?;
-    Ok((true, entry_count))
+    writer
+        .finish_incremental(drive, volume_id, removed)
+        .map(Some)
 }
 
 pub(super) fn refresh(
@@ -151,13 +153,13 @@ pub(super) fn refresh(
     mount: &VolumeMount,
     path: &str,
     should_cancel: &impl Fn() -> bool,
-) -> Result<bool, String> {
+) -> Result<Option<CatalogChange>, String> {
     let logical = Path::new(path);
     if should_cancel() || excluded_path(logical, catalog.directory()) || mount.verify().is_err() {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(relative) = path.strip_prefix(&mount.drive_path) else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut scanner = WatchScan {
         excluded: catalog.directory(),
@@ -166,22 +168,36 @@ pub(super) fn refresh(
         remaining: MAX_WATCH_ENTRIES,
     };
     if !scanner.collect(Path::new(&mount.guid), relative, logical) {
-        return Ok(false);
+        return Ok(None);
     }
+    apply_watched_records(catalog, mount, path, &scanner.records, &|| {
+        !should_cancel() && mount.verify().is_ok()
+    })
+}
+
+fn apply_watched_records(
+    catalog: &IndexedCatalogStore,
+    mount: &VolumeMount,
+    path: &str,
+    records: &[CatalogEntryRecord],
+    can_commit: &impl Fn() -> bool,
+) -> Result<Option<CatalogChange>, String> {
     let Some(mut writer) =
-        catalog.begin_watched_write_if_changed(path, &scanner.records, MAX_WATCH_ENTRIES)?
+        catalog.begin_watched_write_if_changed(path, records, MAX_WATCH_ENTRIES)?
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    if !writer.remove_watched_path_trees(&[path.to_owned()], MAX_WATCH_ENTRIES)? {
-        return Ok(false);
+    let Some(removed) = writer.remove_bounded_path_trees(&[path.to_owned()], MAX_WATCH_ENTRIES)?
+    else {
+        return Ok(None);
+    };
+    writer.insert_batch(records)?;
+    if !can_commit() {
+        return Ok(None);
     }
-    writer.insert_batch(&scanner.records)?;
-    if should_cancel() || mount.verify().is_err() {
-        return Ok(false);
-    }
-    writer.finish()?;
-    Ok(true)
+    writer
+        .finish_incremental(&mount.drive_path, &mount.identity, removed)
+        .map(Some)
 }
 
 pub(super) fn refresh_file_size(
@@ -189,37 +205,38 @@ pub(super) fn refresh_file_size(
     mount: &VolumeMount,
     path: &str,
     should_cancel: &impl Fn() -> bool,
-) -> Result<bool, String> {
+) -> Result<Option<CatalogChange>, String> {
     if should_cancel()
         || excluded_path(Path::new(path), catalog.directory())
         || mount.verify().is_err()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(relative) = path.strip_prefix(&mount.drive_path) else {
-        return Ok(false);
+        return Ok(None);
     };
     let (parent, name) = relative.rsplit_once('\\').unwrap_or(("", relative));
     if !plain_component(name) {
-        return Ok(false);
+        return Ok(None);
     }
     let size = {
         let Some((directory, _pinned, _)) = open_frontier(Path::new(&mount.guid), parent) else {
-            return Ok(false);
+            return Ok(None);
         };
         listed_file_size(&directory.join(name))
     };
     // Windows can report directory attribute changes as generic modifications.
     // Only a positively identified file qualifies, and its subtree is untouched.
     let Some(size) = size else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut writer = catalog.begin_write()?;
     if should_cancel() || mount.verify().is_err() || !writer.update_file_size(path, Some(size))? {
-        return Ok(false);
+        return Ok(None);
     }
-    writer.finish()?;
-    Ok(true)
+    writer
+        .finish_incremental(&mount.drive_path, &mount.identity, 0)
+        .map(Some)
 }
 
 struct WatchScan<'a, F> {
@@ -427,15 +444,22 @@ mod tests {
         let kept = row(r"C:\inbox\keep\unchanged.txt").unwrap();
         let retained = row(r"C:\inbox\missing-row\retained.txt").unwrap();
         assert_eq!(
-            apply_visited_children(&catalog, drive, folder, listing(), &|| false).unwrap(),
-            (false, None)
+            apply_visited_children(&catalog, drive, "fake-volume", folder, listing(), &|| false)
+                .unwrap(),
+            None
         );
         assert!(row(r"C:\inbox\removed\gone.txt").is_some());
         assert_eq!(row(r"C:\inbox\resize.txt").unwrap(), resized);
 
         assert_eq!(
-            apply_visited_children(&catalog, drive, folder, listing(), &|| true).unwrap(),
-            (true, Some(7))
+            apply_visited_children(&catalog, drive, "fake-volume", folder, listing(), &|| true)
+                .unwrap(),
+            Some(CatalogChange {
+                drive: drive.into(),
+                volume_id: "fake-volume".into(),
+                delta: 0,
+                entry_count: Some(7)
+            })
         );
         assert_eq!(row(r"C:\inbox\resize.txt"), Some((resized.0, Some(241))));
         assert_eq!(row(r"C:\inbox\keep\unchanged.txt"), Some(kept));
@@ -444,9 +468,86 @@ mod tests {
         assert!(row(r"C:\inbox\added.txt").is_some());
         assert!(row(r"C:\inbox\removed\gone.txt").is_none());
         assert_eq!(
-            apply_visited_children(&catalog, drive, folder, listing(), &|| true).unwrap(),
-            (false, None)
+            apply_visited_children(&catalog, drive, "fake-volume", folder, listing(), &|| true)
+                .unwrap(),
+            None
         );
+    }
+
+    #[test]
+    fn visits_and_notifications_commit_the_same_counts() {
+        let fixture = Fixture::new();
+        let catalog = IndexedCatalogStore::open(fixture.0.join("catalog.db")).unwrap();
+        let mount = VolumeMount {
+            drive_path: r"C:\".into(),
+            identity: "volume".into(),
+            guid: String::new(),
+        };
+        let folder = r"C:\inbox";
+        let path = r"C:\inbox\new.txt";
+        let mut baseline = catalog.begin_drive_refresh(&mount.drive_path).unwrap();
+        baseline
+            .insert_batch(&[CatalogEntryRecord::from_path(
+                Path::new(folder),
+                IndexedEntryKind::Directory,
+                None,
+            )
+            .unwrap()])
+            .unwrap();
+        baseline
+            .finish_drive_refresh(&mount.drive_path, "test", 0, &mount.identity, None, || {
+                Ok(())
+            })
+            .unwrap();
+        let wrong = VolumeMount {
+            identity: "replaced-volume".into(),
+            ..mount.clone()
+        };
+        let item = CatalogEntryRecord::from_path(Path::new(path), IndexedEntryKind::File, Some(1))
+            .unwrap();
+        assert!(apply_watched_records(&catalog, &wrong, path, &[item], &|| true).is_err());
+
+        for visit_first in [true, false] {
+            for present in [true, false] {
+                for visit in [visit_first, !visit_first] {
+                    let records = if present {
+                        vec![CatalogEntryRecord::from_path(
+                            Path::new(path),
+                            IndexedEntryKind::File,
+                            Some(1),
+                        )
+                        .unwrap()]
+                    } else {
+                        vec![]
+                    };
+                    let change = if visit {
+                        apply_visited_children(
+                            &catalog,
+                            &mount.drive_path,
+                            &mount.identity,
+                            folder,
+                            records,
+                            &|| true,
+                        )
+                    } else {
+                        apply_watched_records(&catalog, &mount, path, &records, &|| true)
+                    }
+                    .unwrap();
+                    if visit == visit_first {
+                        let change = change.unwrap();
+                        assert_eq!(change.delta, if present { 1 } else { -1 });
+                        assert_eq!(change.volume_id, mount.identity);
+                        assert_eq!(change.entry_count, Some(1 + usize::from(present)));
+                    } else {
+                        assert!(change.is_none());
+                    }
+                    let counts: (usize, usize) = catalog.connect().unwrap().query_row(
+                        "SELECT saved_entry_count, (SELECT COUNT(*) FROM indexed_entries) FROM indexed_drive_catalog_state",
+                        [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+                    assert_eq!(counts, (1 + usize::from(present), 1 + usize::from(present)));
+                }
+            }
+        }
     }
 
     #[test]

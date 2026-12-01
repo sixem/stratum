@@ -38,6 +38,18 @@ pub(crate) struct DestinationStage {
 #[derive(Clone)]
 pub(crate) struct RecoveryJournal(PathBuf);
 
+// Older moves used "published" for both verification and removal.
+pub(super) fn source_deletion_started(state: &str) -> bool {
+    matches!(state, "published" | "deleting" | "restored_partial")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RecoveredMove {
+    AtOriginal,
+    RestoredPartial,
+    SourceAbsent,
+}
+
 pub(super) fn active_moves() -> &'static Mutex<HashSet<String>> {
     static ACTIVE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
@@ -120,10 +132,17 @@ impl RecoveryJournal {
         Ok(())
     }
 
-    pub(crate) fn state(&self, id: &str, state: &str) -> Result<(), String> {
-        self.open()?
-            .execute("UPDATE moves SET state=?2 WHERE id=?1", params![id, state])
+    pub(super) fn advance(&self, id: &str, from: &str, to: &str) -> Result<(), String> {
+        let changed = self
+            .open()?
+            .execute(
+                "UPDATE moves SET state=?3 WHERE id=?1 AND state=?2",
+                params![id, from, to],
+            )
             .map_err(|e| format!("Could not update move recovery: {e}"))?;
+        if changed != 1 {
+            return Err("The move recovery record is missing or changed.".into());
+        }
         Ok(())
     }
 
@@ -452,7 +471,9 @@ pub(crate) async fn restore(
     session_id: u32,
 ) -> Result<(), String> {
     let _active = ActiveMove::start(id)?;
-    restore_active(remotes, journal, id, profile_id, session_id).await
+    restore_active(remotes, journal, id, profile_id, session_id)
+        .await
+        .map(|_| ())
 }
 
 // The transfer already owns the activity guard while undoing its own staging.
@@ -462,7 +483,7 @@ pub(super) async fn restore_active(
     id: &str,
     profile_id: &str,
     session_id: u32,
-) -> Result<(), String> {
+) -> Result<RecoveredMove, String> {
     let entry = journal.get(id)?.ok_or("Recovery entry not found.")?;
     if entry.state == "restored_partial" {
         return Err("The remaining original was already restored. Review its location in Work.".into());
@@ -527,12 +548,17 @@ pub(super) async fn restore_active(
     finish_restored_move(journal, &entry)
 }
 
-// After publication, cleanup may already have removed some source children.
-fn finish_restored_move(journal: &RecoveryJournal, entry: &RecoveryEntry) -> Result<(), String> {
-    if entry.state == "published" {
-        return journal.state(&entry.id, "restored_partial");
+fn finish_restored_move(
+    journal: &RecoveryJournal,
+    entry: &RecoveryEntry,
+) -> Result<RecoveredMove, String> {
+    if source_deletion_started(&entry.state) {
+        journal.advance(&entry.id, &entry.state, "restored_partial")?;
+        Ok(RecoveredMove::RestoredPartial)
+    } else {
+        journal.remove(&entry.id)?;
+        Ok(RecoveredMove::AtOriginal)
     }
-    journal.remove(&entry.id)
 }
 
 // Restore interrupted moves without overwriting anything at the original path.
@@ -542,11 +568,14 @@ pub(super) async fn recover_active(
     id: &str,
     profile: &str,
     session_id: u32,
-) -> Result<(), String> {
+) -> Result<RecoveredMove, String> {
     let entry = journal.get(id)?.ok_or("Transfer record not found.")?;
     let session = remotes.current(profile, Some(session_id))?;
     if session.host != entry.host {
         return Err("The host does not match the transfer.".into());
+    }
+    if entry.state == "restored_partial" {
+        return Ok(RecoveredMove::RestoredPartial);
     }
     let (directory, staged) = stage_path(&entry.original, &entry.id)?;
     if staged != entry.stage {
@@ -562,9 +591,10 @@ pub(super) async fn recover_active(
         }
         return finish_restored_move(journal, &entry);
     }
-    if entry.state == "published" {
+    if source_deletion_started(&entry.state) {
         let _ = super::transfer::tree::remote_remove(&session, &directory, true).await;
-        return journal.remove(id);
+        journal.remove(id)?;
+        return Ok(RecoveredMove::SourceAbsent);
     }
     Err(format!(
         "The original could not be located. Check {} on {}.",
@@ -626,18 +656,23 @@ pub(super) async fn check_interrupted(
             continue;
         }
         match recover_active(remotes, journal, &entry.id, profile_id, session_id).await {
-            Ok(()) => {
-                if entry.state == "published" && journal.get(&entry.id)?.is_some() {
-                    warnings.push(format!(
-                        "Check {} on {}. Some original contents may have been removed.",
-                        entry.original, entry.host
-                    ));
-                }
+            Ok(RecoveredMove::AtOriginal) => restored.push(entry.original),
+            Ok(RecoveredMove::RestoredPartial) => {
+                warnings.push(format!(
+                    "Check {} on {}. Some original contents may have been removed.",
+                    entry.original, entry.host
+                ));
                 restored.push(entry.original);
             }
+            Ok(RecoveredMove::SourceAbsent) => {}
             Err(error) => {
                 if !journal.reviewed_source("move", &entry.id, &entry.state)? {
-                    warnings.push(format!("Could not restore {}: {error} Check {} on {}.", entry.original, entry.stage, entry.host));
+                    let risk = if source_deletion_started(&entry.state) {
+                        " Some original contents may have been removed."
+                    } else {
+                        ""
+                    };
+                    warnings.push(format!("Could not restore {}: {error} Check {} on {}.{risk}", entry.original, entry.stage, entry.host));
                 }
             }
         }

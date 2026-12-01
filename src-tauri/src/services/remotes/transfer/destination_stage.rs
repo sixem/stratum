@@ -15,6 +15,7 @@ pub(super) async fn copy(
     job: &Transfer,
     id: &str,
     source: &str,
+    copied: Option<&mut super::move_source::CopiedSource>,
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(String, Option<String>, super::EntryKind), String> {
@@ -52,12 +53,13 @@ pub(super) async fn copy(
                 .map_err(|e| format!("Could not create destination staging: {e}"))?;
             journal.destination_identity(id, &stage.identity().map_err(|e| e.to_string())?)?;
             let result = async {
-                let (payload, kind) = super::download_entry(
+                let (payload, kind) = super::tree::download_entry_with_contents(
                     &job.remotes,
                     &job.profile,
                     job.session,
                     source,
                     &path,
+                    copied,
                     checkpoint,
                     progress,
                 )
@@ -125,6 +127,7 @@ pub(super) async fn copy(
                     (dest_profile, *dest_session),
                     source,
                     &stage,
+                    copied,
                     checkpoint,
                     progress,
                 )

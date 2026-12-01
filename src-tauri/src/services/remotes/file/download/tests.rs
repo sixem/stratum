@@ -76,6 +76,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
                     id,
                     &remote,
                     &out,
+                    None,
                     &mut || Ok(()),
                     &mut progress,
                 )
@@ -130,6 +131,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
             id,
             &remote,
             &out,
+            None,
             &mut || Ok(()),
             &mut |done, total| assert_eq!((done, total), (0, 0)),
         )
@@ -147,6 +149,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
                 id,
                 &remote,
                 &out,
+                None,
                 &mut || Ok(()),
                 &mut |done, total| {
                     if done == total {

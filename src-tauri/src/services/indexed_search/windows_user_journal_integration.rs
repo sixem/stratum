@@ -253,7 +253,11 @@ fn user_journal_replays_offline_changes_and_persists_its_checkpoint() {
     let next = batch.next;
     let UserReconcileOutcome::Committed {
         changed_paths: true,
-        entry_count: Some(entry_count),
+        change:
+            super::catalog::CatalogChange {
+                entry_count: Some(entry_count),
+                ..
+            },
     } = reconcile_user_journal_batch(&catalog, &mount, batch, &|| false).unwrap()
     else {
         panic!("Reconciliation did not publish the changed paths");
@@ -331,7 +335,10 @@ fn user_journal_replays_offline_changes_and_persists_its_checkpoint() {
         reconcile_user_journal_batch(&reopened, &mount, resize, &|| false).unwrap(),
         UserReconcileOutcome::Committed {
             changed_paths: true,
-            entry_count: None
+            change: super::catalog::CatalogChange {
+                entry_count: None,
+                ..
+            }
         }
     ));
     let resized: (i64, Option<i64>) = connection

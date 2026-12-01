@@ -5,6 +5,7 @@ use super::{ffmpeg::FfmpegTools, images, videos};
 use crate::domain::filesystem as fs;
 use serde::{Deserialize, Serialize};
 mod output;
+use fs::transfer::recovery::OverwriteJournal;
 use output::ConversionOutput;
 use std::collections::HashMap;
 use std::path::Path;
@@ -98,7 +99,8 @@ impl ConversionJobItem {
     }
 }
 
-pub fn convert_items(
+pub(crate) fn convert_items(
+    journal: &OverwriteJournal,
     items: Vec<ConversionJobItem>,
     mut on_progress: Option<&mut ConversionProgressCallback>,
     mut on_control: Option<&mut fs::TransferControlCallback>,
@@ -140,6 +142,7 @@ pub fn convert_items(
         );
 
         let result = convert_single_item(
+            journal,
             &item,
             &mut tools,
             processed_before,
@@ -203,6 +206,7 @@ pub fn convert_items(
 }
 
 fn convert_single_item(
+    journal: &OverwriteJournal,
     item: &ConversionJobItem,
     tools: &mut BatchTools,
     processed_before: usize,
@@ -214,7 +218,7 @@ fn convert_single_item(
     let result = run_encoder(
         item,
         tools,
-        &output.payload,
+        &output,
         processed_before,
         total_items,
         on_progress,
@@ -237,34 +241,28 @@ fn convert_single_item(
             ))),
         };
     }
-    output.commit().map_err(ConversionExecutionError::Failed)
+    output
+        .commit(journal)
+        .map_err(ConversionExecutionError::Failed)
 }
 
 fn run_encoder(
     item: &ConversionJobItem,
     tools: &mut BatchTools,
-    temp_output_path: &Path,
+    output: &ConversionOutput,
     processed_before: usize,
     total_items: usize,
     on_progress: &mut Option<&mut ConversionProgressCallback>,
     on_control: &mut Option<&mut fs::TransferControlCallback>,
 ) -> Result<(), String> {
     match item.clone() {
-        ConversionJobItem::Image {
-            source_path,
-            options,
-            ..
-        } => images::convert_image(
-            Path::new(&source_path),
-            temp_output_path,
+        ConversionJobItem::Image { options, .. } => images::convert_image(
+            &output.source,
+            &output.payload,
             &options,
             item.delete_source_after_success() || item.overwrite(),
         ),
-        ConversionJobItem::Video {
-            source_path,
-            mut options,
-            ..
-        } => {
+        ConversionJobItem::Video { mut options, .. } => {
             options.overwrite = Some(false);
             options.progress = Some(videos::VideoConvertProgressOptions {
                 completed_items: processed_before,
@@ -292,8 +290,8 @@ fn run_encoder(
                 .as_ref()
                 .map_err(String::clone)?;
             videos::convert_video(
-                source_path,
-                temp_output_path.to_string_lossy().to_string(),
+                output.source.to_string_lossy().into_owned(),
+                output.payload.to_string_lossy().into_owned(),
                 options,
                 installation,
                 Some(&mut video_progress),

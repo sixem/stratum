@@ -1,5 +1,6 @@
 // Exercise the Replace and Create new payloads through the same staging job as Work.
 use super::Fixture;
+use crate::domain::filesystem::transfer::recovery::OverwriteJournal;
 use crate::domain::media::conversion_jobs::{convert_items, ConversionReport};
 use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::{AnimationDecoder, Delay, Frame, Rgba, RgbaImage};
@@ -13,7 +14,7 @@ fn convert(source: &Path, destination: &Path, format: &str, replace: bool) -> Co
         "deleteSourceAfterSuccess": replace && source != destination,
         "options": { "format": format, "quality": 100, "overwrite": replace && source == destination }
     })).unwrap();
-    convert_items(vec![item], None, None).unwrap()
+    convert_items(&OverwriteJournal::for_test(), vec![item], None, None).unwrap()
 }
 
 #[test]
@@ -74,6 +75,46 @@ fn jpeg_conversion_applies_each_display_orientation_once() {
         assert_eq!(convert(&input, &input, "jpeg", true).converted, 1);
         check(&input);
     }
+}
+
+#[test]
+fn multi_image_ico_requires_create_new_even_when_the_target_is_ico() {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+    let dir = Fixture::new();
+    let input = dir.0.join("app.ico");
+    let output = dir.0.join("app.png");
+    let red = RgbaImage::from_pixel(16, 16, Rgba([255, 0, 0, 255]));
+    let blue = RgbaImage::from_pixel(32, 32, Rgba([0, 0, 255, 255]));
+    let frame = |pixels: &RgbaImage| {
+        IcoFrame::as_png(
+            pixels.as_raw(),
+            pixels.width(),
+            pixels.height(),
+            image::ColorType::Rgba8,
+        )
+        .unwrap()
+    };
+    IcoEncoder::new(File::create(&input).unwrap())
+        .encode_images(&[frame(&red), frame(&blue)])
+        .unwrap();
+    let original = fs::read(&input).unwrap();
+    for (path, format) in [(&input, "ico"), (&output, "png")] {
+        let report = convert(&input, path, format, true);
+        assert_eq!((report.converted, report.failed), (0, 1));
+        assert!(report.failures[0].contains("Choose Create new"));
+        assert_eq!(fs::read(&input).unwrap(), original);
+        assert!(!output.exists());
+    }
+    assert_eq!(convert(&input, &output, "png", false).converted, 1);
+    assert_eq!(image::open(&output).unwrap().to_rgba8(), blue);
+    assert_eq!(fs::read(&input).unwrap(), original);
+    fs::remove_file(&output).unwrap();
+    IcoEncoder::new(File::create(&input).unwrap())
+        .encode_images(&[frame(&red)])
+        .unwrap();
+    assert_eq!(convert(&input, &output, "png", true).converted, 1);
+    assert_eq!(image::open(&output).unwrap().to_rgba8(), red);
+    assert!(!input.exists());
 }
 
 #[test]

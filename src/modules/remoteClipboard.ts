@@ -2,9 +2,8 @@
 import { finishFileCut } from "@/api/clipboard";
 import { activeCuts, readRemoteClipboard, refreshFileClipboard, useClipboardStore, writeRemoteClipboard, type RemoteClipboard } from "./clipboardStore";
 import { connectRemote, useRemoteHosts } from "./remoteHosts";
-import { copyRemoteFiles, transferRemoteSelection } from "./remoteTransfer";
-
-type RemoteFolder = { profileId: string; sessionId: number; path: string };
+import { dispatchTransfer } from "./remoteTransfer";
+import type { RemoteFolder } from "@/lib/transferCommand";
 
 async function pasteRemoteSelection(clipboard: RemoteClipboard, destination: string | RemoteFolder) {
   const { entries, profileId, host, path, sequence } = clipboard;
@@ -17,7 +16,7 @@ async function pasteRemoteSelection(clipboard: RemoteClipboard, destination: str
     await connectRemote(profile);
     const sessionId = useRemoteHosts.getState().connections[profileId]?.sessionId;
     if (!sessionId) throw new Error("The source host is disconnected.");
-    const moved = await transferRemoteSelection(entries, { profileId, sessionId, path }, destination, moving);
+    const moved = await dispatchTransfer({ kind: "remote", entries, folder: { profileId, sessionId, path } }, destination, moving ? "move" : "copy");
     if (moved.length && useClipboardStore.getState().remote === clipboard) {
       const consumed = new Set(moved);
       const remaining = { ...clipboard, entries: entries.filter(entry => !consumed.has(entry.path)) };
@@ -42,11 +41,12 @@ export async function pasteIntoRemote(destination: RemoteFolder) {
   if (remote) return pasteRemoteSelection(remote, destination);
   const local = await refreshFileClipboard();
   if (!local.paths.length) return;
-  if (local.mode !== "move") { await copyRemoteFiles(local.paths, destination, "", "upload"); return; }
+  const source = { kind: "local" as const, paths: local.paths };
+  if (local.mode !== "move") { await dispatchTransfer(source, destination, "copy"); return; }
   if (activeCuts.has(local.sequence)) return;
   activeCuts.add(local.sequence);
   try {
-    const moved = await copyRemoteFiles(local.paths, destination, "", "upload", true);
+    const moved = await dispatchTransfer(source, destination, "move");
     if (moved.length) {
       await finishFileCut(local.sequence, moved);
       await refreshFileClipboard();

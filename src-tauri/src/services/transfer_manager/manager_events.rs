@@ -1,10 +1,10 @@
 // Event emission helpers for managed file-operation jobs.
 // Keeping this separate makes the queue and execution code easier to scan.
-use super::manager_state::TransferOperation;
+use super::manager_state::{TransferOperation, TransferOperationResult};
 use crate::domain::filesystem as fs;
 use crate::domain::filesystem::transfer::types::TransferJobStatus;
 use crate::domain::filesystem::transfer::types::TransferQueueSnapshot;
-use crate::services::operation_events::{OperationEvents, Origin, TransferCounts, TransferOutcome};
+use crate::services::operation_events::{OperationEvents, Origin, TransferOutcome};
 #[cfg(not(test))]
 use tauri::{Emitter, Manager};
 
@@ -75,20 +75,42 @@ pub(super) fn build_event_emitter(
 
 // Only the owner that removed the queued job may finish it. Planning errors
 // and cancellation before execution have no attempted item outcomes.
+pub(super) fn unstarted_result(
+    operation: &TransferOperation,
+    error: String,
+) -> Result<TransferOperationResult, String> {
+    #[cfg(windows)]
+    {
+        use crate::services::remotes::transfer::{BatchResult, Direction};
+        let total = match operation {
+            TransferOperation::Remote(job) => match &job.direction {
+                Direction::Rename { entries, .. } => entries.len(),
+                _ => 1,
+            },
+            TransferOperation::RemoteBatch(batch) => batch.items.len(),
+            _ => return Err(error),
+        };
+        Ok(TransferOperationResult::RemoteBatch(BatchResult::finish(
+            total,
+            Vec::new(),
+            Some(error),
+        )))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = operation;
+        Err(error)
+    }
+}
+
 pub(super) fn finish_unstarted(
     events: &OperationEvents,
     id: &str,
     operation: &TransferOperation,
     status: TransferJobStatus,
 ) {
-    let skipped = match operation {
-        TransferOperation::Copy { .. } => 0,
-        #[cfg(windows)]
-        TransferOperation::Remote(_) | TransferOperation::RemoteBatch(_) => 0,
-        TransferOperation::Transfer { options, .. } => {
-            options.as_ref().map_or(0, |o| o.skipped_by_prompt)
-        }
-        _ => return,
+    let Some(counts) = operation.unstarted_counts() else {
+        return;
     };
     let outcome = if status == TransferJobStatus::Cancelled {
         TransferOutcome::Cancelled
@@ -97,11 +119,5 @@ pub(super) fn finish_unstarted(
     };
     events
         .operation(Some(id), Origin::User, [])
-        .finish_transfer(
-            outcome,
-            TransferCounts {
-                skipped,
-                ..Default::default()
-            },
-        );
+        .finish_transfer(outcome, counts);
 }

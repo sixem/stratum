@@ -412,7 +412,8 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
             r"C:\Parent\Item_%".to_owned(),
             r"c:\OldSpelling.txt".to_owned()
         ])
-        .unwrap());
+        .unwrap()
+        .is_some());
     // A case-only rename with a known old spelling replaces only that entry.
     writer.insert_batch(&[record("oldspelling.txt")]).unwrap();
     writer.finish().unwrap();
@@ -437,7 +438,8 @@ fn uncertain_path_casing_rolls_back_the_whole_reconcile_batch() {
     let mut writer = store.begin_write().unwrap();
     assert!(!writer
         .remove_path_trees(&[r"C:\Earlier.txt".to_owned(), r"C:\mixed\CASE_%".to_owned()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     drop(writer);
 
     let mut expected = retained.to_vec();
@@ -447,7 +449,8 @@ fn uncertain_path_casing_rolls_back_the_whole_reconcile_batch() {
     let mut no_alias = store.begin_write().unwrap();
     assert!(no_alias
         .remove_path_trees(&[r"C:\MiXeD\CASE".to_owned()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     no_alias.finish().unwrap();
     assert_eq!(installed_paths(&store), expected);
 }
@@ -461,12 +464,18 @@ fn watched_reconciliation_rolls_back_when_a_subtree_exceeds_its_delete_budget() 
 
     let subtree = [r"C:\folder".to_owned()];
     let mut over_budget = store.begin_write().unwrap();
-    assert!(!over_budget.remove_watched_path_trees(&subtree, 2).unwrap());
+    assert_eq!(
+        over_budget.remove_bounded_path_trees(&subtree, 2).unwrap(),
+        None
+    );
     drop(over_budget);
     assert_eq!(installed_paths(&store), paths);
 
     let mut bounded = store.begin_write().unwrap();
-    assert!(bounded.remove_watched_path_trees(&subtree, 3).unwrap());
+    assert_eq!(
+        bounded.remove_bounded_path_trees(&subtree, 3).unwrap(),
+        Some(3)
+    );
     bounded.finish().unwrap();
     assert!(installed_paths(&store).is_empty());
 }
@@ -529,9 +538,12 @@ fn watched_subtree_comparison_detects_kind_spelling_and_name_changes() {
         .begin_watched_write_if_changed(folder, &replacement, 1)
         .unwrap()
         .unwrap();
-    assert!(writer
-        .remove_watched_path_trees(&[folder.into()], 1)
-        .unwrap());
+    assert_eq!(
+        writer
+            .remove_bounded_path_trees(&[folder.into()], 1)
+            .unwrap(),
+        Some(1)
+    );
     writer.insert_batch(&replacement).unwrap();
     writer.finish().unwrap();
     assert_eq!(installed_paths(&store), [r"C:\folder\Child"]);
@@ -550,13 +562,15 @@ fn new_paths_need_a_consistent_indexed_ancestor_spelling() {
     let mut ambiguous = store.begin_write().unwrap();
     assert!(!ambiguous
         .remove_path_trees(&[r"C:\pArEnT\new\leaf.txt".into()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     drop(ambiguous);
 
     let mut canonical = store.begin_write().unwrap();
     assert!(canonical
         .remove_path_trees(&[r"C:\Parent\new\leaf.txt".into()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     canonical.finish().unwrap();
     assert_eq!(installed_paths(&store), [r"D:\pArEnT", r"c:\Parent"]);
 }

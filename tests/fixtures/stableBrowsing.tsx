@@ -34,7 +34,13 @@ useSettingsStore.setState({ deferOffscreenRemovals: true, remoteThumbnails: fals
 useRemoteHosts.setState({ profiles: [{ id: "host", name: "Test", destination: "test.example", startPath: "" }],
   connections: { host: { epoch: 1, status: "connected", sessionId: 7, path: "/test" } } });
 let journal: RecoveryDetail[] = [{ id: "notice", kind: "delete", host: "test.example", original: "/test/folder",
-  sourceHost: "test.example", location: "/test/folder", state: "restored_partial" }];
+  sourceHost: "test.example", location: "/test/folder", state: "restored_partial",
+  atOriginal: true, partialDeletionRisk: true, actions: ["acknowledge"] }, {
+  id: "move", kind: "move", host: "test.example", sourceHost: "test.example", original: "/test/notes",
+  location: "/test/.staged/item", state: "destination_published", atOriginal: false,
+  partialDeletionRisk: false, actions: ["retry", "acknowledge"],
+}];
+let originalOccupied = true;
 const overwrite = { id: "overwrite", destination: "C:\\to\\report.txt", previous: "C:\\stage\\previous",
   incoming: "C:\\stage\\incoming\\item", message: "The destination is occupied." };
 let overwrites = [overwrite];
@@ -49,7 +55,12 @@ mockIPC((command, args) => {
     check(args.id === overwrite.id, "Wrong local overwrite record");
     overwrites = [];
   }
-  if (command === "remote_finish_interrupted_transfers") return { restored: [], warnings: ["Partial deletion of /test/folder"] };
+  if (command === "remote_finish_interrupted_transfers") {
+    check(args.profileId === "host" && args.sessionId === 7, "Recovery used the wrong session");
+    if (originalOccupied) return { restored: [], warnings: ["Partial deletion of /test/folder", "Cannot restore /test/notes"] };
+    journal = journal.filter(item => item.id !== "move");
+    return { restored: ["/test/notes"], warnings: [] };
+  }
   if (command === "remote_recovery_acknowledge") {
     check(args.host === journal[0].host && args.kind === "delete" && args.id === journal[0].id && args.state === journal[0].state, "Wrong recovery record");
     journal = [];
@@ -183,7 +194,7 @@ async function run() {
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
   button(".prompt-actions button").click();
   await next();
-  check(journal.length === 1, "Closing the immediate warning acknowledged it");
+  check(journal.length === 2, "Closing the immediate warning acknowledged it");
   flushSync(() => root.render(null));
   flushSync(() => root.render(work()));
   await next();
@@ -193,8 +204,25 @@ async function run() {
   const remote = '[aria-label="SFTP recovery"]';
   const localText = document.querySelector(local)?.textContent ?? "";
   check([overwrite.destination, overwrite.previous, overwrite.incoming].every(path => localText.includes(path)), "Missing overwrite locations");
-  const details = document.querySelector(remote)?.textContent ?? "";
-  check(details.includes("test.example") && details.includes("/test/folder") && details.includes("already have been deleted"), "Recovery details missing after remount");
+  const [partial, intact] = document.querySelectorAll(remote + " .recovery-item");
+  check(partial.textContent?.includes("/test/folder") && partial.textContent.includes("Check original") &&
+    partial.textContent.includes("already have been deleted"), "Missing risk for the restored folder");
+  check(!partial.textContent?.includes("Retry host recovery"), "Work offered to retry a restored record");
+  check(intact.textContent?.includes("/test/.staged/item") && !intact.textContent.includes("already have been deleted"),
+    "Work warned of deletions before move cleanup began");
+  const connections = useRemoteHosts.getState().connections;
+  useRemoteHosts.setState({ connections: {} });
+  await next();
+  check(!intact.textContent?.includes("Retry host recovery") && intact.textContent?.includes("Acknowledge"),
+    "Offline recovery offered an unavailable host action");
+  useRemoteHosts.setState({ connections });
+  await next();
+  const retry = [...intact.querySelectorAll("button")].find(node => node.textContent?.includes("Retry host recovery"));
+  check(retry, "Work did not offer to restore the staged move");
+  originalOccupied = false;
+  retry!.click();
+  await next();
+  check(!intact.isConnected && journal.length === 1, "Retry did not refresh the surviving recovery records");
   button(remote + " .recovery-item button").click();
   await next();
   check(!journal.length && document.querySelector(local), "Closing SFTP recovery hid the local overwrite");

@@ -30,12 +30,10 @@ import { useEntryMenuItems } from "../menus/useEntryMenuItems";
 import { appendWindowsMenuItem } from "../menus/appendWindowsMenuItem";
 import { useLayoutMenuItems } from "../menus/useLayoutMenuItems";
 import { useListColumnMenu } from "../menus/useListColumnMenu";
-import { isCurrentPaneDirectory, useOtherPaneDirectory, usePaneTransferTarget } from "../menus/usePaneTransferTarget";
-import { copyRemoteFiles } from "@/modules/remoteTransfer";
+import { useLocalPaneDirectory } from "../menus/usePaneTransferTarget";
+import { usePaneTransferCommand } from "../menus/usePaneTransferCommand";
+import type { TransferAction } from "@/lib/transferCommand";
 import { buildFolderSelectionItems, invertFolderSelection, selectFolderExtension } from "../menus/entryMenu/buildFolderSelectionItems";
-import type { PaneTransfer } from "../menus/entryMenu/buildPaneTransferItems";
-import { createMoveDestinationGuard } from "@/lib/moveDestination";
-import { matchingDropPaths } from "@/api/fs";
 import { withContextMenuShortcuts } from "../menus/contextMenuShortcuts";
 import { resolveContextTargets } from "../menus/entryMenu/shared";
 import type { CreateFolderWithSelection } from "../menus/entryMenu/showFolderWithSelectionPrompt";
@@ -189,37 +187,15 @@ export const useAppContextMenus = ({
   const hiddenMenuActions = useSettingsStore((state) => state.hiddenContextMenuActions);
   const keybinds = useSettingsStore((state) => state.keybinds);
   const canPaste = useClipboardStore((state) => Boolean(state.clipboard?.paths.length || state.remote?.entries.length));
-  // A shortcut remains usable when its menu entry is hidden.
-  const transfersEnabled = menuPaneTransfers || Boolean(keybinds.copyToOtherPane || keybinds.moveToOtherPane);
-  const transferTarget = usePaneTransferTarget(pane, currentPath, onRefreshTransferDestination);
-  const otherTransferPane = useOtherPaneDirectory(pane);
-  const remoteTarget = currentPath && transfersEnabled && otherTransferPane?.kind === "remote" ? otherTransferPane : undefined;
-  const transfer = useCallback<PaneFileCommands["transfer"]>((mode, paths) => {
-    const visiblePaths = paths.filter((path) => entryByPath.has(path));
-    if (remoteTarget) {
-      if (!visiblePaths.length ||
-          !isCurrentPaneDirectory(pane, remoteTarget)) return false;
-      void copyRemoteFiles(visiblePaths, remoteTarget, currentPath, "upload", mode === "move");
-      return true;
-    }
-    if (!transferTarget) return false;
-    const check = createMoveDestinationGuard(visiblePaths)(transferTarget.path);
-    if (check === true) return false;
-    void (async () => {
-      if (typeof check === "function" && await check(matchingDropPaths)) return;
-      await transferTarget.run((destination) => mode === "copy"
-        ? onCopyEntries(visiblePaths, destination)
-        : onMoveEntries(visiblePaths, destination));
-    })().catch(error => usePromptStore.getState().showPrompt({
-      title: "Pane transfer failed", content: toMessage(error, "Could not check the destination folder."), confirmLabel: "OK", cancelLabel: null,
-    }));
-    return true;
-  }, [entryByPath, onCopyEntries, onMoveEntries, transferTarget, remoteTarget, pane, currentPath]);
-  const paneTransfer = useMemo<PaneTransfer | undefined>(() => (transferTarget || remoteTarget) && ({
-    destination: remoteTarget?.path ?? transferTarget!.path,
-    run: transfer,
-    accepts: remoteTarget ? paths => paths.length > 0 && paths.every(path => entryByPath.has(path)) : undefined,
-  }), [transfer, transferTarget, remoteTarget, entryByPath]);
+  useLocalPaneDirectory(pane, currentPath, onRefreshTransferDestination);
+  const localSelection = useCallback((paths: string[]) => ({
+    kind: "local" as const, paths: paths.filter(path => entryByPath.has(path)),
+  }), [entryByPath]);
+  const localTransfer = useCallback((action: TransferAction, paths: string[], destination: string) =>
+    action === "copy" ? onCopyEntries(paths, destination) : onMoveEntries(paths, destination), [onCopyEntries, onMoveEntries]);
+  const paneTransfer = usePaneTransferCommand(pane, currentPath, localSelection, localTransfer);
+  const transfer = useCallback<PaneFileCommands["transfer"]>((mode, paths) =>
+    paneTransfer(paths)?.run(mode) ?? false, [paneTransfer]);
   const paneFileCommands = useMemo<PaneFileCommands>(() => ({
     transfer,
     selectSameExtension: (path) => Boolean(currentPath) && selectFolderExtension(entryByPath, onSelectionChange, path),

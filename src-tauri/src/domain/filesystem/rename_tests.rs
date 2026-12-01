@@ -84,6 +84,16 @@ fn reruns_destination_check_and_leaves_a_late_file_intact() {
 }
 
 #[test]
+fn rename_preserves_a_name_made_of_nonbreaking_space() {
+    let fixture = Fixture::new();
+    let source = fixture.write("source.txt", b"source");
+    let renamed =
+        rename_entry(source.to_string_lossy().into_owned(), "\u{a0}".into(), None).unwrap();
+    assert_eq!(Path::new(&renamed.path), fixture.0.join("\u{a0}"));
+    assert_eq!(fs::read(renamed.path).unwrap(), b"source");
+}
+
+#[test]
 fn rename_undo_leaves_a_replacement_and_can_restore_the_original() {
     let fixture = Fixture::new();
     let source = fixture.write("source.txt", b"original");

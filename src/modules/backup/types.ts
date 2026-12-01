@@ -1,6 +1,6 @@
 import type { BatchRenamePreset } from "../batchRenamePresetStore";
 import type { QuickMovePreferences } from "../quickMovePreferences";
-import type { Settings } from "../settings.types";
+import type { PortableSettings } from "../settings.preferences";
 import type { Workspace, WorkspaceLayout, WorkspaceSession } from "../workspaceStore";
 import type { RemoteProfile } from "../remoteProfiles";
 
@@ -14,7 +14,7 @@ export type BackupWorkspace = Workspace & {
 };
 
 export type BackupProfile = {
-  settings: Omit<Settings, "ffmpegPath">;
+  settings: PortableSettings;
   settingsVersion: number;
   renamePresets: BatchRenamePreset[];
   current: WorkspaceSession;

@@ -418,7 +418,12 @@ fn cross_volume_move_retains_new_source_files() {
     )
     .unwrap();
     assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
-    assert_eq!(report.copied, 1);
+    assert_eq!(
+        report.status,
+        crate::domain::filesystem::transfer::outcome::TransferOutcome::Failed
+    );
+    assert!(report.published);
+    assert_eq!(report.copied, 0);
     assert_eq!(report.moved, 0);
     assert!(report.moved_entries.is_empty());
     assert_eq!(

@@ -40,7 +40,6 @@ export const useFileManagerCopy = ({
   // Keep Undo guarded while copy or move requests are preparing or running.
   const activeCopyRequestCountRef = useRef(0);
   const registerTransferJob = useTransferStore((state) => state.registerFileJob);
-  const recordTransferJobOutcome = useTransferStore((state) => state.recordJobOutcome);
   const trackRequest = useCallback(() => {
     activeCopyRequestCountRef.current++;
     copyInFlightRef.current = true;
@@ -83,17 +82,12 @@ export const useFileManagerCopy = ({
           job.id,
         );
         showTransferResult(promptStore, operationLabel, report);
-        if (report.copied > 0 && currentPathRef.current === target) {
+        if (report.published && currentPathRef.current === target) {
           await refreshAfterChange();
         }
-        if (report.copied > 0) {
+        if (report.published) {
           onDirectoryChildrenChanged?.([target]);
         }
-        recordTransferJobOutcome(job.id, {
-          copied: report.copied,
-          skipped: report.skipped,
-          failures: report.failures.length,
-        });
         return report;
       } catch (error) {
         if (isTransferCancelledError(error)) {
@@ -101,9 +95,6 @@ export const useFileManagerCopy = ({
             await refreshAfterChange();
           }
           return null;
-        }
-        if (job) {
-          recordTransferJobOutcome(job.id, { failures: 1 });
         }
         const message = getTransferErrorMessage(
           error,
@@ -127,7 +118,6 @@ export const useFileManagerCopy = ({
       currentPathRef,
       log,
       onDirectoryChildrenChanged,
-      recordTransferJobOutcome,
       registerTransferJob,
       refreshAfterChange,
       trackRequest,
@@ -168,13 +158,9 @@ export const useFileManagerCopy = ({
       currentPathKey: normalizeDropPath(currentPathRef.current),
       onRefresh: refreshAfterChange,
       onRecordMoveUndo: (entries) => onRecordMoveUndo(entries, createdFolder),
-      transferStore: {
-        registerTransferJob,
-        recordTransferJobOutcome,
-        updateTransferLabel: useTransferStore.getState().updateJobLabel,
-      },
+      registerTransferJob,
     });
-  }, [currentPathRef, onRecordMoveUndo, recordTransferJobOutcome, refreshAfterChange, registerTransferJob]);
+  }, [currentPathRef, onRecordMoveUndo, refreshAfterChange, registerTransferJob]);
 
   const moveEntriesInView = useCallback(async (paths: string[], destination: string) => {
     const moveHistoryWorkspace = captureMoveHistoryWorkspace();
@@ -210,7 +196,7 @@ export const useFileManagerCopy = ({
       const folder = await createTrackedFolder(parent, name);
       onCreated();
       const report = await runMoveOperation(paths, folder.path, workspace, finishPreparing, folder);
-      if (report?.moved || report?.copied) return folder.path;
+      if (report?.published) return folder.path;
       try {
         await removeCreatedFolderIfEmpty(folder);
       } catch (error) {

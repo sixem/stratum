@@ -24,6 +24,28 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
     server: { middlewareMode: true, watch: { ignored: ["**"] } },
   });
   try {
+    values.set("stratum.settings", JSON.stringify({ version: 10, settings: { gridSize: "large", sidebarShowTips: false } }));
+    values.set("stratum.bottom-pane", JSON.stringify({ state: { defaultViewMode: "list" } }));
+    const { useSettingsStore, hasStoredIndexingPreference } = await server.ssrLoadModule("/src/modules/settings.store.ts");
+    const { DEFAULT_SETTINGS } = await server.ssrLoadModule("/src/modules/settings.preferences.ts");
+    const migrated = useSettingsStore.getState();
+    assert.equal(migrated.gridSize, "normal");
+    assert.equal(migrated.lastUsedViewMode, "list");
+    assert.deepEqual(migrated.sidebarHiddenSections, ["tips"]);
+    assert.equal(migrated.rememberTabGridSize, false);
+    assert.equal(migrated.gridNameEllipsis, "end");
+    assert.equal(migrated.thumbnailFit, "cover");
+    assert.equal(hasStoredIndexingPreference(), false);
+    assert.equal("indexedSearchEnabled" in JSON.parse(values.get("stratum.settings")).settings, false);
+
+    const saved = { ...DEFAULT_SETTINGS, sidebarWidth: 284, ffmpegPath: "export-machine.exe", darkMode: true };
+    useSettingsStore.getState().setSettings(saved);
+    assert.deepEqual(JSON.parse(values.get("stratum.settings")).settings, saved);
+    const storeModule = await server.moduleGraph.getModuleByUrl("/src/modules/settings.store.ts");
+    server.moduleGraph.invalidateModule(storeModule);
+    const { useSettingsStore: reopened } = await server.ssrLoadModule("/src/modules/settings.store.ts");
+    for (const key of Object.keys(saved)) assert.deepEqual(reopened.getState()[key], saved[key], key);
+
     const { captureStratumBackup, applyStratumBackup } = await server.ssrLoadModule("/src/modules/backup/profile.ts");
     const { readStratumBackup } = await server.ssrLoadModule("/src/modules/backup/schema.ts");
     const { useSessionStore, useBottomSessionStore, createSessionTab } = await server.ssrLoadModule("/src/modules/sessionStore.ts");
@@ -41,6 +63,8 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
     values.set("stratum.preview.volume", "0.45");
     values.set("stratum.preview.muted", "true");
     const full = captureStratumBackup("full", selected);
+    const { ffmpegPath, ...portable } = saved;
+    assert.deepEqual(full.profile.settings, portable);
     assert.equal(full.profile.previewPreferences.muted, true);
     const workspaces = captureStratumBackup("workspaces", selected);
     const excluded = captureStratumBackup("workspaces", selected, false);
@@ -55,8 +79,12 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
       useRemoteHosts.setState({ profiles: [], connections: {} });
       values.clear();
     };
+    reopened.getState().updateSettings({ ffmpegPath: "local-machine.exe", darkMode: false });
     clean();
-    const parsedFull = readStratumBackup(JSON.stringify(full));
+    const importedFull = JSON.parse(JSON.stringify(full));
+    importedFull.profile.settings.ffmpegPath = "foreign-machine.exe";
+    const parsedFull = readStratumBackup(JSON.stringify(importedFull));
+    assert.deepEqual(parsedFull.profile.settings, portable);
     failingKey = "stratum.remoteHosts";
     assert.throws(() => applyStratumBackup(parsedFull, { conflicts: "copies", restorePreferences: true, openSession: true }), /Couldn't save/);
     assert.equal(useWorkspaceStore.getState().workspaces.length, 0);
@@ -64,6 +92,8 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
     assert.equal(values.size, 0);
     failingKey = null;
     applyStratumBackup(parsedFull, { conflicts: "copies", restorePreferences: true, openSession: true });
+    assert.equal(reopened.getState().ffmpegPath, "local-machine.exe");
+    assert.deepEqual(JSON.parse(values.get("stratum.settings")).settings, { ...saved, ffmpegPath: "local-machine.exe" });
     assert.equal(values.get("stratum.preview.muted"), "true");
     assert.equal(values.get("stratum.preview.volume"), "0.45");
     assert.deepEqual(useRemoteHosts.getState().profiles, [host, unused]);

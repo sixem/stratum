@@ -2,7 +2,6 @@
 import { SETTINGS_STORAGE_VERSION, PREVIEW_STRIP_OPEN_KEY, PREVIEW_VOLUME_KEY, AUDIO_PREVIEW_VOLUME_KEY, PREVIEW_MUTED_KEY } from "@/constants/settings";
 import { DEFAULT_PREVIEW_VOLUME, readPreviewMuted, readPreviewVolume } from "@/lib/previewVolume";
 import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
-import { folderPathKey } from "@/lib/paths";
 import { serializeBatchRenamePresets, useBatchRenamePresetStore } from "../batchRenamePresetStore";
 import type { BatchRenamePreset } from "../batchRenamePresetStore";
 import { DEFAULT_BOTTOM_PANE_LAYOUT, serializeBottomPane, useBottomPaneStore } from "../bottomPaneStore";
@@ -14,9 +13,10 @@ import {
   putQuickMoveWorkspacePreferences,
   serializeQuickMovePreferences,
 } from "../quickMoveStore";
-import { getRecentMoveHistory, publishRecentMoveHistory, serializeRecentMoveHistory } from "../recentMoveStore";
+import { getRecentMoveHistory, keepRecentMoves, publishRecentMoveHistory, serializeRecentMoveHistory } from "../recentMoveStore";
 import { getPaneSessionStore, serializePaneSession } from "../sessionStore";
 import { DEFAULT_SETTINGS } from "../settings.defaults";
+import { portableSettings, restorePortableSettings } from "../settings.preferences";
 import { coerceSettings } from "../settings.normalize";
 import { serializeSettings, useSettingsStore } from "../settings.store";
 import { fillTabGridSizes, getDefaultTabGridSize, getTabGridSizeOnEnable } from "../tabGridSize";
@@ -73,7 +73,7 @@ export const captureStratumBackup = (scope: StratumBackup["scope"], selected: Re
   }
   const { showBreadcrumbs } = useBottomPaneStore.getState();
   const previous = state.previous;
-  const { ffmpegPath: _toolPath, ...settings } = coerceSettings(useSettingsStore.getState());
+  const settings = portableSettings(coerceSettings(useSettingsStore.getState()));
   const backup: StratumBackup = {
     ...header,
     scope,
@@ -126,16 +126,6 @@ const mergeRenamePresets = (incoming: BatchRenamePreset[]) => {
   })];
 };
 
-const keepRecentMoves = (paths: readonly string[], limit: number) => {
-  const seen = new Set<string>();
-  return paths.filter((path) => {
-    const key = folderPathKey(path);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).slice(0, limit);
-};
-
 export const applyStratumBackup = (backup: StratumBackup, options: BackupImportOptions) => {
   const currentHosts = useRemoteHosts.getState().profiles;
   const hostPlan = planBackupRemoteHosts(backup, currentHosts, options.remoteHostMappings);
@@ -146,7 +136,7 @@ export const applyStratumBackup = (backup: StratumBackup, options: BackupImportO
   const preferences = options.restorePreferences ? profile : undefined;
   const currentSettings = useSettingsStore.getState();
   // Availability checks run the configured tool. Its executable is chosen on this PC.
-  const settings = preferences && { ...preferences.settings, ffmpegPath: currentSettings.ffmpegPath };
+  const settings = preferences && restorePortableSettings(preferences.settings, currentSettings);
   const gridSizeOnEnable = settings ? getTabGridSizeOnEnable(settings, currentSettings) : undefined;
   const limit = settings?.recentMoveLimit ?? currentSettings.recentMoveLimit;
   const presets = preferences && mergeRenamePresets(preferences.renamePresets);

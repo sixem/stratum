@@ -13,7 +13,9 @@ import { resizeThumbnails } from "@/modules/resizeThumbnails";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { useSettingsStore } from "@/modules/settings.store";
-import { isCurrentPaneDirectory, useOtherPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { usePaneTransferCommand } from "@/hooks/ui/menus/usePaneTransferCommand";
+import { buildPaneTransferItems } from "@/hooks/ui/menus/entryMenu/buildPaneTransferItems";
+import { withContextMenuShortcuts } from "@/hooks/ui/menus/contextMenuShortcuts";
 import type { PanePreviewBindings, PreviewGallerySource } from "@/hooks/ui/view/useQuickPreview";
 import type { LinkedPane } from "@/lib/paneLink";
 import type { SortState, ViewMode } from "@/types";
@@ -21,7 +23,6 @@ import { isPreviewableEntry } from "@/lib/fileKind";
 import { isEditableElement } from "@/lib";
 import { openRemoteFile } from "./remoteOpen";
 import { showLocalCopies } from "./LocalCopies";
-import { copyRemoteFiles } from "@/modules/remoteTransfer";
 import { canBrowseEntry, remoteParent, type RemoteEntry } from "./remoteDirectory";
 import { useRemoteThumbnails } from "./useRemoteThumbnails";
 import { useRemoteEntryDrag } from "./useRemoteEntryDrag";
@@ -34,7 +35,6 @@ import { buildEntryOpenItems } from "@/hooks/ui/menus/entryMenu/buildEntryOpenIt
 import { buildEntryRenameItems } from "@/hooks/ui/menus/entryMenu/buildEntryRenameItems";
 import type { ContextMenuItem } from "@/types";
 import { useRemoteOperations } from "./useRemoteOperations";
-import { moveRemoteEntries } from "./remoteMove";
 import { useClipboardStore, writeRemoteClipboard } from "@/modules/clipboardStore";
 import { clearRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
 import { useRemoteHosts } from "@/modules/remoteHosts";
@@ -75,12 +75,16 @@ export function RemoteEntries(props: Props) {
   const hoveredDrop = useRemoteDrag(state => state.remoteTarget?.pane === props.pane && state.remoteTarget.kind === "remote-entry" ? state.remoteTarget.path : null);
   const settings = useSettingsStore();
   const canPaste = useClipboardStore(state => Boolean(state.remote?.entries.length || state.clipboard?.paths.length));
-  const otherPane = useOtherPaneDirectory(props.pane);
   const parent = settings.showParentEntry && !props.search.trim() && entries.length > 0 && path !== "/" ? remoteParent(path) : null;
   const items = useMemo(() => buildEntryItems(entries, parent), [entries, parent]);
   const paths = useMemo(() => items.map(item => item.type === "parent" ? item.path : item.entry.path), [items]);
   const entryByPath = useMemo(() => new Map(entries.map(entry => [entry.path, entry])), [entries]);
-  const startDrag = useRemoteEntryDrag(props.pane, hostId, sessionId, props.directoryPath, entryByPath);
+  const folder = useMemo(() => ({ profileId: hostId, sessionId, path: props.directoryPath }), [hostId, sessionId, props.directoryPath]);
+  const remoteSelection = useCallback((paths: string[]) => ({
+    kind: "remote" as const, folder, entries: selectedRemoteEntries(paths, entryByPath),
+  }), [folder, entryByPath]);
+  const paneTransfer = usePaneTransferCommand(props.pane, folder, remoteSelection);
+  const startDrag = useRemoteEntryDrag(props.pane, hostId, sessionId, props.directoryPath, entryByPath, parent);
   const key = JSON.stringify([hostId, sessionId, path]);
   const selectionKey = JSON.stringify([props.tabId, hostId, sessionId, props.sessionEpoch, props.directoryPath]);
   const container = useRef<HTMLDivElement>(null);
@@ -126,6 +130,8 @@ export function RemoteEntries(props: Props) {
       ops.deleteEntries(selectedRemoteEntries(selected, entryByPath));
     } else if (!event.repeat && binding === settings.keybinds.quickMove && selected.size) {
       return quickMove(selectedRemoteEntries(selected, entryByPath));
+    } else if (!event.repeat && binding && (binding === settings.keybinds.copyToOtherPane || binding === settings.keybinds.moveToOtherPane)) {
+      return paneTransfer([...selected])?.run(binding === settings.keybinds.copyToOtherPane ? "copy" : "move") ?? false;
     } else if (binding === "Alt+Enter") {
       const items = selectedRemoteEntries(selected, entryByPath);
       if (!event.repeat && items.length === 1) showRemoteProperties({ profileId: hostId, sessionId, path: items[0].path });
@@ -137,7 +143,8 @@ export function RemoteEntries(props: Props) {
     return true;
   }, [copySelection, paste, selection.selected, selection.getAnchorPath, selection.setSelection, selection.clearSelection,
     settings.keybinds.renameSelection, settings.keybinds.deleteSelection, entryByPath, entries,
-    ops.startRename, ops.startBatchRename, ops.deleteEntries, quickMove, settings.keybinds.quickMove, hostId, sessionId]);
+    ops.startRename, ops.startBatchRename, ops.deleteEntries, quickMove, settings.keybinds.quickMove,
+    paneTransfer, settings.keybinds.copyToOtherPane, settings.keybinds.moveToOtherPane, hostId, sessionId]);
   const createPrompt = useCreateEntryPrompt();
   const createFolderAndOpen = async (folder: string, name: string) => {
     if (await ops.create(folder, name, true)) props.onNavigate(`${folder.replace(/\/$/, "")}/${name}`);
@@ -293,15 +300,6 @@ export function RemoteEntries(props: Props) {
   const menuEntries = !menuEntry ? [] : selection.selected.has(menuEntry.path)
     ? selectedRemoteEntries(selection.selected, entryByPath) : [menuEntry];
   const menuPaths = menuEntries.map(entry => entry.path);
-  const localTarget = settings.menuPaneTransfers && otherPane?.kind === "local" && menuEntries.length > 0 &&
-    menuEntries.every(entry => !entry.isSymlink) ? otherPane : undefined;
-  const remoteTarget = settings.menuPaneTransfers && otherPane?.kind === "remote" &&
-    (otherPane.profileId !== hostId || otherPane.sessionId !== sessionId || otherPane.path !== props.directoryPath) &&
-    menuPaths.length > 0 ? otherPane : undefined;
-  const download = () => {
-    if (!localTarget || !isCurrentPaneDirectory(props.pane, localTarget)) return;
-    void copyRemoteFiles(menuPaths, { profileId: hostId, sessionId, path }, localTarget.path, "download");
-  };
   const showCreate = (folder: string, kind: "file" | "folder") => createPrompt({
     kind, parentPath: folder, preserveWhitespace: true,
     onCreate: (target, name) => ops.create(target, name, kind === "folder"),
@@ -331,20 +329,7 @@ export function RemoteEntries(props: Props) {
     { id: "entry-quick-move", label: "Quick Move…", icon: "paste-into-folder", onSelect: () => quickMove(menuEntries) },
     ...(menuEntry.isDir && !menuEntry.isSymlink && menuPaths.length === 1 ? [{ id: "paste", icon: "paste-into-folder" as const,
       label: "Paste into folder", disabled: !canPaste, onSelect: () => paste(menuEntry.path) }] : []),
-    ...(localTarget ? [{ id: "copy-to-pane", icon: "copy" as const, label: "Copy to other pane", tooltip: localTarget.path, onSelect: download }] : []),
-    ...(localTarget ? [{ id: "move-to-local-pane", icon: "paste-into-folder" as const, label: "Move to other pane", tooltip: localTarget.path,
-      onSelect: () => { if (!isCurrentPaneDirectory(props.pane, localTarget)) return;
-        void copyRemoteFiles(menuPaths, { profileId: hostId, sessionId, path }, localTarget.path, "download", true, { sourceEntries: entryByPath }); } }] : []),
-    ...(remoteTarget ? [{ id: "copy-to-remote-pane", icon: "copy" as const, label: "Copy to other pane", tooltip: remoteTarget.path,
-      onSelect: () => { if (!isCurrentPaneDirectory(props.pane, remoteTarget)) return;
-        void copyRemoteFiles(menuPaths, { profileId: hostId, sessionId, path }, "", "download", false, { remoteTarget, sourceEntries: entryByPath }); } }] : []),
-    ...(remoteTarget ? [{ id: "move-to-pane", icon: "paste-into-folder" as const, label: "Move to other pane", tooltip: remoteTarget.path,
-      onSelect: () => { if (!isCurrentPaneDirectory(props.pane, remoteTarget)) return;
-        if (remoteTarget.profileId === hostId && remoteTarget.sessionId === sessionId) {
-          void moveRemoteEntries(menuEntries, hostId, sessionId, props.directoryPath, remoteTarget.path);
-        } else {
-          void copyRemoteFiles(menuPaths, { profileId: hostId, sessionId, path }, "", "download", true, { remoteTarget, sourceEntries: entryByPath });
-        } } }] : []),
+    ...(settings.menuPaneTransfers ? buildPaneTransferItems(paneTransfer(menuPaths)) : []),
     ...buildEntryRenameItems({ target: menuEntry, hasTargets: true, multiple: menuPaths.length > 1,
       onRenameEntry: () => menuPaths.length === 1 ? ops.startRename(menuEntry) : ops.startBatchRename(entries.filter(entry => selection.selected.has(entry.path)))}),
     { id: "entry-delete", label: "Delete", icon: "delete", onSelect: () => ops.deleteEntries(menuEntries) },
@@ -366,6 +351,6 @@ export function RemoteEntries(props: Props) {
             thumbnailFit: settings.thumbnailFit, thumbnailAppIcons: settings.thumbnailAppIcons, thumbnailFolders: false, thumbnailVideos: false,
             thumbnailSvgs: false, categoryTinting: settings.categoryTinting }} />}</Suspense>
     <ContextMenu open={!!menu} x={menu?.x ?? 0} y={menu?.y ?? 0} scrollContainer={container}
-      onClose={() => setMenu(null)} items={menuItems} />
+      onClose={() => setMenu(null)} items={withContextMenuShortcuts(menuItems, settings.keybinds)} />
   </div>;
 }

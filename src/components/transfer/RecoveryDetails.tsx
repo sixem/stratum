@@ -1,20 +1,20 @@
 // Recovery stays in Work even after every ordinary job has been cleared.
 import { useState } from "react";
 import { toMessage } from "@/lib/fsUtils";
-import { acknowledgeRecovery, checkInterruptedOperations, refreshRecovery, useRecovery, type RecoveryDetail } from "@/modules/remoteRecovery";
+import { acknowledgeRecovery, checkInterruptedOperations, refreshRecovery, useRecovery, type RecoveryAction, type RecoveryDetail } from "@/modules/remoteRecovery";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 
 function RecoveryItem({ item }: { item: RecoveryDetail }) {
-  const [busy, setBusy] = useState<"acknowledge" | "retry" | null>(null);
+  const [busy, setBusy] = useState<RecoveryAction | null>(null);
   const [error, setError] = useState("");
   const session = useRemoteHosts(s => {
     const profile = s.profiles.find(p => p.destination === item.host);
-    const sessionId = profile && s.connections[profile.id]?.sessionId;
-    return sessionId && profile ? { profileId: profile.id, sessionId } : null;
+    const connection = profile && s.connections[profile.id];
+    return profile && connection?.status === "connected" && connection.sessionId !== undefined
+      ? { profileId: profile.id, sessionId: connection.sessionId } : null;
   });
-  const partial = item.state === "restored_partial" || item.state === "deleting" || item.state === "published";
-  const needsRestore = item.state !== "restored_partial" && item.kind !== "destination";
-  const act = async (action: "acknowledge" | "retry") => {
+  const canRetry = item.actions.includes("retry");
+  const act = async (action: RecoveryAction) => {
     setBusy(action);
     setError("");
     try {
@@ -28,17 +28,17 @@ function RecoveryItem({ item }: { item: RecoveryDetail }) {
     <dl>
       {item.original && (item.original !== item.location || item.sourceHost !== item.host) &&
         <><dt>Item</dt><dd>{item.sourceHost && item.sourceHost !== item.host ? `${item.sourceHost}:` : ""}{item.original}</dd></>}
-      <dt>{item.state === "restored_partial" ? "Check original" : "Check location"}</dt><dd>{item.location}</dd>
+      <dt>{item.atOriginal ? "Check original" : "Check location"}</dt><dd>{item.location}</dd>
     </dl>
-    {partial && <p>Some original contents may already have been deleted.</p>}
-    <p>{needsRestore ? "Recovery retries on reconnect, even after acknowledgement." : "Acknowledging closes this notice and keeps all remaining files."}</p>
+    {item.partialDeletionRisk && <p>Some original contents may already have been deleted.</p>}
+    <p>{canRetry ? "Recovery retries on reconnect, even after acknowledgement." : "Acknowledging keeps the remaining files."}</p>
     <div className="recovery-actions">
-      {needsRestore && session && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("retry")}>
+      {canRetry && session && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("retry")}>
         {busy === "retry" ? "Checking…" : "Retry host recovery"}
       </button>}
-      <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("acknowledge")}>
+      {item.actions.includes("acknowledge") && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("acknowledge")}>
         {busy === "acknowledge" ? "Saving…" : "Acknowledge"}
-      </button>
+      </button>}
     </div>
     {error && <p role="alert">{error}</p>}
   </article>;

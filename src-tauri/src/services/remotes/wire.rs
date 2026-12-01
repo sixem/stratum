@@ -17,6 +17,8 @@ pub(super) enum Request {
     Write = 6,
     Lstat = 7,
     Fstat = 8,
+    Setstat = 9,
+    Fsetstat = 10,
     OpenDir = 11,
     ReadDir = 12,
     Remove = 13,

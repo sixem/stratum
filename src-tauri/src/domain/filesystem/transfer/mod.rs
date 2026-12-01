@@ -11,6 +11,7 @@ mod manifest;
 pub(crate) mod native_delete_windows;
 #[cfg(target_os = "windows")]
 mod native_windows;
+pub(crate) mod outcome;
 mod overlap;
 mod overwrite;
 mod plan;

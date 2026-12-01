@@ -118,6 +118,7 @@ export const useShellViewInteractions = ({
     handleSelectItem,
   } = useFileViewInteractions({
     viewModel,
+    tabs: tabSession.tabs,
     activeTabId: resolvedView.activeTabId,
     currentPath: resolvedView.viewPath,
     navigationRevealPath: tabSession.navigationRevealPath,

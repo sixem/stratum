@@ -6,6 +6,7 @@ use super::super::{
     wire::{put_string, Fields, Reply, Request},
     Remotes, Session,
 };
+use super::permissions::MoveMode;
 use std::{fs, path::Path, sync::Arc};
 use tokio::io::AsyncReadExt;
 
@@ -13,10 +14,15 @@ pub(super) struct UploadStage {
     session: Arc<Session>,
     path: String,
     handle: Option<Vec<u8>>,
+    mode: Option<MoveMode>,
 }
 
 impl UploadStage {
-    pub(super) async fn create(session: Arc<Session>, folder: &str) -> Result<Self, String> {
+    pub(super) async fn create(
+        session: Arc<Session>,
+        folder: &str,
+        mode: Option<MoveMode>,
+    ) -> Result<Self, String> {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|_| "Could not create a temporary upload name.")?;
         let path = format!(
@@ -34,7 +40,11 @@ impl UploadStage {
                         put_string(&mut payload, path.as_bytes());
                         // WRITE | CREAT | EXCL: never open an existing remote file.
                         payload.extend_from_slice(&0x2au32.to_be_bytes());
-                        payload.extend_from_slice(&0u32.to_be_bytes());
+                        if let Some(mode) = mode {
+                            mode.attributes(&mut payload);
+                        } else {
+                            payload.extend_from_slice(&0u32.to_be_bytes());
+                        }
                         let reply = wire.request(Request::Open, &payload, Reply::Handle).await?;
                         Ok(Fields(&reply).string()?.to_vec())
                     },
@@ -47,6 +57,7 @@ impl UploadStage {
             session,
             path,
             handle: Some(handle),
+            mode,
         })
     }
 
@@ -102,6 +113,14 @@ impl UploadStage {
     }
 
     pub(super) async fn publish(&mut self, target: &str) -> Result<(), String> {
+        if let Some(mode) = self.mode {
+            let handle = self.handle.as_deref().ok_or("The upload is closed.")?;
+            let mut wire = self.session.wire.lock().await;
+            self.session
+                .complete(mode.apply(&mut wire, handle), 60)
+                .await
+                .map_err(|err| format!("Cannot preserve permissions for {target}: {err}"))?;
+        }
         self.close().await?;
         let mut wire = self.session.wire.lock().await;
         self.session
@@ -194,7 +213,7 @@ pub(super) async fn upload_open_file(
         .modified()
         .map_err(|error| format!("Could not check the source file: {error}"))?;
     let session = remotes.current(profile, Some(session_id))?;
-    let mut stage = UploadStage::create(session, folder).await?;
+    let mut stage = UploadStage::create(session, folder, None).await?;
     let result: Result<(), String> = async {
         let mut file = tokio::fs::File::from_std(file);
         let size = initial.len();

@@ -16,15 +16,18 @@ mod event_tests;
 mod move_remote;
 mod move_source;
 mod move_upload;
+mod permissions;
 pub(crate) mod preflight;
 mod remote_copy;
 mod replace;
+mod report;
 pub(super) mod tree;
 mod upload;
 pub(crate) use move_remote::move_entry as move_remote_entry;
 pub(crate) use move_upload::move_file as move_upload_file;
 pub(crate) use remote_copy::copy_transfer as copy_remote_entry;
 pub(crate) use replace::{download as replace_download, upload as replace_upload};
+pub(crate) use report::{is_cancelled_error, BatchItemResult, BatchResult, RootOutcome};
 pub(crate) use tree::{download_entry, upload_entry};
 pub(crate) use upload::upload_file;
 
@@ -78,22 +81,6 @@ pub(crate) struct TransferBatch {
     pub item_finished: std::sync::Arc<dyn Fn(usize) + Send + Sync>,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BatchItemResult {
-    pub index: usize,
-    pub result: Option<TransferResult>,
-    pub error: Option<String>,
-    pub skipped: bool,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BatchResult {
-    pub items: Vec<BatchItemResult>,
-    pub cancelled: bool,
-}
-
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BatchRequestItem {
@@ -118,19 +105,10 @@ pub(crate) enum ItemCompletion {
     Cancelled,
 }
 
-impl serde::Serialize for ItemCompletion {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(match self {
-            Self::Confirmed(_) => "confirmed",
-            Self::Incomplete => "incomplete",
-            Self::Cancelled => "cancelled",
-        })
-    }
-}
-
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TransferResult {
+    #[serde(skip)]
     pub completion: ItemCompletion,
     pub path: String,
     pub backup: Option<String>,
@@ -603,12 +581,13 @@ fn destination(folder: &Path, remote_path: &str) -> Result<PathBuf, String> {
 
 // Copy a single regular file. The caller owns the connection, progress, and
 // cancellation policy; no remote or existing local file is changed.
-pub(crate) async fn download_file(
+pub(super) async fn download_file(
     remotes: &Remotes,
     profile: &str,
     session: u32,
     remote_path: &str,
     folder: &Path,
+    copied: Option<&mut move_source::CopiedSource>,
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
@@ -620,6 +599,9 @@ pub(crate) async fn download_file(
         Err(error) => return Err(format!("Could not check the destination: {error}")),
     }
     let stage = DownloadStage::beside(&target)?;
+    let mut digest = copied
+        .map(|source_files| source_files.file(remote_path))
+        .transpose()?;
     let result: Result<(), String> = async {
         let file = fs::OpenOptions::new()
             .write(true)
@@ -635,7 +617,12 @@ pub(crate) async fn download_file(
             &mut file,
             super::file::ModifiedTime::Required,
             &mut *checkpoint,
-            |done, total, _| progress(done, total),
+            |done, total, bytes| {
+                if let Some(digest) = &mut digest {
+                    digest.update(bytes);
+                }
+                progress(done, total);
+            },
         )
         .await?;
         file.sync_all()
@@ -646,6 +633,9 @@ pub(crate) async fn download_file(
         // Windows' no-replace rename protects an item created during the copy.
         rename_new(&stage.partial, &target)
             .map_err(|error| format!("Could not publish the download: {error}"))?;
+        if let Some(digest) = digest {
+            digest.finish();
+        }
         Ok(())
     }
     .await;
@@ -743,6 +733,7 @@ mod tests {
                 connected.session_id,
                 &remote,
                 &folder,
+                None,
                 &mut || {
                     if transferred.get() > 0 {
                         Err("Cancelled".into())
@@ -767,6 +758,7 @@ mod tests {
                 connected.session_id,
                 &remote,
                 &folder,
+                None,
                 &mut || Ok(()),
                 &mut |done, _| {
                     if done > 0 && !made_conflict.replace(true) {
@@ -785,6 +777,7 @@ mod tests {
                 connected.session_id,
                 &remote,
                 &folder,
+                None,
                 &mut || Ok(()),
                 &mut |_, _| {},
             )
@@ -803,6 +796,7 @@ mod tests {
                 connected.session_id,
                 &remote,
                 &folder,
+                None,
                 &mut || Ok(()),
                 &mut |_, _| {},
             )

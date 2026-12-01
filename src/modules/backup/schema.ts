@@ -5,6 +5,7 @@ import { clampVolume, DEFAULT_PREVIEW_VOLUME } from "@/lib/previewVolume";
 import { readBatchRenamePresets } from "../batchRenamePresetStore";
 import { coerceQuickMovePreferences } from "../quickMovePreferences";
 import { coerceRememberedViewMode, coerceSettings, normalizeLegacySettings } from "../settings.normalize";
+import { portableSettings } from "../settings.preferences";
 import type { Settings } from "../settings.types";
 import { readWorkspaceLayout } from "../workspaceStore";
 import type { WorkspaceLayout } from "../workspaceStore";
@@ -105,13 +106,13 @@ const importProfile = (value: unknown, ids: ReadonlySet<string>): BackupProfile 
   const rawVolume = previewPreferences.volume;
   const audioVolume = previewPreferences.audioVolume;
   const storedSettings = normalizeLegacySettings(value.settings as Partial<Settings>, settingsVersion);
-  const { ffmpegPath: _toolPath, ...settings } = coerceSettings({
+  const settings = portableSettings(coerceSettings({
     ...storedSettings,
     // Older backups saved their remembered view with the lower pane preferences.
     lastUsedViewMode: storedSettings.lastUsedViewMode === undefined
       ? coerceRememberedViewMode(panePreferences.defaultViewMode)
       : storedSettings.lastUsedViewMode,
-  });
+  }));
   return {
     settings,
     settingsVersion: SETTINGS_STORAGE_VERSION,

@@ -19,7 +19,7 @@ fn batch(
     items: Vec<Transfer>,
     decision: preflight::Decision,
 ) -> BatchResult {
-    manager
+    let report = manager
         .remote_batch_fixture(
             TransferBatch {
                 items,
@@ -33,7 +33,19 @@ fn batch(
         )
         .recv_timeout(Duration::from_secs(30))
         .unwrap()
-        .unwrap()
+        .unwrap();
+    let job = manager
+        .snapshot()
+        .completed_jobs
+        .into_iter()
+        .find(|job| job.id == id)
+        .expect("Work should retain the completed job");
+    assert_eq!(job.counts, Some(report.counts));
+    assert_eq!(
+        serde_json::to_value(job.status).unwrap(),
+        serde_json::to_value(report.status).unwrap()
+    );
+    report
 }
 
 fn selected(name: &str, directory: bool) -> operations::SelectedEntry {

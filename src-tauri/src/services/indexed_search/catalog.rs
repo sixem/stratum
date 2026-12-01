@@ -67,6 +67,14 @@ pub(super) struct CatalogChild {
     pub(super) size_bytes: Option<i64>,
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) struct CatalogChange {
+    pub drive: String,
+    pub volume_id: String,
+    pub delta: i64,
+    pub entry_count: Option<usize>,
+}
+
 pub(super) struct IndexedCatalogWriter {
     connection: Connection,
     finished: bool,
@@ -81,6 +89,16 @@ pub(super) struct CatalogQueryHit {
 }
 
 impl CatalogQueryHit {
+    // Catalogs written by older versions may contain an ambiguous filename or ancestor.
+    fn is_actionable(&self) -> bool {
+        #[cfg(windows)]
+        return !crate::platform::windows::file_names::has_unsupported_component(Path::new(
+            &self.path,
+        ));
+        #[cfg(not(windows))]
+        true
+    }
+
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             path: row.get(0)?,

@@ -15,6 +15,7 @@ test("Work releases evicted paths while preserving registrations, local prefligh
   let revision = 0;
   const snapshot = () => work.applyQueueSnapshot({ revision: ++revision, activeJobs: [], queuedJobs: [], completedJobs });
   const nativeJob = id => ({ id, kind: "copy", status: "completed", phase: "finalizing",
+    counts: { copied: 100, moved: 0, skipped: 0, failed: 0 },
     capabilities: { canPause: false, canCancel: false }, work: { rootsTotal: 100, rootsCompleted: 100 } });
   for (let index = 0; index < 500; index++) {
     const id = `job-${index}`;
@@ -23,7 +24,6 @@ test("Work releases evicted paths while preserving registrations, local prefligh
     completedJobs.push(nativeJob(id));
     if (completedJobs.length > 20) completedJobs.shift();
     snapshot();
-    work.recordJobOutcome(id, { copied: 100 });
     job.finish();
   }
   assert.equal(state().backendJobs.length, 20);
@@ -33,7 +33,6 @@ test("Work releases evicted paths while preserving registrations, local prefligh
 
   const before = state();
   work.applyQueueSnapshot({ revision: 1, activeJobs: [], queuedJobs: [], completedJobs: [nativeJob("job-0")] });
-  work.updateJobLabel("job-0", "Late label");
   work.recordJobOutcome("job-0", { failures: 1 });
   assert.equal(state(), before);
 
@@ -55,4 +54,13 @@ test("Work releases evicted paths while preserving registrations, local prefligh
   assert.deepEqual(state().backendJobs[0].items, ["local"]);
   work.clearFinishedJobs();
   assert.deepEqual(state().jobMetadata, {});
+
+  // Reopening Work can load a native terminal job with no frontend registration.
+  completedJobs.length = 0;
+  completedJobs.push({ ...nativeJob("reopened"), status: "failed",
+    counts: { copied: 0, moved: 2, skipped: 1, failed: 1 } });
+  snapshot();
+  const [reopened] = state().backendJobs;
+  assert.deepEqual([reopened.status, reopened.copied, reopened.moved, reopened.skipped, reopened.failures],
+    ["failed", 0, 2, 1, 1]);
 });

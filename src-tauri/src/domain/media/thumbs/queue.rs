@@ -10,7 +10,14 @@ pub(super) struct ThumbQueue {
     generations: [u32; ThumbView::COUNT],
     active: [bool; ThumbView::COUNT],
     // Includes both waiting and running jobs. Only waiting jobs can be removed.
-    interests: HashMap<String, [bool; ThumbView::COUNT]>,
+    interests: HashMap<String, Vec<Requester>>,
+}
+
+pub(super) struct Requester {
+    pub(super) scope: ThumbScope,
+    pub(super) path: String,
+    pub(super) key: String,
+    pub(super) signature: String,
 }
 
 impl ThumbQueue {
@@ -41,35 +48,39 @@ impl ThumbQueue {
     }
 
     fn drop_interest(&mut self, index: usize) {
+        for requesters in self.interests.values_mut() {
+            requesters.retain(|r| r.scope.view.index() != index);
+        }
         self.items.retain(|job| {
-            let interests = self
-                .interests
-                .get_mut(&job.id)
-                .expect("queued thumb interests");
-            interests[index] = false;
-            let keep = interests.iter().any(|&interested| interested);
-            if !keep {
+            if self.interests[&job.id].is_empty() {
                 self.interests.remove(&job.id);
+                return false;
             }
-            keep
+            true
         });
     }
 
-    pub(super) fn enqueue(&mut self, scope: ThumbScope, job: ThumbJob) -> bool {
+    pub(super) fn enqueue(&mut self, requester: Requester, job: ThumbJob) -> bool {
         // A view may have closed while the request was preparing to enqueue.
-        if !self.is_current(scope) {
+        if !self.is_current(requester.scope) {
             return false;
         }
-        let index = scope.view.index();
+        let index = requester.scope.view.index();
         match self.interests.entry(job.id.clone()) {
             Entry::Occupied(mut entry) => {
-                entry.get_mut()[index] = true;
+                let requesters = entry.get_mut();
+                if let Some(previous) = requesters
+                    .iter_mut()
+                    .find(|r| r.scope.view.index() == index && r.path == requester.path)
+                {
+                    *previous = requester;
+                } else {
+                    requesters.push(requester);
+                }
                 false
             }
             Entry::Vacant(entry) => {
-                let mut interests = [false; ThumbView::COUNT];
-                interests[index] = true;
-                entry.insert(interests);
+                entry.insert(vec![requester]);
                 // Prioritize the latest requests so the current view fills sooner.
                 self.items.push_front(job);
                 true
@@ -77,8 +88,10 @@ impl ThumbQueue {
         }
     }
 
-    pub(super) fn finish(&mut self, job: &ThumbJob) {
-        self.interests.remove(&job.id);
+    pub(super) fn finish(&mut self, job: &ThumbJob) -> Vec<Requester> {
+        self.interests
+            .remove(&job.id)
+            .expect("running thumb interests")
     }
 }
 

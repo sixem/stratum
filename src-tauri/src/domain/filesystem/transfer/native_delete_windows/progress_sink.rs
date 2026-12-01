@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use windows::core::{implement, Error as WinError, PCWSTR};
-use windows::Win32::Foundation::{E_ABORT, S_OK};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, S_OK};
 use windows::Win32::UI::Shell::{
     IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
     COPYENGINE_S_DONT_PROCESS_CHILDREN, COPYENGINE_S_NOT_HANDLED, COPYENGINE_S_PENDING_DELETE,
@@ -33,6 +33,7 @@ pub(super) struct SelectedRoot {
     pub path: String,
     pub kind: Option<EntryKind>,
     pub processed: bool,
+    pub recycle_identity: Option<FileIdentity>,
 }
 
 pub(super) struct DeleteOperationState {
@@ -47,6 +48,7 @@ pub(super) struct DeleteOperationState {
     pub successful_posts: Vec<DeletePost>,
     pub root_failures: HashMap<String, String>,
     pub recycle_source_ids: Option<HashMap<String, FileIdentity>>,
+    pub identity_failure: Option<String>,
     pub recycled_items: Vec<RecycledItem>,
     pub aborted: bool,
 }
@@ -58,6 +60,37 @@ pub(super) struct RecycledItem {
 }
 
 impl DeleteOperationState {
+    // Revalidate the selected root even when the Shell reports a child of a folder.
+    fn verify_recycle_item(&mut self, path: Option<&str>) -> Result<(), String> {
+        let Some(ids) = &mut self.recycle_source_ids else {
+            return Ok(());
+        };
+        let path = Path::new(path.ok_or("The Shell could not identify the item to recycle.")?);
+        let (root_path, root) = path
+            .ancestors()
+            .find_map(|p| self.roots.get(p).map(|root| (p, root)))
+            .ok_or("The Shell item could not be matched to the selection.")?;
+        let actual = recycle_source_identity(root_path)
+            .map_err(|err| format!("{}: Could not verify the original item: {err}", root.path))?;
+        if Some(actual) != root.recycle_identity {
+            return Err(format!(
+                "{}: The original item was replaced. The current item was kept.",
+                root.path
+            ));
+        }
+        if ids.len() < MAX_RECYCLED_ITEMS {
+            let identity = if path == root_path {
+                Some(actual)
+            } else {
+                recycle_source_identity(path).ok()
+            };
+            if let Some(identity) = identity {
+                ids.insert(path.to_string_lossy().into_owned(), identity);
+            }
+        }
+        Ok(())
+    }
+
     fn emit_progress(
         &mut self,
         current_path: Option<String>,
@@ -262,15 +295,12 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
                     .map(|item| entry_kind_for_transfer_kind(item.kind));
             }
         }
-        if let (Some(ids), Some(path)) = (state.recycle_source_ids.as_mut(), path.as_ref()) {
-            if ids.len() < MAX_RECYCLED_ITEMS {
-                if let Ok(identity) = recycle_source_identity(Path::new(path)) {
-                    ids.insert(path.clone(), identity);
-                }
-            }
-        }
         state.current_path = path.clone();
-        state.emit_progress(path, None);
+        state.emit_progress(path.clone(), None);
+        if let Err(message) = state.verify_recycle_item(path.as_deref()) {
+            state.identity_failure = Some(message);
+            return Err(WinError::from_hresult(E_FAIL));
+        }
         Ok(())
     }
 

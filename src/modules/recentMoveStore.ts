@@ -15,6 +15,18 @@ const validWorkspaceIds = () => new Set<WorkspaceId>([
   null, ...useWorkspaceStore.getState().workspaces.map(({ id }) => id),
 ]);
 
+// Keep the first saved spelling in recency order on write, reload and backup restore.
+export function keepRecentMoves(paths: readonly unknown[], limit: number): string[] {
+  const unique = new Map<string, string>();
+  for (const path of paths) {
+    if (unique.size >= limit) break;
+    if (typeof path !== "string") continue;
+    const key = folderPathKey(path);
+    if (key && !unique.has(key)) unique.set(key, path);
+  }
+  return [...unique.values()];
+}
+
 const readMoveHistory = (): MoveHistory => {
   const history: MoveHistory = new Map();
   try {
@@ -24,16 +36,7 @@ const readMoveHistory = (): MoveHistory => {
     const validIds = validWorkspaceIds();
     for (const entry of stored) {
       if (!Array.isArray(entry) || !validIds.has(entry[0]) || !Array.isArray(entry[1])) continue;
-      const seen = new Set<string>();
-      const paths: string[] = [];
-      for (const path of entry[1]) {
-        if (typeof path !== "string") continue;
-        const key = folderPathKey(path);
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        paths.push(path);
-        if (paths.length >= limit) break;
-      }
+      const paths = keepRecentMoves(entry[1], limit);
       if (paths.length) history.set(entry[0], paths);
     }
   } catch {
@@ -72,8 +75,7 @@ export const recordMoveDestination = (workspaceId: WorkspaceId | undefined, path
   const previous = history.get(workspaceId) ?? EMPTY;
   if (previous[0] === path) return;
 
-  const key = folderPathKey(path);
-  const destinations = [path, ...previous.filter((item) => folderPathKey(item) !== key)].slice(0, recentMoveLimit);
+  const destinations = keepRecentMoves([path, ...previous], recentMoveLimit);
   saveHistory(new Map(history).set(workspaceId, destinations));
 };
 

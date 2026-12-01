@@ -385,25 +385,50 @@ fn fetch_page_tier(
 
 fn read_hits(
     connection: &Connection,
-    mut sql: String,
+    sql: String,
     mut params: Vec<Value>,
     tier: PageTier,
     limit: usize,
 ) -> Result<Vec<PageHit>, String> {
-    sql.push_str(" ORDER BY e.normalized_name, e.entry_id LIMIT ?");
-    params.push(Value::from(limit as i64));
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(|error| format!("Failed to prepare indexed-search page: {error}"))?;
-    let rows = statement
-        .query_map(params_from_iter(params.iter()), |row| {
-            Ok(PageHit {
-                hit: CatalogQueryHit::read(row)?,
-                tier,
-                id: row.get(3)?,
+    let order = " ORDER BY e.normalized_name, e.entry_id LIMIT ?";
+    let mut query = format!("{sql}{order}");
+    let base_params = params.len();
+    let mut visible = Vec::new();
+    loop {
+        params.push(Value::from(limit as i64));
+        let mut statement = connection
+            .prepare(&query)
+            .map_err(|error| format!("Failed to prepare indexed-search page: {error}"))?;
+        let rows = statement
+            .query_map(params_from_iter(params.iter()), |row| {
+                Ok(PageHit {
+                    hit: CatalogQueryHit::read(row)?,
+                    tier,
+                    id: row.get(3)?,
+                })
             })
-        })
-        .map_err(|error| format!("Failed to run indexed-search page: {error}"))?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("Failed to read indexed-search page: {error}"))
+            .map_err(|error| format!("Failed to run indexed-search page: {error}"))?;
+        let mut continuation = None;
+        for (index, result) in rows.enumerate() {
+            let row =
+                result.map_err(|error| format!("Failed to read indexed-search page: {error}"))?;
+            if index + 1 == limit {
+                continuation = Some((row.hit.normalized_name.clone(), row.id));
+            }
+            if row.hit.is_actionable() {
+                visible.push(row);
+                if visible.len() == limit {
+                    return Ok(visible);
+                }
+            }
+        }
+        // Older catalogs can contain hidden names. Seek past them within this
+        // snapshot so a full page of hidden rows cannot mask later matches.
+        let Some((name, id)) = continuation else {
+            return Ok(visible);
+        };
+        query = format!("{sql} AND (e.normalized_name, e.entry_id) > (?, ?){order}");
+        params.truncate(base_params);
+        params.extend([name.into(), id.into()]);
+    }
 }

@@ -2,7 +2,7 @@
 // Acknowledging a notice changes only the journal and never touches either filesystem.
 use super::{
     manager,
-    recovery::{active_moves, ActiveMove, RecoveryJournal},
+    recovery::{active_moves, source_deletion_started, ActiveMove, RecoveryJournal},
 };
 use rusqlite::params;
 use serde::Serialize;
@@ -18,17 +18,25 @@ pub(crate) struct RecoveryDetail {
     source_host: Option<String>,
     location: String,
     state: String,
+    at_original: bool,
+    partial_deletion_risk: bool,
+    actions: &'static [ReviewAction],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ReviewAction {
+    Retry,
+    Acknowledge,
 }
 
 impl RecoveryJournal {
     fn details(&self) -> Result<Vec<RecoveryDetail>, String> {
         let db = self.open()?;
         let mut query = db.prepare("
-            SELECT id, 'delete', host, original, host,
-                CASE WHEN state='restored_partial' THEN original ELSE stage || '/item' END, state FROM remote_deletes
+            SELECT id, 'delete', host, original, host, stage || '/item', state FROM remote_deletes
                 WHERE NOT EXISTS (SELECT 1 FROM reviewed_deletes r WHERE r.id=remote_deletes.id AND r.state=remote_deletes.state)
-            UNION ALL SELECT id, 'move', host, original, host,
-                CASE WHEN state='restored_partial' THEN original ELSE stage END, state FROM moves
+            UNION ALL SELECT id, 'move', host, original, host, stage, state FROM moves
                 WHERE NOT EXISTS (SELECT 1 FROM reviewed_moves r WHERE r.id=moves.id AND r.state=moves.state)
             UNION ALL SELECT d.id, 'destination', d.host, COALESCE(s.original, m.original),
                 COALESCE(s.host, m.host), d.path, 'remaining' FROM destination_stages d
@@ -40,14 +48,28 @@ impl RecoveryJournal {
         let mut details = Vec::new();
         let rows = query
             .query_map([], |row| {
+                let state: String = row.get(6)?;
+                let at_original = state == "restored_partial";
+                let actions: &'static [ReviewAction] = match state.as_str() {
+                    "planned"
+                    | "prepared"
+                    | "staged"
+                    | "destination_published"
+                    | "deleting"
+                    | "published" => &[ReviewAction::Retry, ReviewAction::Acknowledge],
+                    _ => &[ReviewAction::Acknowledge],
+                };
                 Ok(RecoveryDetail {
                     id: row.get(0)?,
                     kind: row.get(1)?,
                     host: row.get(2)?,
                     original: row.get(3)?,
                     source_host: row.get(4)?,
-                    location: row.get(5)?,
-                    state: row.get(6)?,
+                    location: row.get(if at_original { 3 } else { 5 })?,
+                    partial_deletion_risk: source_deletion_started(&state),
+                    state,
+                    at_original,
+                    actions,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -173,6 +195,11 @@ mod tests {
             (detail.state.as_str(), detail.location.as_str()),
             ("deleting", "/stage/item")
         );
+        assert!(detail.partial_deletion_risk && !detail.at_original);
+        assert_eq!(
+            detail.actions,
+            [ReviewAction::Retry, ReviewAction::Acknowledge]
+        );
         assert!(reopened.acknowledge("delete", &id, "a", "staged").is_err());
         reopened
             .acknowledge("delete", &id, "a", "deleting")
@@ -230,13 +257,24 @@ mod tests {
         let reopened = RecoveryJournal::for_test(root.join("review.sqlite"));
         let rows = reopened.details().unwrap();
         assert_eq!(rows.len(), 2);
+        let legacy = rows.iter().find(|r| r.kind == "move").unwrap();
+        assert!(legacy.partial_deletion_risk);
+        assert_eq!(
+            legacy.actions,
+            [ReviewAction::Retry, ReviewAction::Acknowledge]
+        );
+        let destination = rows.iter().find(|r| r.kind == "destination").unwrap();
+        assert!(!destination.partial_deletion_risk);
+        assert_eq!(destination.actions, [ReviewAction::Acknowledge]);
         assert!(rows.iter().all(
             |r| r.source_host.as_deref() == Some("a") && r.original.as_deref() == Some("/doc")
         ));
         reopened.acknowledge("move", &id, "a", "published").unwrap();
         assert_eq!(journal.details().unwrap().len(), 1);
         assert_eq!(journal.list().unwrap()[0].stage, "/stage/doc");
-        reopened.state(&id, "restored_partial").unwrap();
+        reopened
+            .advance(&id, "published", "restored_partial")
+            .unwrap();
         assert!(reopened
             .acknowledge("move", &id, "b", "restored_partial")
             .is_err());
@@ -258,6 +296,61 @@ mod tests {
             .unwrap();
         assert!(journal.details().unwrap().is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn work_reopens_with_source_risk_and_actions_from_the_last_committed_move_phase() {
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let id = format!("{:032x}", u128::from_le_bytes(random));
+        let root = std::env::temp_dir().join(&id);
+        let path = root.join("move.sqlite");
+        let journal = RecoveryJournal::for_test(path.clone());
+        journal
+            .insert(&RecoveryEntry {
+                id: id.clone(),
+                profile: "profile".into(),
+                host: "host".into(),
+                original: "/file".into(),
+                stage: "/stage/file".into(),
+                destination: "/out".into(),
+                state: "destination_published".into(),
+            })
+            .unwrap();
+        let detail = || {
+            RecoveryJournal::for_test(path.clone())
+                .details()
+                .unwrap()
+                .pop()
+                .unwrap()
+        };
+        let safe = detail();
+        assert!(!safe.partial_deletion_risk && !safe.at_original);
+        assert_eq!(safe.location, "/stage/file");
+        assert_eq!(
+            safe.actions,
+            [ReviewAction::Retry, ReviewAction::Acknowledge]
+        );
+        journal
+            .acknowledge("move", &id, "host", &safe.state)
+            .unwrap();
+        journal
+            .advance(&id, "destination_published", "deleting")
+            .unwrap();
+        let started = detail();
+        assert!(started.partial_deletion_risk && !started.at_original);
+        assert_eq!(started.actions, safe.actions);
+        assert!(journal
+            .acknowledge("move", &id, "host", &safe.state)
+            .is_err());
+        journal
+            .advance(&id, "deleting", "restored_partial")
+            .unwrap();
+        let restored = detail();
+        assert!(restored.partial_deletion_risk && restored.at_original);
+        assert_eq!(restored.location, "/file");
+        assert_eq!(restored.actions, [ReviewAction::Acknowledge]);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

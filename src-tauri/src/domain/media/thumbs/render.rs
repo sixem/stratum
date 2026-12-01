@@ -156,8 +156,6 @@ mod tests {
                 id: String::new(),
                 path: source.clone(),
                 thumb_path: dir.join(format!("preview-{dark_svg_previews}.webp")),
-                key: String::new(),
-                signature: String::new(),
                 options: super::super::ThumbOptions {
                     size: 4,
                     quality: 80,
@@ -190,8 +188,6 @@ mod tests {
             id: "generated.webp".into(),
             path: source,
             thumb_path: dir.join("cache").join("generated.webp"),
-            key: String::new(),
-            signature: String::new(),
             options: super::super::ThumbOptions {
                 size: 4,
                 quality: 80,

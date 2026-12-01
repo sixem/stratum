@@ -6,16 +6,17 @@ import { usePromptStore } from "@/modules/promptStore";
 import { useTransferStore } from "@/modules/transferStore";
 import { refreshRemoteTransferViews } from "@/modules/remoteTransferRefresh";
 import { moveRemoteEntries } from "@/components/remote/remoteMove";
-import type { RemoteEntry } from "@/components/remote/remoteDirectory";
+import { matchingDropPaths } from "@/api/fs";
+import { resolveDestinationCheck } from "@/lib/moveDestination";
+import { createTransferCheck, canRenameInSession, type RemoteFolder, type TransferSource, type TransferDestination } from "@/lib/transferCommand";
+import type { TransferMode } from "@/types/fs";
+import { useRemoteHosts } from "./remoteHosts";
 import { refreshRecovery } from "./remoteRecovery";
+import { readRemoteTransferReport, type RemoteTransferNotice, type RemoteTransferReport } from "./remoteTransferReport";
 
-type RemoteDestination = { profileId: string; sessionId: number; path: string };
 type Request = { kind: "upload"; localPath: string; remoteFolder: string } | { kind: "download"; remotePath: string; localFolder: string } |
   { kind: "remote"; remotePath: string; destProfile: string; destSession: number; remoteFolder: string };
-type CopyResult = { path: string; completion: "confirmed" | "incomplete" | "cancelled"; backup?: string | null; warning?: string | null };
-type BatchResult = { items: { index: number; result: CopyResult | null; error: string | null; skipped: boolean }[]; cancelled: boolean };
 type RemoteSelection = { name: string; isDir: boolean; isSymlink?: boolean; size: number | null; modified: number | null };
-const RECOVERY_CANCELLED_PREFIX = "Transfer cancelled; recovery required: ";
 let promptTail: Promise<unknown> = Promise.resolve();
 
 // The native queue owns terminal reporting after the transfer command is submitted.
@@ -52,43 +53,36 @@ function confirmReplacement(paths: string[], destination: string, signal: AbortS
   }));
 }
 
-function reportResults(failures: string[], backups: string[], warnings: string[] = [], moving = false) {
-  if (!failures.length && !backups.length && !warnings.length) return Promise.resolve();
-  return queuedPrompt(() => new Promise<void>(resolve => {
-    const message = [failures.length ? `Could not ${moving ? "move" : "copy"}:\n${failures.join("\n")}` : "",
-      backups.length ? `Original items were kept at:\n${backups.join("\n")}` : "",
-      warnings.join("\n")].filter(Boolean).join("\n\n");
-    usePromptStore.getState().showPrompt({ title: failures.length ? `${moving ? "Move" : "Copy"} completed with issues` : moving && warnings.length ? "Move needs attention" : warnings.length ? "Copy completed with issues" : "Originals saved",
-      content: message, confirmLabel: "OK", cancelLabel: null, onConfirm: resolve, onCancel: resolve });
-  }));
+// Acknowledgement orders subsequent prompts. Cut reconciliation can finish immediately.
+function queueTransferNotice(notice: RemoteTransferNotice) {
+  void queuedPrompt(() => new Promise<void>(resolve => usePromptStore.getState().showPrompt({
+    ...notice, confirmLabel: "OK", cancelLabel: null, onConfirm: resolve, onCancel: resolve,
+  })));
 }
 
-export async function copyRemoteFiles(
+async function runRemoteBatch(
   paths: string[],
-  remote: RemoteDestination,
+  remote: RemoteFolder,
   localFolder: string,
   direction: "upload" | "download",
   moving = false,
   options: {
-    remoteTarget?: RemoteDestination;
+    remoteTarget?: RemoteFolder;
     sourceEntries?: ReadonlyMap<string, RemoteSelection>;
     transferId?: string;
     dropStage?: number;
   } = {},
 ) {
   const { remoteTarget, sourceEntries, transferId, dropStage } = options;
-  const movedPaths: string[] = [];
-  if (!paths.length) return movedPaths;
+  if (!paths.length) return [];
   const candidates = paths.map((path): { path: string; request: Request } => ({ path, request: remoteTarget
     ? { kind: "remote", remotePath: path, destProfile: remoteTarget.profileId, destSession: remoteTarget.sessionId, remoteFolder: remoteTarget.path }
     : direction === "upload" ? { kind: "upload", localPath: path, remoteFolder: remote.path }
     : { kind: "download", remotePath: path, localFolder } }));
-  const failures: string[] = [];
   const store = useTransferStore.getState();
   const label = moving ? "Move" : remoteTarget ? "Copy" : direction === "upload" ? "Upload" : "Download";
   const fileJob = direction === "upload" ? store.registerFileJob({ id: transferId, label, items: paths, kind: "transfer" }) : undefined;
   const registration = fileJob ?? store.registerJob({ id: transferId, label, items: paths });
-  const backups: string[] = [], warnings: string[] = [];
   const unlisteners: (() => void)[] = [];
   const promptLifetime = new AbortController();
   let submitted = false;
@@ -128,47 +122,73 @@ export async function copyRemoteFiles(
       return { request, expected };
     });
     submitted = true;
-    const report = await invoke<BatchResult>("remote_transfer_batch", { profileId: remote.profileId, sessionId: remote.sessionId, items, transferId: registration.id, moving, dropStage });
-    let copied = 0, moved = 0, failed = 0, skipped = 0;
-    for (const item of report.items) {
-      const path = candidates[item.index]?.path ?? "Item";
-      if (item.result) {
-        if (moving && item.result.completion === "confirmed") { moved++; movedPaths.push(path); } else copied++;
-        if (item.result.backup) backups.push(item.result.backup);
-        if (item.result.warning) warnings.push(item.result.warning);
-      } else if (item.skipped) skipped++;
-      else if (item.error && !isTransferCancelledError(item.error)) {
-        if (item.error.startsWith(RECOVERY_CANCELLED_PREFIX)) warnings.push(`Move cancelled. Reconnect to restore the original. It may be at ${item.error.slice(RECOVERY_CANCELLED_PREFIX.length)}.`);
-        else { failures.push(`${path}: ${item.error}`); failed++; }
-      }
-    }
-    useTransferStore.getState().recordJobOutcome(registration.id, { copied, moved, skipped, failures: failed });
+    const report = await invoke<RemoteTransferReport>("remote_transfer_batch", { profileId: remote.profileId, sessionId: remote.sessionId, items, transferId: registration.id, moving, dropStage });
+    const details = readRemoteTransferReport(paths, report, moving ? "Move" : "Copy");
+    if (details.notice) queueTransferNotice(details.notice);
+    return details.movedPaths;
   } catch (error) {
-    if (!submitted) reportRemotePreflightEnd(registration.id, isTransferCancelledError(error));
-    if (transferId) store.failJob(transferId);
-    if (!isTransferCancelledError(error)) {
-      failures.push(getTransferErrorMessage(error, moving ? "Could not move the items." : "Could not copy the items."));
-      useTransferStore.getState().recordJobOutcome(registration.id, { failures: 1 });
+    const cancelled = isTransferCancelledError(error);
+    if (!submitted) reportRemotePreflightEnd(registration.id, cancelled);
+    if (transferId) store.finishPreflight(transferId, cancelled ? "cancelled" : "failed");
+    if (!cancelled) {
+      const message = getTransferErrorMessage(error, moving ? "Could not move the items." : "Could not copy the items.");
+      queueTransferNotice({ title: moving ? "Move failed" : "Copy failed", content: message });
     }
+    return [];
   } finally {
     promptLifetime.abort(); unlisteners.forEach(unlisten => unlisten()); candidates.forEach((_, index) => refresh(index));
     flushSettled(); fileJob?.finish();
     if (remoteTarget || (moving && direction === "download")) void refreshRecovery();
   }
-  const notice = reportResults(failures, backups, warnings, moving);
-  // A rejected batch can still have an unclaimed drop stage. Let the caller
-  // release it as soon as work ends, even if the result dialog stays open.
-  if (dropStage === undefined) await notice;
-  return movedPaths;
 }
 
-// Same-session moves can rename in place. Other destinations use the managed batch transfer.
-export function transferRemoteSelection(entries: RemoteEntry[], source: RemoteDestination,
-  destination: string | RemoteDestination, moving: boolean) {
-  const target = typeof destination === "string" ? undefined : destination;
-  if (moving && target?.profileId === source.profileId && target.sessionId === source.sessionId) {
-    return moveRemoteEntries(entries, source.profileId, source.sessionId, source.path, target.path);
+type DispatchOptions = {
+  transferId?: string;
+  dropStage?: number;
+  isCurrent?: () => boolean;
+  onReady?: () => void;
+  localTransfer?: (paths: string[], destination: string) => unknown;
+};
+
+function connected(folder: RemoteFolder) {
+  const current = useRemoteHosts.getState().connections[folder.profileId];
+  return current?.status === "connected" && current.sessionId === folder.sessionId;
+}
+
+// Keep the Work registration for a connecting drop and the native stage for attachments.
+export async function dispatchTransfer(source: TransferSource, destination: TransferDestination,
+  action: TransferMode, options: DispatchOptions = {}): Promise<string[]> {
+  const { transferId, dropStage, localTransfer, isCurrent } = options;
+  try {
+    const check = createTransferCheck(source)(destination, action);
+    if (await resolveDestinationCheck(check, matchingDropPaths)) {
+      throw new Error("These items cannot be transferred to this folder.");
+    }
+    if ((isCurrent && !isCurrent()) || (source.kind === "remote" && !connected(source.folder)) ||
+        (typeof destination !== "string" && !connected(destination))) {
+      throw new Error("The source or destination changed. Select the folder again.");
+    }
+  } catch (error) {
+    if (transferId) {
+      useTransferStore.getState().finishPreflight(transferId, "failed");
+      reportRemotePreflightEnd(transferId, false);
+    }
+    throw error;
   }
-  return copyRemoteFiles(entries.map(entry => entry.path), source, typeof destination === "string" ? destination : "",
-    "download", moving, { remoteTarget: target, sourceEntries: new Map(entries.map(entry => [entry.path, entry])) });
+  options.onReady?.();
+  if (source.kind === "local") {
+    if (typeof destination === "string") {
+      if (!localTransfer) throw new Error("Local transfer is unavailable.");
+      await localTransfer(source.paths, destination);
+      return [];
+    }
+    return runRemoteBatch(source.paths, destination, "", "upload", action === "move", { transferId, dropStage });
+  }
+  const { entries, folder } = source;
+  if (typeof destination !== "string" && canRenameInSession(folder, destination, action)) {
+    return moveRemoteEntries(entries, folder.profileId, folder.sessionId, folder.path, destination.path, transferId);
+  }
+  return runRemoteBatch(entries.map(entry => entry.path), folder, typeof destination === "string" ? destination : "",
+    "download", action === "move", { remoteTarget: typeof destination === "string" ? undefined : destination,
+      sourceEntries: new Map(entries.map(entry => [entry.path, entry])), transferId });
 }

@@ -67,7 +67,18 @@ pub struct TransferJobSnapshot {
     pub current_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destination: Option<TransferDestination>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) counts: Option<TransferCounts>,
     pub work: TransferWorkEstimate,
+}
+
+// Confirmed item outcomes, shared by Work, transfer reports, and operation events.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) struct TransferCounts {
+    pub copied: usize,
+    pub moved: usize,
+    pub skipped: usize,
+    pub failed: usize,
 }
 
 #[derive(Clone, Default, Serialize)]

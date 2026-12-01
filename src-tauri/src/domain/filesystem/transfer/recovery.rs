@@ -20,6 +20,9 @@ pub(crate) struct OverwriteJournal {
 #[derive(Serialize, Deserialize)]
 struct Intent {
     destination: PathBuf,
+    // A conversion can retire an original at a different path or on another volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conversion_output: Option<PathBuf>,
     stage: PathBuf,
     incoming: PathBuf,
     parent_id: EntryIdentity,
@@ -33,19 +36,21 @@ struct Intent {
 pub(crate) struct OverwriteNotice {
     pub(super) id: String,
     pub(super) destination: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversion_output: Option<PathBuf>,
     pub(super) previous: Option<PathBuf>,
     pub(super) incoming: Option<PathBuf>,
     message: String,
 }
 
-pub(super) struct PendingOverwrite {
+pub(crate) struct PendingOverwrite {
     path: PathBuf,
     _lock: File,
 }
 
 impl PendingOverwrite {
     // Dropping the lock alone leaves the intent for the next startup.
-    pub(super) fn finish(self) -> io::Result<()> {
+    pub(crate) fn finish(self) -> io::Result<()> {
         fs::remove_file(&self.path)
     }
 }
@@ -72,8 +77,31 @@ impl OverwriteJournal {
         incoming: &Path,
         original_id: EntryIdentity,
     ) -> io::Result<PendingOverwrite> {
+        self.record(destination, stage, incoming, original_id, None)
+    }
+
+    pub(crate) fn begin_conversion(
+        &self,
+        original: &Path,
+        stage: &Path,
+        incoming: &Path,
+        original_id: EntryIdentity,
+        output: &Path,
+    ) -> io::Result<PendingOverwrite> {
+        self.record(original, stage, incoming, original_id, Some(output.into()))
+    }
+
+    fn record(
+        &self,
+        destination: &Path,
+        stage: &Path,
+        incoming: &Path,
+        original_id: EntryIdentity,
+        conversion_output: Option<PathBuf>,
+    ) -> io::Result<PendingOverwrite> {
         let intent = Intent {
             destination: destination.into(),
+            conversion_output,
             stage: stage.into(),
             incoming: std::path::absolute(incoming)?,
             parent_id: EntryIdentity::read(stage.parent().ok_or(io::ErrorKind::InvalidInput)?)?,
@@ -128,6 +156,7 @@ impl OverwriteJournal {
                 Err(error) => notices.push(OverwriteNotice {
                     id,
                     destination: path,
+                    conversion_output: None,
                     previous: None,
                     incoming: None,
                     message: format!("Could not read the recovery record: {error}"),
@@ -145,7 +174,8 @@ impl OverwriteJournal {
         let mut notice = OverwriteNotice {
             id: id.into(),
             destination: intent.destination.clone(),
-            previous: Some(intent.stage.join("previous")),
+            conversion_output: intent.conversion_output.clone(),
+            previous: Some(intent.stage.join(intent.backup_name())),
             incoming: Some(intent.incoming.clone()),
             message: String::new(),
         };

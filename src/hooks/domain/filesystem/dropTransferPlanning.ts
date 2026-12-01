@@ -6,6 +6,7 @@ import type { ReviewedOverwrites } from "@/types/fs";
 import {
   buildDropCandidate,
   getDriveKey,
+  getParentPath,
   joinPath,
   normalizeDropPath,
 } from "@/lib";
@@ -88,9 +89,9 @@ export const resolveDropTransferConflicts = async (
   promptStore: PromptStoreLike,
   newFolder = false,
 ): Promise<ResolvedDropTransferPlan | null> => {
-  const ambiguous = [...new Set(plan.items.flatMap(({ candidate }) => candidate.comparePath ? [candidate.comparePath] : []))];
-  if (ambiguous.length) {
-    const same = new Set(await matchingDropPaths(plan.destination, ambiguous));
+  const ambiguous = new Set(plan.items.flatMap(({ candidate }) => candidate.comparePath ? [candidate.comparePath] : []));
+  if (ambiguous.size) {
+    const same = new Set(await matchingDropPaths(plan.destination, [...ambiguous]));
     plan = { ...plan, items: plan.items.filter(({ candidate }) => !candidate.comparePath || !same.has(candidate.comparePath)) };
     if (!plan.items.length) return null;
   }
@@ -100,6 +101,19 @@ export const resolveDropTransferConflicts = async (
     folded.size < names.length ? equivalentDropNames(plan.destination, names) : {},
     newFolder ? {} : inspectOverwriteTargets([...new Set(plan.items.map(item => item.destination))]),
   ]);
+  // A move onto its own parent through a junction or mapped drive would find
+  // its original name occupied. Compare only those parents before prompting.
+  const parents = new Map<PlannedDropItem, string>();
+  for (const item of plan.items) {
+    if (!item.shouldMove || versions[item.destination] === undefined) continue;
+    const parent = getParentPath(item.candidate.path);
+    if (parent && !ambiguous.has(parent)) parents.set(item, parent);
+  }
+  if (parents.size) {
+    const same = new Set(await matchingDropPaths(plan.destination, [...new Set(parents.values())], true));
+    plan = { ...plan, items: plan.items.filter(item => !same.has(parents.get(item) ?? "")) };
+    if (!plan.items.length) return null;
+  }
   const nameKeys = new Map(Object.entries(aliases));
   const key = (item: PlannedDropItem) => nameKeys.get(item.name) ?? item.name;
   const seen = new Set<string>();

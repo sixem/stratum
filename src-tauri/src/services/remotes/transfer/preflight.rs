@@ -1,5 +1,5 @@
 // Conflict checks and the cancellable handoff to the replacement prompt.
-use super::{conflict_for, remote_destination, Direction, Transfer};
+use super::{conflict_for, Direction, Transfer};
 use std::{
     collections::{HashMap, HashSet},
     sync::{mpsc, Mutex, OnceLock},
@@ -147,85 +147,76 @@ pub(crate) fn remote_transfer_conflict_decision(
         .map_err(|_| "The replacement decision is no longer pending.".into())
 }
 
-// A complete destination listing replaces many round trips. If a server
-// cannot provide one, individual checks retain the original semantics.
+// Larger groups can share exact hits from a listing. Only the server can confirm a miss
+// because SFTP does not specify how a destination filesystem compares names.
+const LISTING_THRESHOLD: usize = 32;
+type RemoteFolder<'a> = (&'a str, u32, &'a str);
+
+fn remote_target(job: &Transfer) -> Option<(RemoteFolder<'_>, &str)> {
+    match &job.direction {
+        Direction::Upload {
+            local_path,
+            remote_folder,
+        } => Some((
+            (&job.profile, job.session, remote_folder),
+            local_path.file_name()?.to_str()?,
+        )),
+        Direction::Remote {
+            remote_path,
+            dest_profile,
+            dest_session,
+            remote_folder,
+        } => Some((
+            (dest_profile, *dest_session, remote_folder),
+            remote_path.rsplit('/').next()?,
+        )),
+        _ => None,
+    }
+}
+
 pub(crate) fn check_conflicts(
     jobs: &[Transfer],
     checkpoint: &mut (dyn FnMut() -> Result<(), String> + Send),
     progress: &mut dyn FnMut(usize),
 ) -> Result<Vec<Result<bool, String>>, String> {
-    let mut listings: HashMap<(String, u32, String), Option<HashSet<String>>> = HashMap::new();
+    let mut counts = HashMap::new();
+    if jobs.len() >= LISTING_THRESHOLD {
+        for job in jobs {
+            checkpoint()?;
+            if let Some((folder, _)) = remote_target(job) {
+                *counts.entry(folder).or_insert(0usize) += 1;
+            }
+        }
+    }
+    let mut listings = HashMap::new();
     let mut results = Vec::with_capacity(jobs.len());
     for (index, job) in jobs.iter().enumerate() {
         checkpoint()?;
         progress(index);
-        let target = match &job.direction {
-            Direction::Upload {
-                local_path,
-                remote_folder,
-            } => remote_destination(local_path, remote_folder).map(|path| {
-                (
-                    job.profile.clone(),
-                    job.session,
-                    remote_folder.clone(),
-                    path,
-                )
-            }),
-            Direction::Remote {
-                remote_path,
-                dest_profile,
-                dest_session,
-                remote_folder,
-            } => {
-                let name = remote_path
-                    .rsplit('/')
-                    .next()
-                    .filter(|name| !name.is_empty())
-                    .ok_or("Invalid remote source.");
-                name.map(|name| {
-                    (
-                        dest_profile.clone(),
-                        *dest_session,
-                        remote_folder.clone(),
-                        format!("{}/{name}", remote_folder.trim_end_matches('/')),
+        let hit = remote_target(job)
+            .filter(|(folder, _)| counts.get(folder).is_some_and(|&n| n >= LISTING_THRESHOLD))
+            .is_some_and(|(folder @ (profile, session, path), name)| {
+                let names = listings.entry(folder).or_insert_with(|| {
+                    tauri::async_runtime::block_on(
+                        job.remotes
+                            .list_for_transfer(profile, path, session, checkpoint),
                     )
-                })
-                .map_err(str::to_owned)
-            }
-            _ => Err(String::new()),
-        };
-        let cached = if jobs.len() >= 4 {
-            if let Ok((profile, session, folder, path)) = &target {
-                let listing = listings
-                    .entry((profile.clone(), *session, folder.clone()))
-                    .or_insert_with(|| {
-                        tauri::async_runtime::block_on(
-                            job.remotes
-                                .list_for_transfer(profile, folder, *session, checkpoint),
-                        )
-                        .ok()
-                        .filter(|listing| listing.omitted_entries == 0)
-                        .map(|listing| {
-                            listing
-                                .entries
-                                .into_iter()
-                                .map(|entry| entry.name)
-                                .collect()
-                        })
-                    });
-                listing
-                    .as_ref()
-                    .map(|names| names.contains(path.rsplit('/').next().unwrap_or("")))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+                    .ok()
+                    .map(|listing| {
+                        listing
+                            .entries
+                            .into_iter()
+                            .map(|entry| entry.name)
+                            .collect::<HashSet<_>>()
+                    })
+                });
+                names.as_ref().is_some_and(|names| names.contains(name))
+            });
         checkpoint()?;
-        results.push(match cached {
-            Some(found) => Ok(found),
-            None => tauri::async_runtime::block_on(conflict_for(job)),
+        results.push(if hit {
+            Ok(true)
+        } else {
+            tauri::async_runtime::block_on(conflict_for(job))
         });
     }
     checkpoint()?;
@@ -343,7 +334,7 @@ mod tests {
             Arc::new(|_| {}),
         ))
         .unwrap();
-        let jobs: Vec<_> = ["occupied.txt", "missing-a", "missing-b", "missing-c"]
+        let mut jobs: Vec<_> = ["occupied.txt", "OCCUPIED.TXT", "missing-b", "missing-c"]
             .into_iter()
             .map(|name| Transfer {
                 remotes: remotes.clone(),
@@ -360,14 +351,13 @@ mod tests {
                 source_changed: None,
             })
             .collect();
-        let results = check_conflicts(&jobs, &mut || Ok(()), &mut |_| {}).unwrap();
-        assert_eq!(
-            results
-                .into_iter()
-                .map(|result| result.unwrap())
-                .collect::<Vec<_>>(),
-            vec![true, false, false, false]
-        );
+        let direct = tauri::async_runtime::block_on(conflict_for(&jobs[1])).unwrap();
+        for count in [4, LISTING_THRESHOLD] {
+            jobs.resize(count, jobs[3].clone());
+            let results = check_conflicts(&jobs, &mut || Ok(()), &mut |_| {}).unwrap();
+            assert_eq!(&results[..2], &[Ok(true), Ok(direct)]);
+            assert!(results[2..].iter().all(|result| result == &Ok(false)));
+        }
         let mut checks = 0;
         let cancelled = check_conflicts(
             &jobs,

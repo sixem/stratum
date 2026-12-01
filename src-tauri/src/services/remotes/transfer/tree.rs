@@ -2,7 +2,7 @@
 // Links and special files are rejected rather than followed or silently skipped.
 use super::super::{
     browse::check_path,
-    wire::{put_string, Reply, Request},
+    wire::{put_string, Error, Reply, Request},
     Session,
 };
 use super::EntryKind;
@@ -30,15 +30,31 @@ pub(crate) async fn download_entry(
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
 ) -> Result<(PathBuf, EntryKind), String> {
+    download_entry_with_contents(
+        remotes, profile, session, path, folder, None, checkpoint, progress,
+    )
+    .await
+}
+
+pub(super) async fn download_entry_with_contents(
+    remotes: &Remotes,
+    profile: &str,
+    session: u32,
+    path: &str,
+    folder: &Path,
+    copied: Option<&mut super::move_source::CopiedSource>,
+    checkpoint: Checkpoint<'_>,
+    progress: Progress<'_>,
+) -> Result<(PathBuf, EntryKind), String> {
     checkpoint()?;
     match remotes.stat(profile, session, path).await?.kind() {
         0o100000 => download_file(
-            remotes, profile, session, path, folder, checkpoint, progress,
+            remotes, profile, session, path, folder, copied, checkpoint, progress,
         )
         .await
         .map(|path| (path, EntryKind::File)),
         0o040000 => download_tree(
-            remotes, profile, session, path, folder, checkpoint, progress,
+            remotes, profile, session, path, folder, copied, checkpoint, progress,
         )
         .await
         .map(|path| (path, EntryKind::Directory)),
@@ -52,6 +68,7 @@ async fn download_tree(
     session: u32,
     source: &str,
     folder: &Path,
+    mut copied: Option<&mut super::move_source::CopiedSource>,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
 ) -> Result<PathBuf, String> {
@@ -120,6 +137,7 @@ async fn download_tree(
                         session,
                         &child,
                         &local,
+                        copied.as_deref_mut(),
                         checkpoint,
                         &mut |done, _| {
                             file_bytes.set(done);
@@ -188,7 +206,7 @@ pub(super) async fn remote_private_mkdir(session: &Arc<Session>, path: &str) -> 
     remote_mkdir_with_permissions(session, path, true).await
 }
 
-async fn remote_mkdir_with_permissions(
+pub(super) async fn remote_mkdir_with_permissions(
     session: &Arc<Session>,
     path: &str,
     private: bool,
@@ -219,10 +237,21 @@ pub(in crate::services::remotes) async fn remote_remove(
     path: &str,
     directory: bool,
 ) -> Result<(), String> {
+    remote_remove_after(session, path, directory, || Ok(())).await
+}
+
+// A journalled delete records its first removal only once the wire is available.
+pub(in crate::services::remotes) async fn remote_remove_after(
+    session: &Arc<Session>,
+    path: &str,
+    directory: bool,
+    before_request: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let mut wire = session.wire.lock().await;
     session
         .complete(
             async {
+                before_request().map_err(Error::Request)?;
                 wire.path_request(
                     if directory {
                         Request::Rmdir

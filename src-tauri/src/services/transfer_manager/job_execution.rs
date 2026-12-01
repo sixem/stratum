@@ -74,10 +74,22 @@ pub(super) fn run_operation(
             paths,
             expected_identities,
         } => execute_delete_job(
-            inner, job_id, plan, event_emitter, control, paths, expected_identities,
+            inner,
+            job_id,
+            plan,
+            event_emitter,
+            control,
+            paths,
+            expected_identities,
         ),
         TransferOperation::Trash { paths, identities } => execute_trash_job(
-            inner, job_id, plan, event_emitter, control, paths, identities,
+            inner,
+            job_id,
+            plan,
+            event_emitter,
+            control,
+            paths,
+            identities,
         ),
         TransferOperation::Conversion { items } => {
             execute_conversion_job(inner, job_id, plan, event_emitter, control, items)
@@ -163,16 +175,14 @@ fn execute_remote_delete(
             (job.source_changed)(job.parent.clone());
             report
         });
-        TransferOperationOutcome {
-            terminal_status: if report.cancelled {
-                TransferJobStatus::Cancelled
-            } else if report.failures.is_empty() {
-                TransferJobStatus::Completed
-            } else {
-                TransferJobStatus::Failed
-            },
-            result: Ok(TransferOperationResult::Delete(report)),
-        }
+        let status = if report.cancelled {
+            TransferJobStatus::Cancelled
+        } else if report.failures.is_empty() {
+            TransferJobStatus::Completed
+        } else {
+            TransferJobStatus::Failed
+        };
+        TransferOperationOutcome::new(status, Ok(TransferOperationResult::Delete(report)))
     })
 }
 
@@ -185,8 +195,10 @@ fn execute_remote_job(
     control: TransferJobControlHandle,
     job: &crate::services::remotes::transfer::Transfer,
     settled: &mut super::remote_events::Settled<'_>,
-) -> TransferOperationOutcome {
-    use crate::services::remotes::transfer::{Direction, TransferResult};
+) -> crate::services::remotes::transfer::BatchResult {
+    use crate::services::remotes::transfer::{
+        BatchItemResult, BatchResult, Direction, TransferResult,
+    };
     run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
         if let Direction::Rename {
             parent,
@@ -194,7 +206,7 @@ fn execute_remote_job(
             entries,
         } = &job.direction
         {
-            let report = crate::services::remotes::transfer::batch_move::collect_moves(
+            return crate::services::remotes::transfer::batch_move::collect_moves(
                 entries,
                 || control.checkpoint(),
                 |index, entry| {
@@ -228,7 +240,8 @@ fn execute_remote_job(
                         warning: None,
                         local_path: None,
                     });
-                    settled(job, index, (&result).into());
+                    let item = BatchItemResult::settled(index, true, result);
+                    settled(job, index, &item);
                     if let Some(notify) = &job.source_changed {
                         notify(parent.clone());
                         notify(destination.clone());
@@ -244,20 +257,9 @@ fn execute_remote_job(
                         status_text: Some("Moving".into()),
                         ..Default::default()
                     });
-                    result
+                    item
                 },
             );
-            let failed = report.items.iter().any(|item| item.error.is_some());
-            return TransferOperationOutcome {
-                terminal_status: if report.cancelled {
-                    TransferJobStatus::Cancelled
-                } else if failed {
-                    TransferJobStatus::Failed
-                } else {
-                    TransferJobStatus::Completed
-                },
-                result: Ok(TransferOperationResult::RemoteBatch(report)),
-            };
         }
         let (path, mut label) = match &job.direction {
             Direction::Download { remote_path, .. } => (remote_path.clone(), "Downloading"),
@@ -282,18 +284,15 @@ fn execute_remote_job(
                 ..Default::default()
             })
         };
-        let result = run_remote_item(job, &mut on_control, &mut on_progress);
-        settled(job, 0, (&result).into());
-        let result = result.map(|mut result| {
+        let result = run_remote_item(job, &mut on_control, &mut on_progress).map(|mut result| {
             if matches!(job.direction, Direction::Download { .. }) {
                 result.local_path = Some(std::path::PathBuf::from(&result.path));
             }
-            TransferOperationResult::Remote(result)
+            result
         });
-        TransferOperationOutcome {
-            terminal_status: completed_status_for_result(&result),
-            result,
-        }
+        let item = BatchItemResult::settled(0, job.moving, result);
+        settled(job, 0, &item);
+        BatchResult::finish(1, vec![item], None)
     })
 }
 
@@ -306,12 +305,13 @@ fn execute_remote_batch(
     control: TransferJobControlHandle,
     batch: &crate::services::remotes::transfer::TransferBatch,
     settled: &mut super::remote_events::Settled<'_>,
-) -> TransferOperationOutcome {
-    use crate::services::remotes::transfer::{BatchItemResult, BatchResult, Direction};
+) -> crate::services::remotes::transfer::BatchResult {
+    use crate::services::remotes::transfer::{
+        BatchItemResult, BatchResult, Direction, RootOutcome,
+    };
     run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
         let total = batch.items.len();
         let mut items = Vec::with_capacity(total);
-        let mut cancelled = false;
         callback(fs::TransferProgressUpdate {
             processed: 0,
             total,
@@ -332,12 +332,7 @@ fn execute_remote_batch(
         );
         let checks = match checked {
             Ok(checks) => checks,
-            Err(error) => {
-                return TransferOperationOutcome {
-                    terminal_status: terminal_status_for_error(&error),
-                    result: Err(error),
-                }
-            }
+            Err(error) => return BatchResult::finish(total, items, Some(error)),
         };
         let conflicts: Vec<usize> = checks
             .iter()
@@ -358,64 +353,30 @@ fn execute_remote_batch(
                 .and_then(|pending| pending.wait(&mut || control.checkpoint()));
             match decision {
                 Ok(decision) => decision,
-                Err(error) => {
-                    return TransferOperationOutcome {
-                        terminal_status: terminal_status_for_error(&error),
-                        result: Err(error),
-                    }
-                }
+                Err(error) => return BatchResult::finish(total, items, Some(error)),
             }
         };
         if matches!(
             decision,
             crate::services::remotes::transfer::preflight::Decision::Cancel
         ) {
-            return TransferOperationOutcome {
-                terminal_status: TransferJobStatus::Cancelled,
-                result: Ok(TransferOperationResult::RemoteBatch(BatchResult {
-                    items,
-                    cancelled: true,
-                })),
-            };
+            return BatchResult::finish(total, items, Some(TRANSFER_CANCELLED_MESSAGE.into()));
         }
         let mut last_boundary_flush: Option<std::time::Instant> = None;
         let mut finish_item = |job: &crate::services::remotes::transfer::Transfer,
                                item: BatchItemResult| {
-            use super::remote_events::ItemOutcome;
-            let outcome = match (&item.result, &item.error) {
-                (Some(result), _) => ItemOutcome::Published(result),
-                (_, Some(error)) => ItemOutcome::Error(error),
-                _ => ItemOutcome::Skipped,
-            };
-            settled(job, 0, outcome);
+            settled(job, 0, &item);
             items.push(item);
         };
         for (index, job) in batch.items.iter().enumerate() {
             if let Err(error) = control.checkpoint() {
-                cancelled = terminal_status_for_error(&error) == TransferJobStatus::Cancelled;
-                if !cancelled {
-                    finish_item(
-                        job,
-                        BatchItemResult {
-                            index,
-                            result: None,
-                            error: Some(error),
-                            skipped: false,
-                        },
-                    );
-                }
-                break;
+                return BatchResult::finish(total, items, Some(error));
             }
             let replace = match &checks[index] {
                 Err(error) => {
                     finish_item(
                         job,
-                        BatchItemResult {
-                            index,
-                            result: None,
-                            error: Some(error.clone()),
-                            skipped: false,
-                        },
+                        BatchItemResult::settled(index, moving, Err(error.clone())),
                     );
                     (batch.item_finished)(index);
                     callback(fs::TransferProgressUpdate {
@@ -429,14 +390,11 @@ fn execute_remote_batch(
                 Ok(true) if moving => {
                     finish_item(
                         job,
-                        BatchItemResult {
+                        BatchItemResult::settled(
                             index,
-                            result: None,
-                            error: Some(
-                                "An item with this name already exists in the destination.".into(),
-                            ),
-                            skipped: false,
-                        },
+                            true,
+                            Err("An item with this name already exists in the destination.".into()),
+                        ),
                     );
                     (batch.item_finished)(index);
                     callback(fs::TransferProgressUpdate {
@@ -453,15 +411,7 @@ fn execute_remote_batch(
                         crate::services::remotes::transfer::preflight::Decision::Skip
                     ) =>
                 {
-                    finish_item(
-                        job,
-                        BatchItemResult {
-                            index,
-                            result: None,
-                            error: None,
-                            skipped: true,
-                        },
-                    );
+                    finish_item(job, BatchItemResult::skipped(index));
                     (batch.item_finished)(index);
                     callback(fs::TransferProgressUpdate {
                         processed: index + 1,
@@ -510,27 +460,18 @@ fn execute_remote_batch(
             let mut prepared = job.clone();
             prepared.replace = replace;
             let result = run_remote_item(&prepared, &mut on_control, &mut on_progress);
-            let (result, error) = match result {
-                Ok(mut result) => {
+            let item = BatchItemResult::settled(
+                index,
+                moving,
+                result.map(|mut result| {
                     if matches!(&job.direction, Direction::Download { .. }) {
                         result.local_path = Some(std::path::PathBuf::from(&result.path));
                     }
-                    (Some(result), None)
-                }
-                Err(error) => {
-                    cancelled = terminal_status_for_error(&error) == TransferJobStatus::Cancelled;
-                    (None, Some(error))
-                }
-            };
-            finish_item(
-                job,
-                BatchItemResult {
-                    index,
-                    result,
-                    error,
-                    skipped: false,
-                },
+                    result
+                }),
             );
+            let cancelled = item.outcome == RootOutcome::Cancelled;
+            finish_item(job, item);
             // Keep the first completion responsive without flooding the UI
             // with queue snapshots for large batches of tiny files.
             let now = std::time::Instant::now();
@@ -558,21 +499,7 @@ fn execute_remote_batch(
                 break;
             }
         }
-        let failed = items.iter().any(|item| item.error.is_some());
-        let status = if cancelled {
-            TransferJobStatus::Cancelled
-        } else if failed {
-            TransferJobStatus::Failed
-        } else {
-            TransferJobStatus::Completed
-        };
-        TransferOperationOutcome {
-            terminal_status: status,
-            result: Ok(TransferOperationResult::RemoteBatch(BatchResult {
-                items,
-                cancelled,
-            })),
-        }
+        BatchResult::finish(total, items, None)
     })
 }
 
@@ -685,16 +612,11 @@ fn run_remote_item(
 }
 
 pub(super) fn terminal_status_for_error(error: &str) -> TransferJobStatus {
-    // A staged remote move includes recovery guidance after cancellation.
     #[cfg(windows)]
-    let recovery_cancelled = error
-        .starts_with(crate::services::remotes::transfer::RECOVERY_CANCELLED_PREFIX)
-        || error
-            .strip_prefix(TRANSFER_CANCELLED_MESSAGE)
-            .is_some_and(|suffix| suffix.starts_with(' '));
+    let cancelled = crate::services::remotes::transfer::is_cancelled_error(error);
     #[cfg(not(windows))]
-    let recovery_cancelled = false;
-    if error == TRANSFER_CANCELLED_MESSAGE || recovery_cancelled {
+    let cancelled = error == TRANSFER_CANCELLED_MESSAGE;
+    if cancelled {
         TransferJobStatus::Cancelled
     } else {
         TransferJobStatus::Failed
@@ -725,10 +647,7 @@ fn execute_copy_job(
             )
             .map(TransferOperationResult::Copy);
 
-            TransferOperationOutcome {
-                terminal_status: completed_status_for_result(&result),
-                result,
-            }
+            TransferOperationOutcome::new(completed_status_for_result(&result), result)
         })
     })
 }
@@ -756,18 +675,17 @@ fn execute_transfer_job(
                 Some(&mut on_control),
                 on_root,
             ) {
-                Ok(report) => TransferOperationOutcome {
-                    terminal_status: if report.cancelled {
+                Ok(report) => TransferOperationOutcome::new(
+                    if report.cancelled {
                         TransferJobStatus::Cancelled
                     } else {
                         TransferJobStatus::Completed
                     },
-                    result: Ok(TransferOperationResult::Transfer(report)),
-                },
-                Err(error) => TransferOperationOutcome {
-                    terminal_status: terminal_status_for_error(&error),
-                    result: Err(error),
-                },
+                    Ok(TransferOperationResult::Transfer(report)),
+                ),
+                Err(error) => {
+                    TransferOperationOutcome::new(terminal_status_for_error(&error), Err(error))
+                }
             }
         })
     })
@@ -793,19 +711,18 @@ fn execute_delete_job(
         ) {
             Ok(report) => {
                 super::local_events::deleted(&inner.events, job_id, &report.removed_roots);
-                TransferOperationOutcome {
-                    terminal_status: if report.cancelled {
+                TransferOperationOutcome::new(
+                    if report.cancelled {
                         TransferJobStatus::Cancelled
                     } else {
                         TransferJobStatus::Completed
                     },
-                    result: Ok(TransferOperationResult::Delete(report)),
-                }
+                    Ok(TransferOperationResult::Delete(report)),
+                )
             }
-            Err(error) => TransferOperationOutcome {
-                terminal_status: terminal_status_for_error(&error),
-                result: Err(error),
-            },
+            Err(error) => {
+                TransferOperationOutcome::new(terminal_status_for_error(&error), Err(error))
+            }
         }
     })
 }
@@ -830,19 +747,18 @@ fn execute_trash_job(
         ) {
             Ok(report) => {
                 super::local_events::deleted(&inner.events, job_id, &report.removed_roots);
-                TransferOperationOutcome {
-                    terminal_status: if report.cancelled {
+                TransferOperationOutcome::new(
+                    if report.cancelled {
                         TransferJobStatus::Cancelled
                     } else {
                         TransferJobStatus::Completed
                     },
-                    result: Ok(TransferOperationResult::Trash(report)),
-                }
+                    Ok(TransferOperationResult::Trash(report)),
+                )
             }
-            Err(error) => TransferOperationOutcome {
-                terminal_status: terminal_status_for_error(&error),
-                result: Err(error),
-            },
+            Err(error) => {
+                TransferOperationOutcome::new(terminal_status_for_error(&error), Err(error))
+            }
         }
     })
 }
@@ -857,28 +773,33 @@ fn execute_conversion_job(
 ) -> TransferOperationOutcome {
     run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
         let mut on_control = move || control.checkpoint();
-        let result = conversion_jobs::convert_items(items, Some(callback), Some(&mut on_control));
+        let result = conversion_jobs::convert_items(
+            &inner.overwrites,
+            items,
+            Some(callback),
+            Some(&mut on_control),
+        );
         let terminal_status = match &result {
             Ok(report) if report.converted == 0 && report.failed > 0 => TransferJobStatus::Failed,
             _ => completed_status_for_result(&result),
         };
 
-        TransferOperationOutcome {
+        TransferOperationOutcome::new(
             terminal_status,
-            result: result.map(TransferOperationResult::Conversion),
-        }
+            result.map(TransferOperationResult::Conversion),
+        )
     })
 }
 
-fn run_with_progress_dispatcher<F>(
+fn run_with_progress_dispatcher<F, R>(
     inner: &Arc<TransferManagerInner>,
     job_id: &str,
     plan: &PlannedTransferJob,
     event_emitter: &TransferEventEmitter,
     run: F,
-) -> TransferOperationOutcome
+) -> R
 where
-    F: FnOnce(&mut fs::TransferProgressCallback) -> TransferOperationOutcome,
+    F: FnOnce(&mut fs::TransferProgressCallback) -> R,
 {
     let dispatcher = Arc::new(Mutex::new(TransferProgressDispatcher::new(
         Arc::clone(inner),

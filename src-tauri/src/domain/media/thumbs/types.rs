@@ -82,6 +82,7 @@ pub struct ThumbHit {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThumbReady {
+    pub scope: ThumbScope,
     pub path: String,
     pub thumb_path: String,
     pub key: String,

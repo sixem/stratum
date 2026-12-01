@@ -38,7 +38,7 @@ fn record_root_failure(
     if error == TRANSFER_CANCELLED_MESSAGE {
         return Err(error);
     }
-    on_root(Path::new(path), RootOutcome::Failed);
+    on_root.record(Path::new(path), RootOutcome::Failed);
     failures.push(format!("{path}: {error}"));
     Ok(())
 }
@@ -58,7 +58,7 @@ pub(super) fn copy_entries(
         options,
         on_progress,
         on_control,
-        &mut |_, _| {},
+        &mut RootReporter::new(0, &mut |_, _| {}),
     )
 }
 
@@ -75,6 +75,8 @@ pub(crate) fn copy_entries_reported(
     let mut decisions = CopyDecisions::new(options);
 
     let mut report = CopyReport {
+        status: Default::default(),
+        published: false,
         copied: 0,
         skipped: 0,
         failures: Vec::new(),
@@ -82,7 +84,7 @@ pub(crate) fn copy_entries_reported(
         destination: Default::default(),
     };
 
-    let requested = selected_roots(paths, &mut report.skipped, on_root);
+    let requested = selected_roots(paths, on_root);
     let total = requested.len();
 
     for (index, raw_path) in requested.into_iter().enumerate() {
@@ -100,7 +102,6 @@ pub(crate) fn copy_entries_reported(
             }
         };
 
-        let failures_before = report.failures.len();
         match execute_copy_manifest_root(
             journal,
             &manifest,
@@ -110,25 +111,21 @@ pub(crate) fn copy_entries_reported(
             &mut on_control,
             &mut decisions,
             &mut report,
-            &mut || on_root(&manifest.source, RootOutcome::Skipped),
+            &mut || on_root.record(&manifest.source, RootOutcome::Skipped),
         ) {
             Ok(outcome) => {
-                if report.failures.len() != failures_before {
-                    on_root(&manifest.source, RootOutcome::Failed);
-                } else if outcome.copied_root && outcome.skipped == 0 {
-                    on_root(
+                if outcome.copied_root && !outcome.skipped_any {
+                    on_root.record(
                         &manifest.source,
-                        RootOutcome::Copied(
+                        RootOutcome::Copied((
                             super::common::entry_kind_for_transfer_kind(manifest.kind),
                             &manifest.destination,
-                        ),
+                        )),
                     );
                 }
                 if outcome.copied_root {
-                    report.copied = report.copied.saturating_add(1);
                     report.destination.record_output(&manifest.destination);
                 }
-                report.skipped = report.skipped.saturating_add(outcome.skipped);
             }
             Err(error) => record_root_failure(&mut report.failures, raw_path, error, on_root)?,
         }
@@ -136,6 +133,10 @@ pub(crate) fn copy_entries_reported(
         emit_root_completion(raw_path, false, completed, total, &mut on_progress);
     }
 
+    let (status, counts) = on_root.finish(false, false);
+    report.status = status;
+    report.copied = counts.copied;
+    report.skipped = counts.skipped;
     Ok(report)
 }
 
@@ -149,6 +150,7 @@ pub(crate) fn transfer_entries(
     on_progress: Option<&mut TransferProgressCallback>,
     on_control: Option<&mut TransferControlCallback>,
 ) -> Result<TransferReport, String> {
+    let skipped = options.as_ref().map_or(0, |o| o.skipped_by_prompt);
     transfer_entries_reported(
         &OverwriteJournal::for_test(),
         &paths,
@@ -156,7 +158,7 @@ pub(crate) fn transfer_entries(
         options,
         on_progress,
         on_control,
-        &mut |_, _| {},
+        &mut RootReporter::new(skipped, &mut |_, _| {}),
     )
 }
 
@@ -191,6 +193,11 @@ pub(crate) fn transfer_entries_reported(
         Err(error) if error == TRANSFER_CANCELLED_MESSAGE => report.cancelled = true,
         result => result?,
     }
+    let (status, counts) = on_root.finish(report.cancelled, false);
+    report.status = status;
+    report.copied = counts.copied;
+    report.moved = counts.moved;
+    report.skipped = counts.skipped;
     Ok(report)
 }
 
@@ -204,7 +211,7 @@ fn transfer_roots(
     report: &mut TransferReport,
     on_root: &mut RootReporter<'_>,
 ) -> Result<(), String> {
-    let requested = selected_roots(paths, &mut report.skipped, on_root);
+    let requested = selected_roots(paths, on_root);
     let total = requested.len();
     let superseded = super::strategy::superseded_reviews(&requested, target_path, options)?;
 
@@ -214,8 +221,7 @@ fn transfer_roots(
         let completed = index + 1;
 
         if superseded.contains(&index) {
-            report.skipped += 1;
-            on_root(Path::new(raw_path), RootOutcome::Skipped);
+            on_root.record(Path::new(raw_path), RootOutcome::Skipped);
             emit_root_completion(raw_path, false, completed, total, &mut on_progress);
             continue;
         }
@@ -240,7 +246,7 @@ fn transfer_roots(
         {
             Ok(Some(strategy)) => strategy,
             Ok(None) => {
-                on_root(Path::new(raw_path), RootOutcome::Skipped);
+                on_root.record(Path::new(raw_path), RootOutcome::Skipped);
                 emit_root_completion(raw_path, false, completed, total, &mut on_progress);
                 continue;
             }
@@ -255,7 +261,6 @@ fn transfer_roots(
         // or copying over a name that appeared while the move was queued.
         let grouped_move = strategy.should_move
             && options.is_some_and(|options| options.protected_folder.is_some());
-        let item_kind = entry_kind_for_transfer_kind(strategy.kind);
         if (strategy.use_fast_move && !strategy.overwrite) || grouped_move {
             emit_path_progress(&strategy.source, processed, total, &mut on_progress);
             match execute_fast_move_root(
@@ -265,11 +270,7 @@ fn transfer_roots(
                 &mut on_control,
             ) {
                 Ok(FastMoveOutcome::Moved(identity)) => {
-                    record_move(report, &strategy, identity);
-                    on_root(
-                        &strategy.source,
-                        RootOutcome::Moved(item_kind, &strategy.destination),
-                    );
+                    record_move(report, &strategy, identity, on_root);
                     emit_root_completion(raw_path, true, completed, total, &mut on_progress);
                     continue;
                 }
@@ -292,7 +293,6 @@ fn transfer_roots(
             }
         }
 
-        let failures_before = report.failures.len();
         let source_removed = match execute_transfer_root(
             journal,
             &strategy,
@@ -304,27 +304,22 @@ fn transfer_roots(
             report,
         ) {
             Ok(TransferOutcome::Moved(identity)) => {
-                record_move(report, &strategy, identity);
-                on_root(
-                    &strategy.source,
-                    if failures_before != report.failures.len() {
-                        RootOutcome::Failed
-                    } else {
-                        RootOutcome::Moved(item_kind, &strategy.destination)
-                    },
-                );
+                record_move(report, &strategy, identity, on_root);
                 true
             }
             Ok(TransferOutcome::Copied) => {
-                report.copied = report.copied.saturating_add(1);
+                report.published = true;
                 report.destination.record_output(&strategy.destination);
                 // A published copy with an unfinished move cleanup is not a successful move.
-                let outcome = if strategy.should_move || failures_before != report.failures.len() {
+                let outcome = if strategy.should_move {
                     RootOutcome::Failed
                 } else {
-                    RootOutcome::Copied(item_kind, &strategy.destination)
+                    RootOutcome::Copied((
+                        entry_kind_for_transfer_kind(strategy.kind),
+                        &strategy.destination,
+                    ))
                 };
-                on_root(&strategy.source, outcome);
+                on_root.record(&strategy.source, outcome);
                 false
             }
             Err(error) => {
@@ -343,28 +338,31 @@ fn record_move(
     report: &mut TransferReport,
     strategy: &TransferRootStrategy,
     identity: Option<EntryIdentity>,
+    on_root: &mut RootReporter<'_>,
 ) {
-    report.moved = report.moved.saturating_add(1);
+    report.published = true;
     report.destination.record_output(&strategy.destination);
     report.moved_entries.push(MovedTransferEntry {
         source_path: strategy.source.to_string_lossy().into_owned(),
         destination_path: strategy.destination.to_string_lossy().into_owned(),
         identity,
     });
+    on_root.record(
+        &strategy.source,
+        RootOutcome::Moved((
+            entry_kind_for_transfer_kind(strategy.kind),
+            &strategy.destination,
+        )),
+    );
 }
 
-fn selected_roots<'a>(
-    paths: &'a [String],
-    skipped: &mut usize,
-    on_root: &mut RootReporter<'_>,
-) -> Vec<&'a str> {
+fn selected_roots<'a>(paths: &'a [String], on_root: &mut RootReporter<'_>) -> Vec<&'a str> {
     paths
         .iter()
         .map(String::as_str)
         .filter(|path| {
             if path.trim().is_empty() {
-                on_root(Path::new(path), RootOutcome::Skipped);
-                *skipped += 1;
+                on_root.record(Path::new(path), RootOutcome::Skipped);
                 return false;
             }
             true

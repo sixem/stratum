@@ -9,7 +9,7 @@ import { bumpDirectoryChildVersions } from "@/modules";
 import { recordMoveDestination } from "@/modules/recentMoveStore";
 import type { PromptConfig } from "@/modules";
 import type { FileJobRegistration } from "@/modules/transferStore";
-import type { CreatedFolder } from "@/types/fs";
+import type { CopyReport, CreatedFolder } from "@/types/fs";
 import type { UndoMoveEntry } from "./fileManagerUndo";
 import {
   getTransferErrorMessage,
@@ -24,7 +24,7 @@ type PromptStoreLike = {
 export function showTransferResult(
   promptStore: PromptStoreLike,
   label: string,
-  report: { failures: string[]; folderBackups?: string[]; cancelled?: boolean },
+  report: Pick<CopyReport, "status" | "failures" | "folderBackups">,
 ) {
   const backups = report.folderBackups ?? [];
   if (!report.failures.length && !backups.length) return;
@@ -34,21 +34,12 @@ export function showTransferResult(
     messages.push(`${heading}\n${backups.join("\n")}`);
   }
   promptStore.showPrompt({
-    title: `${label} ${report.cancelled ? "cancelled" : "completed"}${report.failures.length ? " with issues" : ""}`,
+    title: `${label} ${report.status}${report.status === "completed" && report.failures.length ? " with issues" : ""}`,
     content: messages.filter(Boolean).join("\n\n"),
     confirmLabel: "OK",
     cancelLabel: null,
   });
 }
-
-type TransferJobStoreLike = {
-  registerTransferJob: (input: { label: string; items: string[]; kind: "transfer" }) => FileJobRegistration;
-  updateTransferLabel: (id: string, label: string) => void;
-  recordTransferJobOutcome: (
-    id: string,
-    patch: Partial<{ copied: number; moved: number; skipped: number; failures: number }>,
-  ) => void;
-};
 
 type RunDropTransferOptions = {
   plan: ResolvedDropTransferPlan;
@@ -59,7 +50,7 @@ type RunDropTransferOptions = {
   currentPathKey: string;
   onRefresh?: () => void;
   onRecordMoveUndo?: (entries: UndoMoveEntry[]) => void;
-  transferStore: TransferJobStoreLike;
+  registerTransferJob: (input: { label: string; items: string[]; kind: "transfer" }) => FileJobRegistration;
 };
 
 const shouldRefreshTransferView = (
@@ -103,10 +94,13 @@ export const runDropTransfer = async ({
   currentPathKey,
   onRefresh,
   onRecordMoveUndo,
-  transferStore,
+  registerTransferJob,
 }: RunDropTransferOptions) => {
-  const job = transferStore.registerTransferJob({
-    label: plan.mode === "move" ? "Move" : plan.mode === "copy" ? "Copy" : "Transfer",
+  const hasMoves = plan.items.some(item => item.shouldMove);
+  const hasCopies = plan.items.some(item => !item.shouldMove);
+  const label = hasMoves && hasCopies ? "Transfer" : hasMoves ? "Move" : "Copy";
+  const job = registerTransferJob({
+    label,
     items: plan.items.map((item) => item.candidate.path),
     kind: "transfer",
   });
@@ -125,20 +119,6 @@ export const runDropTransfer = async ({
       job.id,
       dropStage,
     );
-    const label =
-      report.moved > 0 && report.copied === 0
-        ? "Move"
-        : report.copied > 0 && report.moved === 0
-          ? "Copy"
-          : "Transfer";
-
-    transferStore.updateTransferLabel(job.id, label);
-    transferStore.recordTransferJobOutcome(job.id, {
-      copied: report.copied,
-      moved: report.moved,
-      skipped: report.skipped + plan.skippedByPrompt,
-      failures: report.failures.length,
-    });
     if (report.movedEntries.length > 0) {
       recordMoveDestination(moveHistoryWorkspace, plan.destination);
       onRecordMoveUndo?.(
@@ -150,10 +130,10 @@ export const runDropTransfer = async ({
 
     showTransferResult(promptStore, label, report);
 
-    if (report.cancelled || report.moved > 0 || report.copied > 0) {
+    if (report.cancelled || report.published) {
       // A move can publish its copy and keep newly changed entries at the source.
       const includeSourceParents = report.cancelled || report.moved > 0 ||
-        (report.failures.length > 0 && plan.items.some((item) => item.shouldMove));
+        (report.failures.length > 0 && hasMoves);
       if (shouldRefreshTransferView(plan, currentPathKey, includeSourceParents)) {
         onRefresh?.();
       }
@@ -169,7 +149,6 @@ export const runDropTransfer = async ({
       return;
     }
 
-    transferStore.recordTransferJobOutcome(job.id, { failures: 1 });
     promptStore.showPrompt({
       title: "Transfer failed",
       content: getTransferErrorMessage(error, "Failed to transfer selected items."),

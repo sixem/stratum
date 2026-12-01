@@ -1,12 +1,12 @@
 // Keep the source selection and pane callback stable throughout destination search.
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
-import { createMoveDestinationGuard, resolveDestinationCheck, type DestinationCheck } from "@/lib/moveDestination";
-import { matchingDropPaths } from "@/api/fs";
+import type { DestinationCheck } from "@/lib/moveDestination";
+import { createTransferCheck } from "@/lib/transferCommand";
 import { useIndexedSearchUiStore } from "./indexedSearchUiStore";
 import { usePromptStore } from "./promptStore";
 import { useSettingsStore } from "./settings.store";
-import { copyRemoteFiles, transferRemoteSelection } from "./remoteTransfer";
+import { dispatchTransfer } from "./remoteTransfer";
 import { currentMoveSession, hasConnectedHost, type RemoteMoveLocation } from "./remoteQuickMoveFolders";
 import { useRemoteHosts } from "./remoteHosts";
 import { toMessage } from "@/lib/fsUtils";
@@ -16,11 +16,11 @@ import { useWorkspaceStore } from "./workspaceStore";
 type MoveEntries = (paths: string[], destination: string) => void;
 
 export type MoveDestination = string | RemoteMoveLocation;
-type Source = { kind: "local"; onMove: MoveEntries } |
+type Source = { kind: "local"; paths: string[]; onMove: MoveEntries } |
   { kind: "remote"; folder: RemoteMoveLocation; entries: RemoteEntry[] };
 
 type QuickMoveRequest = {
-  paths: string[];
+  itemCount: number;
   workspaceId: string | null;
   source: Source;
   isDestinationDisabled: (target: MoveDestination) => DestinationCheck;
@@ -28,28 +28,23 @@ type QuickMoveRequest = {
 
 export const useQuickMoveSession = create<{ request: QuickMoveRequest | null }>(() => ({ request: null }));
 
-function beginQuickMove(paths: string[], source: Source, isDestinationDisabled: QuickMoveRequest["isDestinationDisabled"]) {
-  if (!paths.length || (!useSettingsStore.getState().indexedSearchEnabled && !hasConnectedHost(useRemoteHosts.getState())) ||
+function beginQuickMove(source: Source) {
+  const itemCount = source.kind === "local" ? source.paths.length : source.entries.length;
+  if (!itemCount || (!useSettingsStore.getState().indexedSearchEnabled && !hasConnectedHost(useRemoteHosts.getState())) ||
       usePromptStore.getState().prompt || useIndexedSearchUiStore.getState().open || useQuickMoveSession.getState().request) return false;
-  useQuickMoveSession.setState({ request: { paths, source, isDestinationDisabled, workspaceId: useWorkspaceStore.getState().activeId } });
+  const check = createTransferCheck(source);
+  useQuickMoveSession.setState({ request: { itemCount, source, isDestinationDisabled: target => check(target, "move"),
+    workspaceId: useWorkspaceStore.getState().activeId } });
   return true;
 }
 
 export function openQuickMove(paths: readonly string[], onMove: MoveEntries) {
-  const selection = [...paths];
-  const guard = createMoveDestinationGuard(selection);
-  return beginQuickMove(selection, { kind: "local", onMove }, target => typeof target === "string" && guard(target));
+  return beginQuickMove({ kind: "local", paths: [...paths], onMove });
 }
 
 export function openRemoteQuickMove(folder: RemoteMoveLocation, entries: RemoteEntry[]) {
   if (!currentMoveSession(folder)) return false;
-  const paths = entries.map(entry => entry.path);
-  const hasLink = entries.some(entry => entry.isSymlink);
-  return beginQuickMove(paths, { kind: "remote", folder, entries }, target => {
-    if (typeof target === "string" || target.profileId !== folder.profileId) return hasLink;
-    if (folder.path === target.path) return true;
-    return paths.some(path => path === target.path || target.path.startsWith(path + "/"));
-  });
+  return beginQuickMove({ kind: "remote", folder, entries });
 }
 
 export const closeQuickMove = (request: QuickMoveRequest) => {
@@ -62,8 +57,7 @@ export const confirmQuickMove = async (request: QuickMoveRequest, target: MoveDe
   if (!validRequest()) return;
   let destination = target;
   try {
-    const check = request.isDestinationDisabled(target);
-    if (await resolveDestinationCheck(check, matchingDropPaths)) return "Choose a different folder.";
+    if (request.isDestinationDisabled(target) === true) return "Choose a different folder.";
     if (typeof target === "string") {
       if (!useSettingsStore.getState().indexedSearchEnabled ||
           !await invoke<boolean>("quick_move_destination_exists", { path: target })) return "Folder unavailable.";
@@ -75,7 +69,6 @@ export const confirmQuickMove = async (request: QuickMoveRequest, target: MoveDe
       if (!currentMoveSession(target)) return "The destination session changed. Select the folder again.";
       if (resolved.kind !== "directory") return "The remote destination is no longer a folder.";
       destination = { ...target, path: resolved.path };
-      if (await resolveDestinationCheck(request.isDestinationDisabled(destination), matchingDropPaths)) return "Choose a different folder.";
     }
   } catch (error) {
     return toMessage(error, "Couldn't check this folder.");
@@ -83,14 +76,15 @@ export const confirmQuickMove = async (request: QuickMoveRequest, target: MoveDe
   if (!validRequest()) return;
   if (typeof destination === "string" && !useSettingsStore.getState().indexedSearchEnabled) return "Folder unavailable.";
   if (usePromptStore.getState().prompt) return "Finish the open prompt first.";
-  const { source, paths } = request;
+  const { source } = request;
   if (source.kind === "remote" && !currentMoveSession(source.folder)) return "The source session changed. Select the items again.";
-  closeQuickMove(request);
-  if (source.kind === "remote") {
-    void transferRemoteSelection(source.entries, source.folder, destination, true);
-  } else if (typeof destination === "string") {
-    source.onMove(paths, destination);
-  } else {
-    void copyRemoteFiles(paths, destination, "", "upload", true);
+  try {
+    await dispatchTransfer(source, destination, "move", {
+      isCurrent: () => validRequest() && !usePromptStore.getState().prompt,
+      onReady: () => closeQuickMove(request),
+      localTransfer: source.kind === "local" ? source.onMove : undefined,
+    });
+  } catch (error) {
+    return toMessage(error, "Couldn't move the selected items.");
   }
 };

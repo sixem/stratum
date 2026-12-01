@@ -171,10 +171,10 @@ const buildTransferJobFromSnapshot = (
     bytesCompleted,
     bytesTotal: snapshotJob.work.bytesTotal ?? undefined,
     throughputSamples,
-    copied: metadata?.copied ?? previousJob?.copied,
-    moved: metadata?.moved ?? previousJob?.moved,
-    skipped: metadata?.skipped ?? previousJob?.skipped,
-    failures: metadata?.failures ?? previousJob?.failures,
+    copied: snapshotJob.counts?.copied ?? metadata?.copied ?? previousJob?.copied,
+    moved: snapshotJob.counts?.moved ?? metadata?.moved ?? previousJob?.moved,
+    skipped: snapshotJob.counts?.skipped ?? metadata?.skipped ?? previousJob?.skipped,
+    failures: snapshotJob.counts?.failed ?? metadata?.failures ?? previousJob?.failures,
   };
 };
 

@@ -2,6 +2,7 @@
 // arrival order, while unrelated files can share the same destination folder.
 use super::manager_state::TransferOperation;
 use crate::domain::filesystem::transfer::{normalize_path_key, same_path};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{self, Path, PathBuf, MAIN_SEPARATOR};
 
@@ -18,77 +19,24 @@ impl TransferJobPaths {
             paths: Vec::new(),
             unresolved: false,
         };
+        claims.collect(operation, &mut HashMap::new());
+        claims.paths.sort_unstable();
+        claims.paths.dedup();
+        claims
+    }
+
+    fn collect(&mut self, operation: &TransferOperation, parents: &mut HashMap<PathBuf, PathBuf>) {
         match operation {
             #[cfg(windows)]
-            TransferOperation::RemoteDelete(job) => claims.add_remote(&job.profile, &job.parent),
+            TransferOperation::RemoteDelete(job) => self.add_remote(&job.profile, &job.parent),
             #[cfg(windows)]
             TransferOperation::RemoteBatch(batch) => {
                 for job in &batch.items {
-                    let part = Self::from_operation(&TransferOperation::Remote(job.clone()));
-                    claims.paths.extend(part.paths);
-                    claims.unresolved |= part.unresolved;
+                    self.add_remote_job(job, parents);
                 }
             }
             #[cfg(windows)]
-            TransferOperation::Remote(job) => {
-                use crate::services::remotes::transfer::Direction;
-                match &job.direction {
-                    Direction::Download {
-                        remote_path,
-                        local_folder,
-                    } => {
-                        claims.add_remote(&job.profile, remote_path);
-                        match remote_path
-                            .rsplit('/')
-                            .next()
-                            .filter(|name| !name.is_empty())
-                        {
-                            Some(name) => claims.add_path(&local_folder.join(name)),
-                            None => claims.unresolved = true,
-                        }
-                    }
-                    Direction::Upload {
-                        local_path,
-                        remote_folder,
-                    } => {
-                        claims.add_path(local_path);
-                        match local_path.file_name().and_then(|name| name.to_str()) {
-                            Some(name) if !name.is_empty() => claims.add_remote(
-                                &job.profile,
-                                &format!("{}/{name}", remote_folder.trim_end_matches('/')),
-                            ),
-                            _ => claims.unresolved = true,
-                        }
-                    }
-                    Direction::Remote {
-                        remote_path,
-                        dest_profile,
-                        remote_folder,
-                        ..
-                    } => {
-                        claims.add_remote(&job.profile, remote_path);
-                        match remote_path
-                            .rsplit('/')
-                            .next()
-                            .filter(|name| !name.is_empty())
-                        {
-                            Some(name) => claims.add_remote(
-                                dest_profile,
-                                &format!("{}/{name}", remote_folder.trim_end_matches('/')),
-                            ),
-                            None => claims.unresolved = true,
-                        }
-                    }
-                    Direction::Rename {
-                        parent,
-                        destination,
-                        ..
-                    } => {
-                        claims.add_remote(&job.profile, parent);
-                        claims.add_remote(&job.profile, destination);
-                    }
-                }
-            }
+            TransferOperation::Remote(job) => self.add_remote_job(job, parents),
             TransferOperation::Copy {
                 paths, destination, ..
             }
@@ -98,7 +46,7 @@ impl TransferJobPaths {
                 let target = Path::new(destination);
                 for raw in paths {
                     let source = Path::new(raw);
-                    claims.add_path(source);
+                    self.add_path(source, parents);
                     let Some(name) = source.file_name() else {
                         continue;
                     };
@@ -109,27 +57,89 @@ impl TransferJobPaths {
                             .parent()
                             .is_some_and(|parent| same_path(parent, target))
                     {
-                        claims.add_path(target);
+                        self.add_path(target, parents);
                     } else {
-                        claims.add_path(&target.join(name));
+                        self.add_path(&target.join(name), parents);
                     }
                 }
             }
             TransferOperation::Delete { paths, .. } | TransferOperation::Trash { paths, .. } => {
                 for path in paths {
-                    claims.add_path(Path::new(path));
+                    self.add_path(Path::new(path), parents);
                 }
             }
             TransferOperation::Conversion { items } => {
                 for item in items {
-                    claims.add_path(Path::new(item.source_path()));
-                    claims.add_path(Path::new(item.destination_path()));
+                    self.add_path(Path::new(item.source_path()), parents);
+                    self.add_path(Path::new(item.destination_path()), parents);
                 }
             }
         }
-        claims.paths.sort_unstable();
-        claims.paths.dedup();
-        claims
+    }
+
+    #[cfg(windows)]
+    fn add_remote_job(
+        &mut self,
+        job: &crate::services::remotes::transfer::Transfer,
+        parents: &mut HashMap<PathBuf, PathBuf>,
+    ) {
+        use crate::services::remotes::transfer::Direction;
+        match &job.direction {
+            Direction::Download {
+                remote_path,
+                local_folder,
+            } => {
+                self.add_remote(&job.profile, remote_path);
+                match remote_path
+                    .rsplit('/')
+                    .next()
+                    .filter(|name| !name.is_empty())
+                {
+                    Some(name) => self.add_path(&local_folder.join(name), parents),
+                    None => self.unresolved = true,
+                }
+            }
+            Direction::Upload {
+                local_path,
+                remote_folder,
+            } => {
+                self.add_path(local_path, parents);
+                match local_path.file_name().and_then(|name| name.to_str()) {
+                    Some(name) if !name.is_empty() => self.add_remote(
+                        &job.profile,
+                        &format!("{}/{name}", remote_folder.trim_end_matches('/')),
+                    ),
+                    _ => self.unresolved = true,
+                }
+            }
+            Direction::Remote {
+                remote_path,
+                dest_profile,
+                remote_folder,
+                ..
+            } => {
+                self.add_remote(&job.profile, remote_path);
+                match remote_path
+                    .rsplit('/')
+                    .next()
+                    .filter(|name| !name.is_empty())
+                {
+                    Some(name) => self.add_remote(
+                        dest_profile,
+                        &format!("{}/{name}", remote_folder.trim_end_matches('/')),
+                    ),
+                    None => self.unresolved = true,
+                }
+            }
+            Direction::Rename {
+                parent,
+                destination,
+                ..
+            } => {
+                self.add_remote(&job.profile, parent);
+                self.add_remote(&job.profile, destination);
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -149,7 +159,7 @@ impl TransferJobPaths {
             .push(format!("\0remote:{}:{profile}/", profile.len()));
     }
 
-    fn add_path(&mut self, path: &Path) {
+    fn add_path(&mut self, path: &Path, parents: &mut HashMap<PathBuf, PathBuf>) {
         if path.as_os_str().is_empty() {
             return;
         }
@@ -160,7 +170,9 @@ impl TransferJobPaths {
         self.paths.push(scheduling_key(&absolute));
         // Keep both names. For example, a move through a junction must wait
         // for a move of the junction itself or work on the real target.
-        if let Some(resolved) = resolve_existing_ancestor(&absolute) {
+        if let Some(resolved) =
+            resolve_existing_ancestor(&absolute, parents, |path| fs::canonicalize(path))
+        {
             self.paths.push(scheduling_key(&resolved));
         } else {
             self.unresolved = true;
@@ -195,16 +207,27 @@ fn scheduling_key(path: &Path) -> String {
     key
 }
 
-fn resolve_existing_ancestor(path: &Path) -> Option<PathBuf> {
+fn resolve_existing_ancestor(
+    path: &Path,
+    parents: &mut HashMap<PathBuf, PathBuf>,
+    mut canonicalize: impl FnMut(&Path) -> std::io::Result<PathBuf>,
+) -> Option<PathBuf> {
     // The destination usually does not exist yet. Resolve its containing
     // directory (including junctions) and attach the remaining names.
     for ancestor in path.ancestors() {
-        match fs::canonicalize(ancestor) {
+        // Always probe the item itself: an existing junction can resolve outside its parent.
+        if ancestor != path {
+            if let Some(resolved) = parents.get(ancestor) {
+                return Some(resolved.join(path.strip_prefix(ancestor).ok()?));
+            }
+        }
+        match canonicalize(ancestor) {
             Ok(resolved) => {
                 let remainder = path.strip_prefix(ancestor).ok()?;
                 return Some(if remainder.as_os_str().is_empty() {
                     resolved
                 } else {
+                    parents.insert(ancestor.to_owned(), resolved.clone());
                     resolved.join(remainder)
                 });
             }
@@ -218,6 +241,39 @@ fn resolve_existing_ancestor(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_target_is_probed_but_its_existing_parent_is_resolved_once() {
+        let folder = Path::new("destination");
+        let resolved = Path::new("physical");
+        let mut cache = HashMap::new();
+        let mut parent_checks = 0;
+        let mut item_checks = 0;
+        for i in 0..512 {
+            let name = i.to_string();
+            let target = folder.join(&name);
+            let actual = resolve_existing_ancestor(&target, &mut cache, |path| {
+                if path == folder {
+                    parent_checks += 1;
+                    return Ok(resolved.into());
+                }
+                assert_eq!(path, target);
+                item_checks += 1;
+                if i == 511 {
+                    Ok("junction-target".into())
+                } else {
+                    Err(std::io::ErrorKind::NotFound.into())
+                }
+            });
+            let expected = if i == 511 {
+                "junction-target".into()
+            } else {
+                resolved.join(name)
+            };
+            assert_eq!(actual, Some(expected));
+        }
+        assert_eq!((item_checks, parent_checks), (512, 1));
+    }
 
     fn copy(source: &Path, target: &Path) -> TransferJobPaths {
         TransferJobPaths::from_operation(&TransferOperation::Copy {

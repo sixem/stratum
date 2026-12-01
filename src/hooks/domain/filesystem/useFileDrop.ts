@@ -12,8 +12,8 @@ import {
   toMessage,
 } from "@/lib";
 import { usePromptStore, useTransferStore } from "@/modules";
-import { copyRemoteFiles } from "@/modules/remoteTransfer";
-import { prepareRemoteTabDrop } from "@/modules/remoteTabDrop";
+import { dispatchTransfer } from "@/modules/remoteTransfer";
+import { captureRemoteTabDrop, prepareRemoteTabDrop } from "@/modules/remoteTabDrop";
 import { getPaneDirectory, type RemotePaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { captureMoveHistoryWorkspace } from "@/modules/recentMoveStore";
@@ -90,8 +90,6 @@ export const useFileDrop = ({
   const [highlightTabStrip] = useState(createTabLocationHover);
   const promptStore = useMemo(() => usePromptStore.getState(), []);
   const registerTransferJob = useTransferStore((state) => state.registerFileJob);
-  const updateTransferLabel = useTransferStore((state) => state.updateJobLabel);
-  const recordTransferJobOutcome = useTransferStore((state) => state.recordJobOutcome);
   const {
     submenu: tabDropSubmenu,
     updateTarget: updateTabDropSubmenuTarget,
@@ -178,11 +176,7 @@ export const useFileDrop = ({
           currentPathKey: currentPathKeyRef.current,
           onRefresh: refreshRef.current,
           onRecordMoveUndo,
-          transferStore: {
-            registerTransferJob,
-            updateTransferLabel,
-            recordTransferJobOutcome,
-          },
+          registerTransferJob,
         });
       } finally {
         activeTransfers.current--;
@@ -194,9 +188,7 @@ export const useFileDrop = ({
       onRecordMoveUndo,
       onTransferInFlightChange,
       promptStore,
-      recordTransferJobOutcome,
       registerTransferJob,
-      updateTransferLabel,
     ],
   );
 
@@ -223,14 +215,18 @@ export const useFileDrop = ({
     // Capture the destination on release, even when an earlier drop has a prompt open.
     const plan = planDropTransfer(paths, target, mode);
     if (!plan) return;
-    const finishWaiting = dropQueue.busy
-      ? beginFileActivity(`Drop queued for ${plan.destination}`) : null;
-    try {
+    const transfer = async () => {
+      const finishWaiting = dropQueue.busy
+        ? beginFileActivity(`Drop queued for ${plan.destination}`) : null;
       const resolvedPlan = await dropQueue.add(() => {
         finishWaiting?.();
         return resolveDropTransferConflicts(plan, promptStore);
       });
       if (resolvedPlan) await executeDrop(resolvedPlan, dropStage, moveHistoryWorkspace);
+    };
+    try {
+      await dispatchTransfer({ kind: "local", paths: plan.items.map(item => item.candidate.path) },
+        plan.destination, mode, { localTransfer: transfer });
     } catch (error) {
       await queueDropError(toMessage(error, "Unable to prepare the dropped files."));
     }
@@ -248,20 +244,21 @@ export const useFileDrop = ({
       workspace: ReturnType<typeof captureMoveHistoryWorkspace>, remote?: RemotePaneDirectory) => {
       if (target.kind === "tab-submenu") return;
       const moving = stage == null && mode === "move";
-      if (target.kind === "remote-tab") {
+      if (target.kind === "remote-tab" || target.kind === "remote-pane" || target.kind === "remote-entry" || target.kind === "remote-crumb") {
+        const source = { kind: "local" as const, paths };
+        const intent = moving ? "move" : "copy";
         try {
-          const dest = await prepareRemoteTabDrop(target, paths, moving);
-          if (dest) await copyRemoteFiles(paths, dest, "", "upload", moving, { transferId: dest.transferId, dropStage: stage });
+          if (target.kind === "remote-tab") {
+            const dest = await prepareRemoteTabDrop(captureRemoteTabDrop(target), paths, moving);
+            if (dest) await dispatchTransfer(source, dest, intent, { transferId: dest.transferId, dropStage: stage });
+          } else {
+            const current = remoteFor(target);
+            if (!remote || !current || current.profileId !== remote.profileId || current.sessionId !== remote.sessionId || current.path !== remote.path) {
+              throw new Error("The remote destination changed or disconnected while receiving the files. Drop them again.");
+            }
+            await dispatchTransfer(source, { ...remote, path: target.path }, intent, { dropStage: stage });
+          }
         } catch (error) { await queueDropError(toMessage(error, "Could not upload the dropped files.")); }
-        return;
-      }
-      if (target.kind === "remote-pane" || target.kind === "remote-entry" || target.kind === "remote-crumb") {
-        const current = remoteFor(target);
-        if (!remote || !current || current.profileId !== remote.profileId || current.sessionId !== remote.sessionId || current.path !== remote.path) {
-          await queueDropError("The remote destination changed or disconnected while receiving the files. Drop them again.");
-          return;
-        }
-        await copyRemoteFiles(paths, { ...remote, path: target.path }, "", "upload", moving, { dropStage: stage });
         return;
       }
       await performDrop(paths, target.path, mode, stage, workspace);
@@ -286,7 +283,7 @@ export const useFileDrop = ({
         clearDragState();
         if (target && target.kind !== "tab-submenu") {
           pendingDrops.current.set(payload.pendingDrop, {
-            target,
+            target: target.kind === "remote-tab" ? captureRemoteTabDrop(target) : target,
             remote: remoteFor(target),
             workspace: captureMoveHistoryWorkspace(),
             finish: beginFileActivity("Receiving dropped files"),

@@ -358,6 +358,18 @@ fn keyset_pages_cover_prefixes_substrings_and_equal_names() {
         .chain(substrings)
         .collect();
     let transaction = connection.transaction().unwrap();
+    // A saved Windows catalog can start with a whole page of ambiguous paths.
+    #[cfg(windows)]
+    for (path, name) in std::iter::once((r"C:\needle.".to_owned(), "needle."))
+        .chain((0..30).map(|id| (format!(r"C:\folder{id}.\needle"), "needle")))
+    {
+        transaction
+            .execute(
+                "INSERT INTO indexed_entries (path, normalized_name, kind) VALUES (?1, ?2, 0)",
+                params![path, name],
+            )
+            .unwrap();
+    }
     transaction
         .execute(
             "INSERT INTO indexed_entries (path, normalized_name, kind) VALUES (?1, 'needle', 0)",
@@ -396,6 +408,9 @@ fn keyset_pages_cover_prefixes_substrings_and_equal_names() {
         let mut paths = Vec::new();
         loop {
             let response = page(query, cursor).unwrap();
+            if response.next_cursor.is_some() {
+                assert_eq!(response.matches.len(), 25);
+            }
             paths.extend(response.matches.into_iter().map(|entry| entry.path));
             assert!(paths.len() <= visible.len());
             let Some(next) = response.next_cursor else {
@@ -406,6 +421,9 @@ fn keyset_pages_cover_prefixes_substrings_and_equal_names() {
     };
     let expected: Vec<_> = visible.iter().map(|(path, _)| path.clone()).collect();
     assert_eq!(results("needle"), expected);
+    assert!(query_paths(&store, "needle")
+        .iter()
+        .all(|path| expected.contains(path)));
     let wildcard = results("*needle*");
     assert_eq!(wildcard.len(), expected.len());
     assert_eq!(wildcard[0], r"C:\folder000\a-needle.txt");

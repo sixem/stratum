@@ -73,7 +73,7 @@ export function useBottomPaneActions({
   };
   const moveEntries = async (paths: string[], destination: string) => {
     const report = await actions.moveEntries(paths, destination);
-    if (report?.moved && viewVisit.current) await dir.refreshAfterChange();
+    if (report?.published && viewVisit.current) await dir.refreshAfterChange();
   };
   const { queueCreateSelection } = usePendingCreateSelection({
     viewKey,

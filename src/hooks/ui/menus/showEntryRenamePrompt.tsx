@@ -9,8 +9,7 @@ export const showEntryRenamePrompt = (
 ) => {
   let name = target.name;
   const rename = () => {
-    const next = name.trim();
-    if (next && next !== target.name) void renameEntry(target.path, next);
+    if (name !== target.name && name.length > 0) void renameEntry(target.path, name);
   };
   const prompt: PromptConfig = {
     title,

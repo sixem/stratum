@@ -1,5 +1,5 @@
 // Coordinates selection, typeahead navigation, and grid column tracking for the file view.
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { ViewMode } from "@/types";
 import type { NavigationReveal } from "@/types/tabs";
@@ -8,12 +8,14 @@ import { folderPathKey } from "@/lib";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { useQuickMoveSession } from "@/modules/quickMoveSession";
 import type { FileViewModel } from "./useFileViewModel";
+import { FolderSelectionCache } from "./folderSelectionCache";
 import { useNavigationReveal } from "./useNavigationReveal";
 import { useFileViewSelection } from "../selection/useFileViewSelection";
 import { useTypeaheadSelection } from "../selection/useTypeaheadSelection";
 
 type UseFileViewInteractionsOptions = {
   viewModel: FileViewModel;
+  tabs: readonly { id: string }[];
   activeTabId: string | null;
   currentPath: string;
   navigationRevealPath: NavigationReveal | null;
@@ -31,6 +33,7 @@ type UseFileViewInteractionsOptions = {
 
 export const useFileViewInteractions = ({
   viewModel,
+  tabs,
   activeTabId,
   currentPath,
   navigationRevealPath,
@@ -68,35 +71,23 @@ export const useFileViewInteractions = ({
     viewModel,
     resetKey: selectionResetKey,
   });
-  type SelectionSnapshot = {
-    paths: string[];
-    anchor: string | null;
-  };
-  const selectionCacheRef = useRef<Map<string, SelectionSnapshot>>(new Map());
-  const activeScopeRef = useRef<string | null>(null);
+  const [cache] = useState(() => new FolderSelectionCache());
+  const activeScopeRef = useRef<{ key: string; tabId: string } | null>(null);
   const pendingRestoreScopeRef = useRef<string | null>(null);
-  const pendingRestoreRef = useRef<SelectionSnapshot | null>(null);
+  const pendingRestoreRef = useRef<ReadonlySet<string> | undefined>(undefined);
 
   useEffect(() => {
-    if (activeScopeRef.current === selectionScopeKey) return;
     const previousScope = activeScopeRef.current;
-    if (previousScope) {
-      // Save outgoing selection so switching away from a tab/path can restore later.
-      if (selected.size > 0) {
-        selectionCacheRef.current.set(previousScope, {
-          paths: Array.from(selected),
-          anchor: null,
-        });
-      } else {
-        selectionCacheRef.current.delete(previousScope);
-      }
+    if ((previousScope?.key ?? null) === selectionScopeKey) return;
+    if (previousScope && tabs.some(tab => tab.id === previousScope.tabId)) {
+      cache.save(previousScope.key, previousScope.tabId, selected);
     }
-    activeScopeRef.current = selectionScopeKey;
+    activeScopeRef.current = selectionScopeKey && activeTabId ? { key: selectionScopeKey, tabId: activeTabId } : null;
     pendingRestoreScopeRef.current = selectionScopeKey;
-    pendingRestoreRef.current = selectionScopeKey
-      ? selectionCacheRef.current.get(selectionScopeKey) ?? null
-      : null;
-  }, [selected, selectionScopeKey]);
+    pendingRestoreRef.current = selectionScopeKey ? cache.take(selectionScopeKey) : undefined;
+  }, [activeTabId, cache, selected, selectionScopeKey, tabs]);
+
+  useEffect(() => { cache.retainTabs(tabs); }, [cache, tabs]);
 
   useEffect(() => {
     if (!selectionScopeKey) return;
@@ -104,15 +95,12 @@ export const useFileViewInteractions = ({
     const pendingSelection = pendingRestoreRef.current;
     if (!pendingSelection) return;
     if (loading) return;
-    const validPaths = pendingSelection.paths.filter((path) =>
-      viewModel.indexMap.has(path),
-    );
+    const validPaths = Array.from(pendingSelection).filter(path => viewModel.indexMap.has(path));
     if (!navigationRevealPath && validPaths.length > 0) {
-      setSelection(validPaths, pendingSelection.anchor ?? validPaths[validPaths.length - 1]);
+      setSelection(validPaths, validPaths[validPaths.length - 1]);
     }
     // One-shot restore: once applied (or discarded), wait until this scope is left again.
-    selectionCacheRef.current.delete(selectionScopeKey);
-    pendingRestoreRef.current = null;
+    pendingRestoreRef.current = undefined;
     pendingRestoreScopeRef.current = null;
   }, [loading, navigationRevealPath, selectionScopeKey, setSelection, viewModel.indexMap]);
 

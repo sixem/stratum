@@ -96,10 +96,11 @@ async function run() {
 
   const video = calls[0].requests.find(item => item.path.endsWith("clip.mp4"))!;
   videoReady = true;
-  await emit("thumb_ready", { path: video.path, thumbPath: "other", key: "another-view", signature: "other-view" });
-  await until(() => row(video.path)?.querySelector("img"), "A shared thumbnail job was not rechecked");
-  check(calls.filter(call => call.requests.some(item => item.path === video.path)).length >= 2,
-    "A foreign job should be verified against the cache");
+  await emit("thumb_ready", { path: video.path, scope: { view: "main", generation: 1 }, thumbPath: "other", key: "another-view", signature: "other-view" });
+  await emit("thumb_ready", { path: video.path, scope: calls[0].scope, thumbPath: "shared", key: calls[0].key, signature: video.signature });
+  await until(() => row(video.path)?.querySelector("img"), "Shared completion did not reach search");
+  check(calls.filter(call => call.requests.some(item => item.path === video.path)).length === 1,
+    "Search requested the shared render twice");
 
   const viewport = document.querySelector<HTMLElement>(".indexed-search-scroll .scroll-area-viewport")!;
   const oldScope = calls.at(-1)!.scope;

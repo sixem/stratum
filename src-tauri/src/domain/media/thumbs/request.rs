@@ -71,13 +71,16 @@ pub(super) fn request_thumbnails(
 
         enqueue_thumbnail_job(
             state,
-            scope,
+            super::queue::Requester {
+                scope,
+                path: trimmed.into(),
+                key: key.clone(),
+                signature,
+            },
             ThumbJob {
                 id: thumb_id,
                 path: input_path,
                 thumb_path,
-                key: key.clone(),
-                signature,
                 options: options.clone(),
                 kind,
             },
@@ -87,9 +90,13 @@ pub(super) fn request_thumbnails(
     hits
 }
 
-fn enqueue_thumbnail_job(state: &ThumbnailState, scope: ThumbScope, job: ThumbJob) {
+fn enqueue_thumbnail_job(
+    state: &ThumbnailState,
+    requester: super::queue::Requester,
+    job: ThumbJob,
+) {
     let mut queue = state.queue.lock().expect("thumb queue lock");
-    if queue.enqueue(scope, job) {
+    if queue.enqueue(requester, job) {
         state.condvar.notify_one();
     }
 }

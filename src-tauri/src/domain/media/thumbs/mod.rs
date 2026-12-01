@@ -35,8 +35,6 @@ struct ThumbJob {
     id: String,
     path: PathBuf,
     thumb_path: PathBuf,
-    key: String,
-    signature: String,
     options: ThumbOptions,
     kind: ThumbKind,
 }
@@ -183,19 +181,19 @@ fn worker_loop(state: ThumbnailHandle) {
         let Some(job) = job else { continue };
         let result = render::render_thumbnail(&job);
 
-        {
-            let mut queue = state.queue.lock().expect("thumb queue lock");
-            queue.finish(&job);
-        }
+        let requesters = state.queue.lock().expect("thumb queue lock").finish(&job);
 
         if let Ok(output) = result {
-            let payload = ThumbReady {
-                path: job.path.to_string_lossy().to_string(),
-                thumb_path: output.path.to_string_lossy().to_string(),
-                key: job.key,
-                signature: job.signature,
-            };
-            let _ = state.app_handle.emit("thumb_ready", payload);
+            for requester in requesters {
+                let payload = ThumbReady {
+                    scope: requester.scope,
+                    path: requester.path,
+                    thumb_path: output.path.to_string_lossy().to_string(),
+                    key: requester.key,
+                    signature: requester.signature,
+                };
+                let _ = state.app_handle.emit("thumb_ready", payload);
+            }
             cache::maybe_trim_cache(state.as_ref(), job.options.cache_mb, output.added_bytes);
         }
     }

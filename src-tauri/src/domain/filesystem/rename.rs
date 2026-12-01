@@ -29,7 +29,7 @@ fn rename_paths(path: &str, name: &str) -> Result<RenamePaths, String> {
     if path.trim().is_empty() {
         return Err("The source path is empty.".into());
     }
-    if name.trim().is_empty() {
+    if name.is_empty() {
         return Err("Enter a new name.".into());
     }
     if name.contains(['/', '\\']) {
@@ -40,7 +40,12 @@ fn rename_paths(path: &str, name: &str) -> Result<RenamePaths, String> {
     }
     #[cfg(windows)]
     {
-        use crate::platform::windows::file_names::plain_component;
+        use crate::platform::windows::file_names::{has_unsupported_component, plain_component};
+        if has_unsupported_component(Path::new(path)) {
+            return Err(
+                "Cannot rename this item because Windows cannot address its path reliably.".into(),
+            );
+        }
         if name.encode_utf16().count() > 255 {
             return Err("The name is too long for Windows.".into());
         }

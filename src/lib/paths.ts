@@ -22,7 +22,8 @@ export const normalizePath = (path: string) => {
   return normalized.replace(/[\\]+$/, "").toLowerCase();
 };
 
-// Directory listing identities preserve NTFS case-sensitive folder names.
+// Spelling key for listings and saved local folders. Filesystem operations
+// compare native identities when two spellings may refer to the same directory.
 export const folderPathKey = (path: string) => {
   const normalized = path.replace(/\//g, "\\")
     .replace(/^(?:\\\\\?\\)?[a-z]:/i, (drive) => drive.toUpperCase());

@@ -72,6 +72,8 @@ export type DriveInfo = {
 };
 
 export type CopyReport = {
+  status: TransferTerminalStatus;
+  published: boolean;
   copied: number;
   skipped: number;
   failures: string[];
@@ -117,6 +119,8 @@ export type MovedTransferEntry = {
 export type CreatedFolder = { path: string; identity: string };
 
 export type TransferReport = {
+  status: TransferTerminalStatus;
+  published: boolean;
   copied: number;
   moved: number;
   skipped: number;
@@ -126,13 +130,13 @@ export type TransferReport = {
   movedEntries: MovedTransferEntry[];
 };
 
+export type TransferTerminalStatus = "completed" | "cancelled" | "failed";
+
 export type TransferJobStatus =
   | "queued"
   | "running"
   | "paused"
-  | "completed"
-  | "cancelled"
-  | "failed";
+  | TransferTerminalStatus;
 
 export type TransferJobKind =
   | "transfer"
@@ -163,6 +167,8 @@ export type TransferDestination = {
   entryPath?: string;
 };
 
+export type TransferOutcomeCounts = { copied: number; moved: number; skipped: number; failed: number };
+
 export type TransferJobSnapshot = {
   id: string;
   kind: TransferJobKind;
@@ -171,6 +177,7 @@ export type TransferJobSnapshot = {
   capabilities: TransferJobCapabilities;
   currentPath?: string | null;
   destination?: TransferDestination;
+  counts?: TransferOutcomeCounts;
   work: TransferWorkEstimate;
 };
 

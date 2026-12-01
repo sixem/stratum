@@ -50,8 +50,8 @@ export function RemoteFolderView(props: Props) {
   }, [reveal, props.tabId, props.hostId, props.path]);
   const { profile, connection, sessionId, data, loading, cachedOnly, error, refresh, reconnect } = useRemoteListing(props.hostId, props.path, props.refreshVersion);
   const transferLocation = useMemo(() => sessionId !== undefined && data ? ({
-    kind: "remote" as const, profileId: props.hostId, sessionId, path: data.path, displayedPath: props.path, refresh,
-  }) : undefined, [props.hostId, props.path, sessionId, data, refresh]);
+    kind: "remote" as const, tabId: props.tabId, profileId: props.hostId, sessionId, path: data.path, displayedPath: props.path, refresh,
+  }) : undefined, [props.tabId, props.hostId, props.path, sessionId, data, refresh]);
   useRemotePaneDirectory(props.pane, transferLocation);
   const showHidden = useSettingsStore(s => s.remoteShowHidden);
   const { key: sortKey, dir: sortDirection } = props.sort;

@@ -24,12 +24,14 @@ test("a folder replacement shows its recovery path alongside any transfer failur
   const prompts = [];
   const store = { showPrompt: prompt => prompts.push(prompt) };
   const backup = "C:\\to\\item (backup 2)";
-  showTransferResult(store, "Copy", { failures: [] });
-  showTransferResult(store, "Copy", { failures: [], folderBackups: [backup] });
-  showTransferResult(store, "Move", { failures: ["The next item was locked"], folderBackups: [backup] });
+  showTransferResult(store, "Copy", { status: "completed", failures: [] });
+  showTransferResult(store, "Copy", { status: "completed", failures: [], folderBackups: [backup] });
+  showTransferResult(store, "Move", { status: "failed", failures: ["The next item was locked"], folderBackups: [backup] });
+  showTransferResult(store, "Copy", { status: "completed", failures: ["Temporary cleanup failed"] });
   assert.deepEqual(prompts.map(({ title, content }) => [title, content]), [
     ["Copy completed", `Original folder kept at\n${backup}`],
-    ["Move completed with issues", `The next item was locked\n\nOriginal folder kept at\n${backup}`],
+    ["Move failed", `The next item was locked\n\nOriginal folder kept at\n${backup}`],
+    ["Copy completed with issues", "Temporary cleanup failed"],
   ]);
 });
 
@@ -53,10 +55,11 @@ test("paste reviews each incoming file and submits its decision and progress est
         { sourcePath: second, destinationPath: destination, destinationVersion: "later-observation", kind: "fileToFile" },
       ],
     };
+    if (command === "matching_drop_paths") return [];
     if (command === "inspect_overwrite_targets") return { [destination]: version };
     if (command === "copy_entries" || command === "transfer_entries") {
       submitted.push(command === "copy_entries" ? args.options : args.options.reviewedOverwrites);
-      return { copied: 0, moved: 0, skipped: 0, failures: [], movedEntries: [] };
+      return { status: "completed", published: false, copied: 0, moved: 0, skipped: 0, failures: [], movedEntries: [] };
     }
     throw new Error(command);
   });
@@ -119,7 +122,7 @@ test("drop and clipboard operations keep whitespace-distinct names through Work 
     if (command === "copy_entries" || command === "transfer_entries") {
       calls.push([command, args.paths, args.destination, useTransferStore.getState().jobMetadata[args.transferId].items]);
       const move = command === "transfer_entries";
-      return { copied: move ? 0 : args.paths.length, moved: move ? args.paths.length : 0, skipped: 0, failures: [],
+      return { status: "completed", published: true, copied: move ? 0 : args.paths.length, moved: move ? args.paths.length : 0, skipped: 0, failures: [],
         movedEntries: move ? args.paths.map(sourcePath => ({ sourcePath, destinationPath: output(sourcePath) })) : [] };
     }
     if (command === "finish_file_cut") { calls.push([command, args.moved]); return; }
@@ -194,8 +197,32 @@ test("drops compare ambiguous parents once and keep distinct case-sensitive dest
   assert.deepEqual(distinct.items.map(item => item.candidate.path), paths.slice(0, 2));
   same = true;
   assert.equal(await resolveDropTransferConflicts(plan, prompts), null);
-  assert.equal(comparisons, 2);
+  assert.equal(await resolveDropTransferConflicts(plan, prompts, true), null);
+  assert.equal(comparisons, 3);
   assert.equal(planDropTransfer([to + "\\already.txt"], to), null);
+});
+
+test("moving into an alias of a source parent filters only those items before overwrite review", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const destination = "Z:\\saved", source = "C:\\folder", other = "D:\\other";
+  const paths = [source + "\\a", source + "\\b", other + "\\c"];
+  const calls = [];
+  mockIPC((command, args) => {
+    calls.push(command);
+    if (command === "matching_drop_paths") {
+      assert.deepEqual(args, { destination, paths: [source], allowMissing: true });
+      return [source];
+    }
+    assert.equal(command, "inspect_overwrite_targets");
+    assert.deepEqual(args.paths, [destination + "\\a", destination + "\\b", destination + "\\c"]);
+    return { [args.paths[0]]: "existing-a", [args.paths[1]]: "existing-b" };
+  });
+  const result = await resolveDropTransferConflicts(planDropTransfer(paths, destination, "move"), {
+    showPrompt() { assert.fail("unexpected overwrite prompt"); },
+  });
+  assert.deepEqual(result.items.map(item => item.candidate.path), [paths[2]]);
+  assert.deepEqual(calls, ["inspect_overwrite_targets", "matching_drop_paths"]);
 });
 
 test("Overwrite all submits only the winning drag source and counts superseded items as skipped", async (t) => {
@@ -204,13 +231,14 @@ test("Overwrite all submits only the winning drag source and counts superseded i
   const { runDropTransfer } = await server.ssrLoadModule("/src/hooks/domain/filesystem/runDropTransfer.ts");
   const folder = "D:\\to", target = folder + "\\report.txt";
   const sources = ["C:\\one\\report.txt", "C:\\one\\keep.txt", "C:\\two\\report.txt"];
-  let submitted, recorded, prompts = 0;
+  let submitted, prompts = 0;
   for (const mode of ["copy", "move"]) {
     mockIPC((command, args) => {
+      if (command === "matching_drop_paths") return [];
       if (command === "inspect_overwrite_targets") return { [target]: "reviewed version" };
       assert.equal(command, "transfer_entries");
       submitted = args;
-      return { copied: mode === "copy" ? 2 : 0, moved: mode === "move" ? 2 : 0, skipped: 0, failures: [], movedEntries: [] };
+      return { status: "completed", published: true, copied: mode === "copy" ? 2 : 0, moved: mode === "move" ? 2 : 0, skipped: 1, failures: [], movedEntries: [] };
     });
     const store = { showPrompt(prompt) {
       prompts++;
@@ -218,18 +246,13 @@ test("Overwrite all submits only the winning drag source and counts superseded i
       prompt.actions.find(action => action.label === "Overwrite all").onClick();
     } };
     const plan = await resolveDropTransferConflicts(planDropTransfer(sources, folder, mode), store);
-    const transferStore = {
-      registerTransferJob: () => ({ id: "drop", finish() {} }), updateTransferLabel() {},
-      recordTransferJobOutcome: (_id, outcome) => { recorded = outcome; },
-    };
-    await runDropTransfer({ plan, promptStore: store, transferStore, currentPathKey: "" });
+    const registerTransferJob = () => ({ id: "drop", finish() {} });
+    await runDropTransfer({ plan, promptStore: store, registerTransferJob, currentPathKey: "" });
     assert.deepEqual(submitted.paths, sources.slice(1));
     assert.equal(submitted.options.skippedByPrompt, 1);
     assert.deepEqual(submitted.options.reviewedOverwrites, {
       [sources[2]]: { destinationPath: target, destinationVersion: "reviewed version" },
     });
-    assert.equal(recorded.skipped, 1);
-    assert.equal(recorded.failures, 0);
   }
   assert.equal(prompts, 2);
 });

@@ -45,7 +45,7 @@ pub enum FilePane {
     Bottom,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListDirOptions {
     pub sort: Option<SortState>,

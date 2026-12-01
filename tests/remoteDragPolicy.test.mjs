@@ -1,12 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveRemoteDragTarget } from "../src/components/remote/remoteDragPolicy.ts";
+import { resolveRemoteDrop } from "../src/components/remote/remoteDragPolicy.ts";
+import { createTransferCheck } from "../src/lib/transferCommand.ts";
 
 const source = { pane: "main", profileId: "host-a", sessionId: 1, parent: "/home/work",
   entries: [{ path: "/home/work/file.txt", isDir: false }, { path: "/home/work/tree", isDir: true }] };
 const location = { kind: "remote", profileId: "host-a", sessionId: 1, path: "/home/work" };
-const plain = { ctrlKey: false, altKey: false };
+const plain = { ctrlKey: false, shiftKey: false, altKey: false };
 const crumb = path => ({ kind: "remote-crumb", pane: "main", profileId: "host-a", sessionId: 1, path });
+
+function resolveRemoteDragTarget(target, source, location, modifiers, tabSession = target.profileId === "host-a" ? 1 : 2) {
+  const { pane, profileId, sessionId, parent: path, entries } = source;
+  const blocked = createTransferCheck({ kind: "remote", folder: { profileId, sessionId, path }, entries });
+  const tab = target.kind === "remote-tab" && (target.sessionId === undefined || target.sessionId === tabSession)
+    ? { ...target, sessionId: tabSession } : undefined;
+  return resolveRemoteDrop(target, pane, location, modifiers, blocked, tab)?.target ?? null;
+}
 
 test("remote breadcrumb drops accept ancestors while rejecting self, descendants and stale hosts", () => {
   assert.deepEqual(resolveRemoteDragTarget(crumb("/home"), source, location, plain), crumb("/home"));
@@ -32,10 +41,14 @@ test("remote drags can target another pane, a different tab, or a local sidebar 
   assert.deepEqual(resolveRemoteDragTarget({ ...remoteTab, profileId: "host-b" }, source, undefined, plain), { ...remoteTab, profileId: "host-b" });
 });
 
-test("symbolic links only accept moves on their own host", () => {
+test("symbolic links only accept same-session renames, including on a connected tab", () => {
   const link = { ...source, entries: [{ path: "/home/work/link", isDir: true, isSymlink: true }] };
   assert.deepEqual(resolveRemoteDragTarget(crumb("/home"), link, location, plain), crumb("/home"));
   assert.equal(resolveRemoteDragTarget(crumb("/home"), link, location, { ...plain, ctrlKey: true }), null);
   assert.equal(resolveRemoteDragTarget({ kind: "entry", path: "C:\\Downloads" }, link, undefined, plain), null);
   assert.equal(resolveRemoteDragTarget({ kind: "remote-tab", profileId: "host-b", path: "/other" }, link, undefined, plain), null);
+  const tab = { kind: "remote-tab", profileId: "host-a", path: "/other" };
+  assert.deepEqual(resolveRemoteDragTarget(tab, link, undefined, plain), tab);
+  assert.equal(resolveRemoteDragTarget(tab, link, undefined, plain, 3), null);
+  assert.equal(resolveRemoteDragTarget({ ...tab, sessionId: 9 }, link, undefined, plain, 1), null);
 });

@@ -44,7 +44,7 @@ pub(in crate::services::remotes) async fn download_to(
     profile: &str,
     session_id: u32,
     path: &str,
-    output: &mut tokio::fs::File,
+    output: &mut (impl tokio::io::AsyncWrite + Unpin),
     modified_time: ModifiedTime,
     mut checkpoint: impl FnMut() -> Result<(), String>,
     mut progress: impl FnMut(u64, u64, &[u8]),

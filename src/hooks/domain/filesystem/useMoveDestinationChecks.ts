@@ -7,7 +7,7 @@ export function useMoveDestinationChecks(checks: ReadonlyMap<string, Destination
   const [resolved, setResolved] = useState<ReadonlyMap<DestinationCheck, boolean>>(() => new Map());
   useEffect(() => {
     let current = true;
-    const lookups = [...checks.values()].filter(check => typeof check !== "boolean");
+    const lookups = [...new Set(checks.values())].filter(check => typeof check !== "boolean");
     if (lookups.length) {
       void Promise.all(lookups.map(async check =>
         [check, await check(matchingDropPaths).catch(() => true)] as const

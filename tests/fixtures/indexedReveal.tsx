@@ -2,6 +2,7 @@
 import { useCallback, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { PromptModal } from "@/components/overlay/PromptModal";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { useIndexedSearchResultMenu } from "@/components/overlay/indexedSearchModal/useIndexedSearchResultMenu";
 import { useTabSession } from "@/hooks/domain/session/useTabSession";
@@ -18,7 +19,7 @@ const results: IndexedPathMatch[] = [
   { path: "C:\\one\\a.txt", name: "a.txt", kind: "file", parentPath: "C:\\one" },
   { path: "C:\\one\\b.txt", name: "b.txt", kind: "file", parentPath: "C:\\one" },
   { path: "C:\\one\\missing.txt", name: "missing.txt", kind: "file", parentPath: "C:\\one" },
-  { path: "C:\\two\\c.txt", name: "c.txt", kind: "file", parentPath: "C:\\two" },
+  { path: "C:\\two\\c.txt\u00a0", name: "c.txt\u00a0", kind: "file", parentPath: "C:\\two" },
 ];
 const entries: Record<string, FileEntry[]> = {
   "C:\\one": [
@@ -27,7 +28,7 @@ const entries: Record<string, FileEntry[]> = {
     // A stale file result must not select a newly created folder at that path.
     { path: results[2].path, name: "missing.txt", isDir: true },
   ],
-  "C:\\two": [{ path: results[3].path, name: "c.txt", isDir: false }],
+  "C:\\two": [{ path: results[3].path, name: results[3].name, isDir: false }],
 };
 const selections: { tabId: string | null; paths: string[]; anchor?: string }[] = [];
 const scrolls: number[] = [];
@@ -35,6 +36,7 @@ let api: {
   tabs: ReturnType<typeof useTabSession>;
   menu: ReturnType<typeof useIndexedSearchResultMenu>;
 };
+const renames: string[][] = [];
 let closed = 0;
 let chosenPaths = new Set(results.map(item => item.path));
 
@@ -64,14 +66,14 @@ function Fixture() {
     actions: {
       windowsMenuEnabled: false, beginFileActivity: () => () => {}, confirmDelete: false,
       menuShowConvert: false, onShellCommand: () => {}, onOpenFolder: () => {},
-      onOpenFolderNewTab: tabs.openInNewTab, onRename: async () => {},
+      onOpenFolderNewTab: tabs.openInNewTab, onRename: async (path, name) => { renames.push([path, name]); },
       onDeleteEntries: async () => null, onOpenConvertModal: () => {}, onQuickConvertImages: () => {},
     },
     closeSearch: () => { closed++; }, openResult: () => {}, openGallery: () => {},
     selectResult: () => {}, selectResultForCopy: () => {},
   });
   api = { tabs, menu };
-  return <div />;
+  return <PromptModal />;
 }
 
 async function run() {
@@ -146,6 +148,28 @@ async function run() {
   flushSync(() => api.tabs.selectTab(stale!));
   await wait(250);
   check(!selections.some(item => item.tabId === stale), "A stale reveal should not select a file that appears later");
+  chosenPaths = new Set([results[3].path]);
+  flushSync(() => root.render(<Fixture />));
+  const openRename = () => {
+    flushSync(() => api.menu.openAt(results[3], { x: 0, y: 0 }, false));
+    const rename = api.menu.props.items.find(item => item.id === "entry-rename");
+    check(rename, "Indexed rename action missing");
+    flushSync(() => rename.onSelect?.());
+    const input = document.querySelector<HTMLInputElement>(".prompt-input");
+    check(input?.value === results[3].name, "Rename must display the exact filename");
+    return input;
+  };
+  const confirm = (input: HTMLInputElement) => flushSync(() => input.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  ));
+  confirm(openRename());
+  check(!renames.length, "Confirming the original name must be a no-op");
+  const input = openRename();
+  const next = " new name\u00a0";
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, next);
+  flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+  confirm(input);
+  check(renames[0]?.[0] === results[3].path && renames[0]?.[1] === next, "Rename must preserve legal whitespace");
   root.unmount();
 }
 
