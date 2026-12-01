@@ -41,6 +41,7 @@ const fixtures = {
   indexedReveal: "indexed results reveal selected files in foreground and background tabs",
   startupWindow: "window startup restores size before showing and search focus stays accurate",
   settingsPills: "settings choice groups use available space without wrapping or losing alignment",
+  settingsScroll: "settings content meets its edges and shows shadows only when more can be scrolled",
 };
 for (const [fixture, description] of Object.entries(fixtures)) test(description, {
   skip: !edge && "Microsoft Edge is not installed", timeout: 60_000,

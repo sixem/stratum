@@ -20,6 +20,45 @@ use super::{
 #[path = "writer_paths.rs"]
 mod paths;
 
+// FTS5 updates through INSERT triggers. Group rows so SQLite can finish the
+// full-text work once per statement, within the caller's original transaction.
+pub(super) fn insert_records(
+    connection: &Connection,
+    mut entries: &[CatalogEntryRecord],
+    ignore_duplicates: bool,
+) -> rusqlite::Result<usize> {
+    let command = if ignore_duplicates {
+        "INSERT OR IGNORE"
+    } else {
+        "INSERT"
+    };
+    let mut inserted = 0;
+    // A few fixed widths keep prepared statements reusable across directory sizes.
+    for width in [32, 8, 1] {
+        if entries.len() < width {
+            continue;
+        }
+        let values = vec!["(?,?,?,?)"; width].join(",");
+        let sql = format!(
+            "{command} INTO indexed_entries(path,normalized_name,kind,size_bytes) VALUES {values}"
+        );
+        let mut statement = connection.prepare_cached(&sql)?;
+        let mut chunks = entries.chunks_exact(width);
+        for chunk in &mut chunks {
+            for (i, entry) in chunk.iter().enumerate() {
+                let first = 4 * i + 1;
+                statement.raw_bind_parameter(first, &entry.path)?;
+                statement.raw_bind_parameter(first + 1, &entry.normalized_name)?;
+                statement.raw_bind_parameter(first + 2, kind_to_int(entry.kind))?;
+                statement.raw_bind_parameter(first + 3, entry.size_bytes)?;
+            }
+            inserted += statement.raw_execute()?;
+        }
+        entries = chunks.remainder();
+    }
+    Ok(inserted)
+}
+
 impl IndexedCatalogStore {
     pub(in crate::services::indexed_search) fn begin_drive_refresh(
         &self,
@@ -203,34 +242,9 @@ impl IndexedCatalogWriter {
         &mut self,
         entries: &[CatalogEntryRecord],
     ) -> Result<(), String> {
-        if entries.is_empty() {
-            return Ok(());
-        }
-
-        let mut insert_entry = self
-            .connection
-            // Every catalog batch uses the same statement on this writer connection.
-            .prepare_cached(
-                "INSERT INTO indexed_entries (
-                    path,
-                    normalized_name,
-                    kind,
-                    size_bytes
-                ) VALUES (?1, ?2, ?3, ?4)",
-            )
-            .map_err(|error| format!("Failed to prepare indexed-search insert: {error}"))?;
-        for entry in entries {
-            insert_entry
-                .execute(params![
-                    &entry.path,
-                    &entry.normalized_name,
-                    kind_to_int(entry.kind),
-                    entry.size_bytes,
-                ])
-                .map_err(|error| format!("Failed to insert indexed-search entry: {error}"))?;
-        }
-
-        self.entries_written = self.entries_written.saturating_add(entries.len());
+        let inserted = insert_records(&self.connection, entries, false)
+            .map_err(|error| format!("Failed to insert indexed-search entries: {error}"))?;
+        self.entries_written = self.entries_written.saturating_add(inserted);
         Ok(())
     }
 

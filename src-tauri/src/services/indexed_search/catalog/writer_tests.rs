@@ -624,3 +624,74 @@ fn reconciliation_statements_use_the_path_index() {
         );
     }
 }
+
+#[test]
+fn grouped_inserts_count_only_new_rows_and_keep_search_in_sync() {
+    let directory = TestDirectory::new();
+    let catalog = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();
+    let rows: Vec<_> = (0..43).map(|i| record(&format!("needle-{i}"))).collect();
+    let mut connection = catalog.connect().unwrap();
+    let tx = connection.transaction().unwrap();
+    assert_eq!(insert_records(&tx, &rows[..7], true).unwrap(), 7);
+    assert_eq!(insert_records(&tx, &rows, true).unwrap(), 36);
+    assert!(insert_records(&tx, &rows, false).is_err());
+    let hits: usize = tx
+        .query_row(
+            "SELECT COUNT(*) FROM indexed_entry_fts WHERE indexed_entry_fts MATCH 'nee'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(hits, rows.len());
+    tx.rollback().unwrap();
+    assert_eq!(
+        connection
+            .query_row("SELECT COUNT(*) FROM indexed_entries", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+#[ignore = "times single-row and grouped inserts on disposable search catalogs"]
+fn benchmark_catalog_insert_batches() {
+    let rows: Vec<_> = (0..32768)
+        .map(|i| record(&format!("holiday-photo-{i:05}.jpg")))
+        .collect();
+    for trial in 0..5 {
+        for grouped in [trial % 2 == 0, trial % 2 != 0] {
+            let directory = TestDirectory::new();
+            let catalog = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();
+            let mut connection = catalog.connect().unwrap();
+            let start = std::time::Instant::now();
+            let tx = connection.transaction().unwrap();
+            for batch in rows.chunks(2048) {
+                if grouped {
+                    assert_eq!(
+                        insert_records(&tx, batch, false).unwrap(),
+                        batch.len()
+                    );
+                } else {
+                    let mut insert = tx.prepare_cached("INSERT INTO indexed_entries(path,normalized_name,kind,size_bytes) VALUES(?,?,?,?)").unwrap();
+                    for entry in batch {
+                        insert
+                            .execute(rusqlite::params![
+                                entry.path,
+                                entry.normalized_name,
+                                kind_to_int(entry.kind),
+                                entry.size_bytes
+                            ])
+                            .unwrap();
+                    }
+                }
+            }
+            tx.commit().unwrap();
+            eprintln!(
+                "grouped={grouped} rows={} elapsed_ms={}",
+                rows.len(),
+                start.elapsed().as_millis()
+            );
+        }
+    }
+}

@@ -3,7 +3,7 @@
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
-    schema::DRIVE_CATALOG_STATE_READY, writer::kind_to_int, CatalogEntryRecord,
+    schema::DRIVE_CATALOG_STATE_READY, writer::insert_records, CatalogEntryRecord,
     IndexedCatalogStore, JournalCheckpoint,
 };
 use crate::services::indexed_search::{scan::SCAN_CANCELLED_MESSAGE, state::now_epoch_ms};
@@ -258,26 +258,12 @@ impl RecursiveBuild {
             .map_err(database_error)?;
         ensure_owned(&tx, &self.drive, &self.volume_id, &self.attempt)?;
         let inserted = {
-            let mut insert = tx.prepare_cached(
-                "INSERT OR IGNORE INTO indexed_entries (path, normalized_name, kind, size_bytes)
-                 VALUES (?1, ?2, ?3, ?4)",
-            ).map_err(database_error)?;
+            let inserted = insert_records(&tx, records, true).map_err(database_error)?;
             let mut pending = tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO indexed_recursive_directories VALUES (?1, ?2)",
                 )
                 .map_err(database_error)?;
-            let mut inserted = 0;
-            for record in records {
-                inserted += insert
-                    .execute(params![
-                        record.path,
-                        record.normalized_name,
-                        kind_to_int(record.kind),
-                        record.size_bytes
-                    ])
-                    .map_err(database_error)?;
-            }
             for child in children {
                 pending
                     .execute(params![self.drive, child])
