@@ -1,0 +1,122 @@
+// Folder nodes share a movable layer. Controls stay anchored to the pane.
+.folder-map {
+  flex: 1 1 0;
+  align-self: stretch;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 20%, transparent) .7px, transparent 1px);
+  background-size: 22px 22px;
+  &[data-panning] { cursor: grabbing; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.folder-map-scene { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.folder-map-edges {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 43%, var(--panel));
+  stroke-width: 1.25;
+  path[data-selected] { stroke: color-mix(in srgb, var(--accent) 75%, var(--stroke)); }
+}
+.folder-map-node { position: absolute; width: 0; height: 0; }
+.folder-map-folder {
+  position: absolute;
+  top: -15px;
+  left: -76px;
+  width: 152px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+}
+.folder-map-glyph {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, var(--stroke));
+  color: var(--muted);
+  background: var(--surface-card);
+  svg { width: 16px; height: 16px; }
+  [data-root] > .folder-map-folder & { box-shadow: 0 0 0 4px var(--stroke); }
+  .folder-map-folder:hover &, [data-selected] > .folder-map-folder & {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+    box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .15);
+  }
+}
+.folder-map-name {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: pre;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: var(--font-size-sm);
+  color: var(--text);
+  background: var(--panel);
+}
+.folder-map-expand, .folder-map-detail button {
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 4px;
+  &:hover:enabled { color: var(--accent); border-color: var(--accent); }
+}
+.folder-map-expand {
+  position: absolute;
+  left: 17px;
+  top: -9px;
+  width: 19px;
+  height: 19px;
+  line-height: 1;
+  padding: 0;
+}
+.folder-map-detail {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  width: 160px;
+  left: -80px;
+  top: 39px;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  button { min-width: 22px; padding: 0 4px; }
+}
+.folder-map-controls {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  cursor: default;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  > span { min-width: 4ch; text-align: center; }
+  .view-btn { width: 26px; height: 24px; }
+}

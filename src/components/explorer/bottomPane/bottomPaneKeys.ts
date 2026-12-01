@@ -90,13 +90,14 @@ export function bottomPaneKeys({
       }
     } else if (isEditableElement(event.target as Element)) return;
     else if (binding === "ContextMenu" || binding === "Shift+F10") {
+      if (tabs.activeTab?.mapVisit) return;
       if (!openContextMenu(binding === "Shift+F10")) return;
     } else if (binding === keybinds.focusOtherPane) {
       if (!focusOtherFilePane("bottom")) return;
     } else if (binding === keybinds.focusSplitTerminal) {
       if (!focusSplitTerminal(files.current)) return;
     }
-    else if (!ready) return;
+    else if (!ready || tabs.activeTab?.mapVisit) return;
     else if (binding === keybinds.increaseThumbnailSize || binding === keybinds.decreaseThumbnailSize) {
       if (!files.current?.querySelector(".thumb-viewport") || !resizeThumbnails(
         binding === keybinds.increaseThumbnailSize ? 1 : -1, useBottomSessionStore, tabs.activeTabId,

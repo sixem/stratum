@@ -1,10 +1,12 @@
 // Move through the history stacks once, even when jumping past several folders.
-import type { TabHistory, TabHistoryDirection } from "@/types/tabs";
+import type { FolderVisit, TabHistory, TabHistoryDirection } from "@/types/tabs";
+
+export const visitPath = (visit: FolderVisit) => typeof visit === "string" ? visit : visit.path;
 
 export const jumpThroughTabHistory = (
   history: TabHistory,
   direction: TabHistoryDirection,
-  currentPath: string,
+  currentPath: FolderVisit,
   offset: number,
   limit: number,
   expectedPath?: string,
@@ -12,7 +14,7 @@ export const jumpThroughTabHistory = (
   const from = history[direction];
   const index = from.length - 1 - offset;
   const destination = from[index];
-  if (!destination || (expectedPath !== undefined && destination !== expectedPath)) return null;
+  if (!destination || (expectedPath !== undefined && visitPath(destination) !== expectedPath)) return null;
 
   const to = direction === "back" ? history.forward : history.back;
   const current = currentPath;

@@ -1,5 +1,6 @@
 // Derive destinations from this workspace's tab sessions. Only connected hosts are eligible.
 import { useMemo } from "react";
+import { visitPath } from "@/hooks/domain/session/tabHistoryStacks";
 import { remoteFolderKey } from "@/lib/placeLocation";
 import { useRemoteHosts, type RemoteConnection } from "./remoteHosts";
 import { useBottomSessionStore, useSessionStore } from "./sessionStore";
@@ -41,7 +42,7 @@ export function useRemoteQuickMoveFolders() {
       if (tab.kind !== "remote") continue;
       add(tab.remote.hostId, tab.remote.path);
       for (const history of [tab.remoteHistory?.back, tab.remoteHistory?.forward]) {
-        if (history) for (let i = history.length - 1; i >= 0; i--) add(tab.remote.hostId, history[i]);
+        if (history) for (let i = history.length - 1; i >= 0; i--) add(tab.remote.hostId, visitPath(history[i]));
       }
     }
     for (const profile of profiles) {

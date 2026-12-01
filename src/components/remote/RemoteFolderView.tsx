@@ -1,5 +1,7 @@
 // Remote tabs use the familiar folder controls without invoking Windows shell, watcher or transfer actions.
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { FolderMap } from "@/components/explorer/folderRenderers";
+import type { FolderMapVisit } from "@/types/tabs";
 import { EmptyState } from "@/components/primitives/EmptyState";
 import { useSettingsStore } from "@/modules/settings.store";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
@@ -27,6 +29,7 @@ type Props = {
   path: string;
   search: string;
   viewMode: ViewMode;
+  mapVisit?: FolderMapVisit;
   canBack: boolean;
   canForward: boolean;
   onBack: () => void;
@@ -48,7 +51,7 @@ export function RemoteFolderView(props: Props) {
       clearRemoteGalleryReveal(reveal);
     }
   }, [reveal, props.tabId, props.hostId, props.path]);
-  const { profile, connection, sessionId, data, loading, cachedOnly, error, refresh, reconnect } = useRemoteListing(props.hostId, props.path, props.refreshVersion);
+  const { profile, connection, sessionId, data, listingKey, loading, cachedOnly, error, refresh, reconnect } = useRemoteListing(props.hostId, props.path, props.refreshVersion);
   const transferLocation = useMemo(() => sessionId !== undefined && data ? ({
     kind: "remote" as const, tabId: props.tabId, profileId: props.hostId, sessionId, path: data.path, displayedPath: props.path, refresh,
   }) : undefined, [props.tabId, props.hostId, props.path, sessionId, data, refresh]);
@@ -90,15 +93,19 @@ export function RemoteFolderView(props: Props) {
   const level = failure || !profile ? "error"
     : connection?.status !== "disconnected" && (!connected || loading) ? "loading" : "idle";
   useLayoutEffect(() => {
-    useRemoteStatus.setState({ [props.pane]: { countLabel: data ? countLabel : "", selectionLabel, message,
+    useRemoteStatus.setState({ [props.pane]: { countLabel: data ? countLabel : "", selectionLabel: props.mapVisit ? "" : selectionLabel, message,
       level } });
     return () => useRemoteStatus.setState({ [props.pane]: null });
-  }, [props.pane, data, countLabel, selectionLabel, message, level]);
+  }, [props.pane, props.mapVisit, data, countLabel, selectionLabel, message, level]);
   let content;
   if (!profile) content = <EmptyState title="Remote host unavailable" subtitle="This host is no longer saved." />;
   else if (connection?.status === "disconnected") content = <EmptyState title="Disconnected" subtitle={connection.error} actions={[{ label: "Reconnect", onClick: reconnect }]} />;
   else if (error) content = <EmptyState title="Couldn't open folder" subtitle={error} actions={[{ label: "Retry", onClick: refresh }]} />;
   else if (!data) content = <div className="remote-loading" role="status">{connected ? "Loading folder…" : "Connecting…"}</div>;
+  else if (props.mapVisit && props.mapVisit.path === props.path) content = <Suspense fallback={<div className="remote-loading">Loading map…</div>}>
+    <FolderMap key={JSON.stringify([props.mapVisit.id, data.sessionId, connection?.epoch])} visit={props.mapVisit}
+      entries={entries} listingKey={listingKey} hostId={props.hostId} sessionId={data.sessionId} showHidden={showHidden} onBrowse={props.onNavigate} />
+  </Suspense>;
   else content = <RemoteEntries {...props} cachedOnly={cachedOnly} revealReady={!loading && !cachedOnly} directoryPath={data.path} onSelection={setSelected} key={JSON.stringify([props.hostId, data.sessionId, connection?.epoch, props.path])} entries={entries} sessionId={data.sessionId} sessionEpoch={connection?.epoch ?? 0}
     scrollTop={remoteScrollCache.get(scrollKey) ?? props.scrollTop} onScrollTop={top => { remoteScrollCache.set(scrollKey, top, 1); props.onScrollTop?.(top); }} />;
   return <section className="remote-folder" aria-label={`Remote folder ${props.path}`}

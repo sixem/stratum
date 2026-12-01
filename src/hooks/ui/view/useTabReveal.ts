@@ -7,7 +7,7 @@ type TabRevealOptions = {
   tabId: string | null;
   ready: boolean;
   enabled: boolean;
-  view: ViewMode | "lander";
+  view: ViewMode | "lander" | "map";
   pathKey: string;
 };
 

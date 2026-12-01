@@ -152,7 +152,7 @@ export const useShellViewInteractions = ({
     tabSession.activeTabId, tabSession.activeTab?.path, tabSession.searchValue, resolvedView.viewPath]);
   const registerMainPreview = mainPreview.registerSource;
   const mainRef = viewState.mainRef;
-  const mainLoading = resolvedView.viewLoading;
+  const mainLoading = dataPipeline.blockReveal;
   useLayoutEffect(() => {
     const root = mainRef.current;
     if (!root || mainLoading || tabSession.activeTab?.kind === "remote") return;
@@ -218,7 +218,7 @@ export const useShellViewInteractions = ({
 
   const filterSelectionKeys = useFilterResultSelection({
     viewKey: resolvedView.viewKey,
-    filterKey: !resolvedView.showLander && !resolvedView.viewLoading && tabSession.searchValue.trim()
+    filterKey: !resolvedView.showLander && !dataPipeline.blockReveal && tabSession.searchValue.trim()
       ? buildQueryKey(resolvedView.viewPath, { search: tabSession.searchValue, sort: resolvedView.sortState })
       : null,
     displayedQueryKey: fileManager.displayedQueryKey,

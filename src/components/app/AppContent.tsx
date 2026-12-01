@@ -86,7 +86,7 @@ export const AppContent = ({
     tabId: activeTabId,
     ready: !folderBusy && !folderFailed && !fileViewProps.loading,
     enabled: animateTabChanges,
-    view: fileViewProps.showLander ? "lander" : fileViewProps.viewMode,
+    view: activeTab?.mapVisit ? "map" : fileViewProps.showLander ? "lander" : fileViewProps.viewMode,
     pathKey: folderPathKey(fileViewProps.currentPath),
   });
   const [sidebarResizing, setSidebarResizing] = useState(false);

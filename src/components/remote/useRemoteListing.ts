@@ -48,6 +48,6 @@ export function useRemoteListing(hostId: string, path: string, refreshVersion = 
   const visible = selectRemoteListing(result, location, request);
   const cached = sessionId !== undefined && !visible.error ? listings.get(location) : undefined;
   const loading = sessionId !== undefined && (result?.location !== location || result.request !== request);
-  return { profile, connection, sessionId, ...visible, data: visible.data ?? cached, loading,
+  return { profile, connection, sessionId, listingKey: request, ...visible, data: visible.data ?? cached, loading,
     cachedOnly: !visible.data && Boolean(cached), refresh, reconnect };
 }

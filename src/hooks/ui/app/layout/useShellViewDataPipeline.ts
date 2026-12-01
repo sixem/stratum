@@ -31,6 +31,7 @@ type UseShellViewDataPipelineOptions = Pick<
 type UseShellViewDataPipelineResolvedView = Pick<
   UseShellViewModelOptions["resolvedView"],
   | "viewLoading"
+  | "activeTab"
   | "showLander"
   | "viewEntries"
   | "displaySearch"
@@ -55,7 +56,7 @@ export const useShellViewDataPipeline = ({
   resolvedView: UseShellViewDataPipelineResolvedView;
 }) => {
   const { contextMenuActive } = menuState;
-  const blockReveal = resolvedView.viewLoading;
+  const blockReveal = resolvedView.viewLoading || !!resolvedView.activeTab?.mapVisit;
   const darkSvgPreviews = settings.darkMode && settings.thumbnailSvgs;
 
   const thumbnailOptions = useMemo(
@@ -109,7 +110,7 @@ export const useShellViewDataPipeline = ({
 
   const metaPrefetchKey = `${resolvedView.viewPathKey}:${resolvedView.sortState.key}:${resolvedView.sortState.dir}:${viewState.deferredSearchValue}`;
   useMetaPrefetch({
-    enabled: resolvedView.sortState.key !== "name",
+    enabled: !resolvedView.activeTab?.mapVisit && resolvedView.sortState.key !== "name",
     loading: resolvedView.viewLoading,
     resetKey: metaPrefetchKey,
     entries: sortedEntries,

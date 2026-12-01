@@ -1,7 +1,7 @@
 // Remote paths are case sensitive; preserve their exact spelling through tab history.
 import type { RemoteTab } from "@/types/tabs";
 
-import { jumpThroughTabHistory } from "../hooks/domain/session/tabHistoryStacks.ts";
+import { jumpThroughTabHistory, visitPath } from "../hooks/domain/session/tabHistoryStacks.ts";
 
 import { resolveCrumbTrailPath } from "./crumbTrail.ts";
 
@@ -9,13 +9,16 @@ export function navigateRemoteTab(tab: RemoteTab, destination: { path: string } 
   const { back = [], forward = [] } = tab.remoteHistory ?? {};
   const from = tab.remote.path;
   const remoteHistory = { back: [...back], forward: [...forward] };
-  const path = typeof destination === "object" ? destination.path
-    : jumpThroughTabHistory(remoteHistory, destination, from, offset, 40, expectedPath);
-  if (!path?.startsWith("/") || path === from) return tab;
+  const current = tab.mapVisit ?? from;
+  const next = typeof destination === "object" ? destination.path
+    : jumpThroughTabHistory(remoteHistory, destination, current, offset, 40, expectedPath);
+  if (!next || next === current) return tab;
+  const path = visitPath(next);
+  if (!path.startsWith("/")) return tab;
   if (typeof destination === "object") {
-    remoteHistory.back = [...back.slice(-39), from];
+    remoteHistory.back = [...back.slice(-39), current];
     remoteHistory.forward = [];
   }
-  return { ...tab, remote: { ...tab.remote, path }, remoteHistory, scrollTop: 0,
+  return { ...tab, remote: { ...tab.remote, path }, remoteHistory, mapVisit: typeof next === "object" ? next : undefined, scrollTop: 0,
     crumbTrailPath: resolveCrumbTrailPath(path, tab.crumbTrailPath || from, true) };
 }

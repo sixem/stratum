@@ -19,6 +19,7 @@ type TabBase = {
   // Deepest path visited in this tab's current branch for breadcrumb continuation.
   crumbTrailPath: string;
   viewMode: ViewMode;
+  mapVisit?: FolderMapVisit;
   gridSize?: FixedGridSize;
   gridAutoColumns?: number;
   scrollTop: number;
@@ -40,10 +41,10 @@ export type RemoteTab = TabBase & {
 };
 export type Tab = FolderTab | TerminalTab | RemoteTab;
 
-export type TabHistory = {
-  back: string[];
-  forward: string[];
-};
+// An object identifies one Map visit, even when the adjacent visit has the same path.
+export type FolderMapVisit = { path: string; id: string };
+export type FolderVisit = string | FolderMapVisit;
+export type TabHistory = { back: FolderVisit[]; forward: FolderVisit[] };
 
 export type TabHistoryDirection = keyof TabHistory;
 export type NavigationReveal = string | readonly string[];

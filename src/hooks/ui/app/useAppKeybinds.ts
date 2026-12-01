@@ -321,7 +321,8 @@ export const useAppKeybinds = ({
       moveToOtherPane: (event: KeyboardEvent) => canHandlePaneCommand(event) && paneFileCommands.transfer("move", selectionTargets),
       selectSameExtension: (event: KeyboardEvent) => canHandlePaneCommand(event) && paneFileCommands.selectSameExtension(getSelectionTarget()?.path),
       invertSelection: (event: KeyboardEvent) => canHandlePaneCommand(event) && paneFileCommands.invertSelection(),
-      focusOtherPane: (event: KeyboardEvent) => !event.isComposing && canHandleViewKeybind() && focusOtherFilePane("main"),
+      focusOtherPane: (event: KeyboardEvent) => !event.isComposing && canHandleGlobalKeybind() &&
+        !useBottomPaneStore.getState().active && !isEditableElement(document.activeElement) && focusOtherFilePane("main"),
       focusSplitTerminal: (event: KeyboardEvent) => !event.isComposing && canHandleGlobalKeybind() &&
         !useBottomPaneStore.getState().active && !isEditableElement(document.activeElement) && focusSplitTerminal(mainRef.current),
       previewItem: handlePreviewItemKeybind,

@@ -94,10 +94,10 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     currentDriveInfo, selected: selection.selected, entryMeta: meta.entryMeta,
   });
   useLayoutEffect(() => {
-    onSummary({ path, countLabel, selectionLabel, loadingPath: remote || terminal ? null : dir.loadingPath,
+    onSummary({ path, countLabel, selectionLabel: tabs.activeTab?.mapVisit ? "" : selectionLabel, loadingPath: remote || terminal ? null : dir.loadingPath,
       failedPath: !remote && !terminal && dir.failedPath && folderPathKey(dir.failedPath) === folderPathKey(tabs.displayPath)
         ? dir.failedPath : null });
-  }, [onSummary, path, countLabel, selectionLabel, remote, terminal, dir.loadingPath, dir.failedPath, tabs.displayPath]);
+  }, [onSummary, path, countLabel, selectionLabel, remote, terminal, dir.loadingPath, dir.failedPath, tabs.displayPath, tabs.activeTab?.mapVisit]);
   // The listing can commit one render before its tab is updated.
   const remoteNav = useRemoteNavigation(remote, "bottom");
   // A refresh of the displayed query can keep its viewport mounted while it reads.
@@ -108,7 +108,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     tabId: tabs.activeTabId,
     ready: ready || (!tabs.displayPath && !busy && !tabs.restoringTabs),
     enabled: animateTabChanges,
-    view: tabs.displayPath ? tabs.viewMode : "lander",
+    view: tabs.activeTab?.mapVisit ? "map" : tabs.displayPath ? tabs.viewMode : "lander",
     pathKey: folderPathKey(tabs.displayPath),
   });
   const viewVisit = useMemo(() => ({ current: false }), [viewKey, tabs.searchValue]);
@@ -129,7 +129,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   const registerPreviewSource = bottomPreview.registerSource;
   const { getSelectionSnapshot } = selection;
   useLayoutEffect(() => {
-    if (!ready || !root.current || !files.current) return;
+    if (!ready || tabs.activeTab?.mapVisit || !root.current || !files.current) return;
     return registerPreviewSource({
       getGallery: () => bottomGallery,
       paneRoot: root.current,
@@ -137,7 +137,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       isCurrent: () => viewVisit.current,
       getSelectionSnapshot,
     });
-  }, [bottomGallery, getSelectionSnapshot, ready, registerPreviewSource, viewVisit]);
+  }, [bottomGallery, getSelectionSnapshot, ready, registerPreviewSource, viewVisit, tabs.activeTab?.mapVisit]);
   const nextTrailPath = ready ? getNextTrailPath(path, tabs.activeTab?.crumbTrailPath) : null;
   const paths = useMemo(() => Array.from(selection.selected).filter(item => model.entryByPath.has(item)),
     [selection.selected, model.entryByPath]);
@@ -201,7 +201,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   });
   const filterSelectionKeys = useFilterResultSelection({
     viewKey,
-    filterKey: ready && tabs.searchValue.trim()
+    filterKey: ready && !tabs.activeTab?.mapVisit && tabs.searchValue.trim()
       ? buildQueryKey(path, { search: tabs.searchValue, sort: tabs.sortState })
       : null,
     displayedQueryKey: dir.displayedQueryKey,

@@ -13,6 +13,7 @@ const edge = process.platform === "win32" && [
 ].find(existsSync);
 
 const fixtures = {
+  folderMap: "local and SFTP folder maps browse and restore the same visit in either pane",
   inlineRename: "committing an untouched inline rename preserves the exact name with hidden extensions",
   selectionRanges: "Shift+Arrow extends and reverses the range in both local panes and view modes",
   localMoveMenus: "Quick Move and both pane menus check the identity of case-only destinations",

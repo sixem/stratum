@@ -184,7 +184,7 @@ export const useShellFileViewAssembly = ({
         message: fileManager.status.message,
         level: fileManager.status.level,
         countLabel: resolvedView.showLander ? "" : countLabel,
-        selectionLabel: resolvedView.showLander ? "" : selectionLabel,
+        selectionLabel: resolvedView.showLander || resolvedView.activeTab?.mapVisit ? "" : selectionLabel,
       },
     },
     preview: {

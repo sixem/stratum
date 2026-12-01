@@ -34,6 +34,8 @@ export type DropTargetHit = {
 export const getDropTargetHit = (x: number, y: number): DropTargetHit => {
   const element = document.elementFromPoint(x, y) as HTMLElement | null;
   if (element?.closest("[data-pending-removal]")) return { target: null, element };
+  // A node can represent a distant descendant. Never fall through to a drop in the pane's root.
+  if (element?.closest('[data-tab-content="map"]')) return { target: null, element };
   const tabDestination = element?.closest<HTMLElement>(
     "[data-drop-kind=\"tab-destination\"][data-drop-path]",
   );

@@ -17,6 +17,8 @@ import { beginLinkedNavigation, closeLinkedTab, registerPaneLinkReceiver } from 
 import type { LinkedNavigation } from "@/modules/paneLinkNavigation";
 import type { LoadDirOptions } from "@/hooks/domain/filesystem/fileManager.types";
 import { useTabHistory } from "./tabHistory";
+import { visitPath } from "./tabHistoryStacks";
+import type { FolderMapVisit } from "@/types/tabs";
 import { removeRecentJump, usePendingJump, useRecentJumps } from "./tabNavigation";
 import { useTabPersistence } from "./useTabPersistence";
 import { clearTabReveal, getTabReveal, queueTabReveal, transferTabReveal } from "./pendingTabReveal";
@@ -90,8 +92,24 @@ export const useTabSession = ({
 
   const pathForHistory = loadingPath ?? (activeTab?.path || currentPath);
   // History and pending-jump tracking live in focused hooks to keep this file readable.
-  const { canGoBack, canGoForward, recordHistory, getHistoryPaths, jumpHistory, takeHistory, restoreHistory } =
+  const { canGoBack, canGoForward, recordHistory: pushHistory, getHistoryPaths, jumpHistory, takeHistory, restoreHistory } =
     useTabHistory({ tabs, activeTabId });
+  const mapAt = useCallback((id: string, path: string) => {
+    const visit = useStore.getState().tabs.find(tab => tab.id === id)?.mapVisit;
+    return visit && folderPathKey(visit.path) === folderPathKey(path) ? visit : undefined;
+  }, [useStore]);
+  const setMapVisit = useCallback((id: string, visit?: FolderMapVisit) => {
+    setTabs(tabs => {
+      const tab = tabs.find(tab => tab.id === id);
+      return tab && tab.mapVisit !== visit
+        ? tabs.map(item => item === tab ? { ...tab, mapVisit: visit } : item) : tabs;
+    });
+  }, [setTabs]);
+  const recordHistory = useCallback((id: string, from: string, to: string) => {
+    const map = mapAt(id, from);
+    pushHistory(id, map ?? from, to);
+    if (map) setMapVisit(id);
+  }, [mapAt, pushHistory, setMapVisit]);
   const { queuePendingJump, shouldSyncEmptyTab } = usePendingJump({
     activeTabId,
     currentPath,
@@ -237,7 +255,7 @@ export const useTabSession = ({
   }), [pane, performNavigation, recordHistory, useStore]);
 
   const updateActiveTab = useCallback(
-    (patch: Partial<Pick<Tab, "viewMode" | "sort">>) => {
+    (patch: Partial<Pick<Tab, "viewMode" | "sort" | "mapVisit">>) => {
       if (!activeTabId) return;
       setTabs((prev) =>
         prev.map((tab) => (tab.id === activeTabId ? { ...tab, ...patch } : tab)),
@@ -266,7 +284,7 @@ export const useTabSession = ({
       log("view mode -> %s", nextView);
       const settings = useSettingsStore.getState();
       if (settings.lastUsedViewMode !== nextView) settings.updateSettings({ lastUsedViewMode: nextView });
-      if (activeTabId) updateActiveTab({ viewMode: nextView });
+      if (activeTabId) updateActiveTab({ viewMode: nextView, mapVisit: undefined });
       else if (viewMode !== nextView) openEmptyTab(nextView);
     },
     [activeTabId, openEmptyTab, updateActiveTab, viewMode],
@@ -340,11 +358,12 @@ export const useTabSession = ({
       queueRemoteGalleryReveal({ tabId, hostId: galleryReveal.hostId, tabPath, path: galleryReveal.path });
       const current = useStore.getState();
       current.setTabs(tabs => tabs.map(item => item.id === tabId && item.kind === "remote"
-        ? { ...item, search: galleryReveal.keepSearch && item.search === galleryReveal.expectedSearch ? item.search : "",
+        ? { ...item, mapVisit: undefined, search: galleryReveal.keepSearch && item.search === galleryReveal.expectedSearch ? item.search : "",
           refreshVersion: (item.refreshVersion ?? 0) + 1 } : item));
       current.setActiveTabId(tabId);
     } else if (tab?.kind === "folder") {
       const search = galleryReveal.keepSearch && tab.search === galleryReveal.expectedSearch ? tab.search : "";
+      if (tab.mapVisit) setMapVisit(tab.id);
       session.setTabSearch(tab.id, search);
       session.setActiveTabId(tab.id);
       performNavigation(tab.path, { sort: tab.sort, search }, "switch", tab.id,
@@ -356,10 +375,10 @@ export const useTabSession = ({
       setBottomPaneActive(pane === "bottom");
       document.querySelector<HTMLElement>(`[data-file-pane="${pane}"]`)?.focus({ preventScroll: true });
     });
-  }, [galleryReveal, openInNewTab, pane, performNavigation, useStore]);
+  }, [galleryReveal, openInNewTab, pane, performNavigation, setMapVisit, useStore]);
 
   const getActiveHistoryPaths = useCallback((direction: TabHistoryDirection) => (
-    activeTab?.kind === "remote" ? activeTab.remoteHistory?.[direction].slice().reverse() ?? [] : activeTabId ? getHistoryPaths(activeTabId, direction) : []
+    activeTab?.kind === "remote" ? activeTab.remoteHistory?.[direction].map(visitPath).reverse() ?? [] : activeTabId ? getHistoryPaths(activeTabId, direction) : []
   ), [activeTab, activeTabId, getHistoryPaths]);
 
   const navigateHistory = useCallback((
@@ -375,9 +394,12 @@ export const useTabSession = ({
         ? applyRemoteChange(tab, current => navigateRemoteTab(current, direction, offset, expectedPath)) : tab));
       return;
     }
-    const next = jumpHistory(activeTabId, direction, pathForHistory, offset, expectedPath);
-    if (next) performNavigation(next, undefined, "navigate", activeTabId);
-  }, [activeTabId, jumpHistory, pathForHistory, performNavigation, useStore]);
+    const next = jumpHistory(activeTabId, direction, mapAt(activeTabId, pathForHistory) ?? pathForHistory, offset, expectedPath);
+    if (next) {
+      setMapVisit(activeTabId, typeof next === "object" ? next : undefined);
+      performNavigation(visitPath(next), undefined, "navigate", activeTabId);
+    }
+  }, [activeTabId, jumpHistory, mapAt, pathForHistory, performNavigation, setMapVisit, useStore]);
 
   const goBack = useCallback(() => navigateHistory("back"), [navigateHistory]);
   const goForward = useCallback(() => navigateHistory("forward"), [navigateHistory]);

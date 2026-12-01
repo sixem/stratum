@@ -1,7 +1,8 @@
 // Keep live location shortcuts attached to a folder after renaming it.
 import { getPathName } from "@/lib/paths";
 import { mapTabLocations } from "@/lib/tabLocations";
-import type { Tab, TabHistory } from "@/types/tabs";
+import type { FolderVisit, Tab, TabHistory } from "@/types/tabs";
+import { visitPath } from "@/hooks/domain/session/tabHistoryStacks";
 import { createBackupPathRemapper } from "./backup/locations";
 import { useBottomPaneStore } from "./bottomPaneStore";
 import { coercePlacesState, usePlacesStore } from "./placesStore";
@@ -15,10 +16,13 @@ export const subscribeToFolderRename = (listener: (mapPath: MapLocation) => void
   return () => { listeners.delete(listener); };
 };
 
-export const mapTabHistoryLocations = (history: TabHistory, mapPath: MapLocation): TabHistory => ({
-  back: history.back.map(mapPath),
-  forward: history.forward.map(mapPath),
-});
+export const mapTabHistoryLocations = (history: TabHistory, mapPath: MapLocation): TabHistory => {
+  const remap = (visit: FolderVisit) => {
+    const path = mapPath(visitPath(visit));
+    return typeof visit === "string" || path !== visit.path ? path : visit;
+  };
+  return { back: history.back.map(remap), forward: history.forward.map(remap) };
+};
 
 export const updateRenamedFolderLocations = (from: string, to: string) => {
   if (from === to) return;

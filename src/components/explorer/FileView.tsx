@@ -24,7 +24,9 @@ import { LoadingIndicator } from "@/components/primitives/LoadingIndicator";
 import { PerfProfiler } from "@/components/diagnostics/PerfProfiler";
 import { StartLander } from "./StartLander";
 
-import { FileList, FileGrid, loadFileList, loadFileGrid } from "./folderRenderers";
+import { FileList, FileGrid, FolderMap, loadFileList, loadFileGrid } from "./folderRenderers";
+import { getPaneSessionStore } from "@/modules/sessionStore";
+import { folderPathKey } from "@/lib/paths";
 
 type FileViewProps = {
   pane?: "main" | "bottom";
@@ -172,6 +174,8 @@ export const FileView = ({
   onCreateFile,
   ...viewProps
 }: FileViewProps) => {
+  const useSession = getPaneSessionStore(pane);
+  const visit = useSession(s => s.tabs.find(tab => tab.id === s.activeTabId)?.mapVisit);
   const removalScope = JSON.stringify([viewProps.viewKey, viewProps.confirmedQueryKey, viewProps.searchQuery, sortState.key, sortState.dir]);
   // Cache the last stable auto-grid width so we can avoid a layout jump
   // when the new-tab lander temporarily unmounts the grid.
@@ -205,6 +209,9 @@ export const FileView = ({
       />
     );
   }
+  if (visit && viewProps.loading && folderPathKey(visit.path) === folderPathKey(currentPath)) {
+    return <div className="loading-splash"><LoadingIndicator /></div>;
+  }
   return (
     <Suspense
       fallback={
@@ -213,7 +220,9 @@ export const FileView = ({
         </div>
       }
     >
-      {viewMode === "thumbs" ? (
+      {visit && folderPathKey(visit.path) === folderPathKey(currentPath) ? (
+        <FolderMap key={visit.id} visit={visit} entries={viewProps.entryByPath} onBrowse={viewProps.onOpenDir} />
+      ) : viewMode === "thumbs" ? (
         <PerfProfiler id="file-grid">
           <FileGrid
             view={{

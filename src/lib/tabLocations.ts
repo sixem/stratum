@@ -15,5 +15,5 @@ export function mapTabLocations(tab: Tab, map: (path: string) => string): Tab {
     if (directory !== split.terminal.directory) split = { ...split, terminal: { ...split.terminal, directory } };
   }
   return path === tab.path && crumbTrailPath === tab.crumbTrailPath && split === tab.split
-    ? tab : { ...tab, path, crumbTrailPath, split };
+    ? tab : { ...tab, path, crumbTrailPath, split, mapVisit: path === tab.path ? tab.mapVisit : undefined };
 }

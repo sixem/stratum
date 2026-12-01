@@ -144,7 +144,7 @@ export const useSelectionShortcuts = ({
       if (event.repeat || event.isComposing) return;
       if (settingsOpen || contextMenuOpen || searchOverlayOpen) return;
       if (previewOpen) return;
-      if (loading) return;
+      if (loading || blockReveal) return;
 
       const active = document.activeElement;
       if (isEditableElement(active)) return;
@@ -173,6 +173,7 @@ export const useSelectionShortcuts = ({
   }, [
     contextMenuOpen,
     getSelectionTarget,
+    blockReveal,
     loading,
     mainRef,
     onOpenDir,
