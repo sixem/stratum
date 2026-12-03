@@ -8,7 +8,7 @@ import { usePromptStore } from "./promptStore";
 
 export type RecoveryAction = "retry" | "acknowledge";
 export type RecoveryDetail = {
-  id: string; kind: "move" | "delete" | "destination"; host: string;
+  id: string; kind: "move" | "delete" | "destination" | "upload"; host: string;
   original: string | null; sourceHost: string | null; location: string; state: string;
   partialDeletionRisk: boolean; atOriginal: boolean; actions: RecoveryAction[];
 };
@@ -33,13 +33,15 @@ export async function acknowledgeRecovery({ id, kind, host, state }: RecoveryDet
   }
 }
 
-export async function checkInterruptedOperations(profileId: string, sessionId: number, host: string) {
+// A retry started from Work already shows the remaining items there, so it skips the pointer to Work.
+export async function checkInterruptedOperations(profileId: string, sessionId: number, host: string, { fromWork = false } = {}) {
   try {
     const { restored, warnings } = await invoke<{ restored: string[]; warnings: string[] }>(
       "remote_finish_interrupted_transfers", { profileId, sessionId });
     for (const path of restored) remoteDirectoryChanged({ profileId, sessionId, path: remoteParent(path) });
     if (warnings.length) usePromptStore.getState().showPrompt({
-      title: `Interrupted operations on ${host}`, content: [...warnings, "Review remaining locations in Work."].join("\n\n"),
+      title: `Interrupted operations on ${host}`,
+      content: (fromWork ? warnings : [...warnings, "Review remaining locations in Work."]).join("\n\n"),
       confirmLabel: "Close", cancelLabel: null, queued: true, blocking: true,
     });
   } finally {

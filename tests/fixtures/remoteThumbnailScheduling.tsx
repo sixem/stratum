@@ -9,6 +9,7 @@ import { QuickPreviewStrip } from "@/components/preview/QuickPreviewStrip";
 import type { RemoteEntry } from "@/components/remote/remoteDirectory";
 import { useVirtualRange } from "@/hooks/perf/scroll/useVirtualRange";
 import { useSettingsStore } from "@/modules/settings.store";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 const wait = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
@@ -120,7 +121,7 @@ async function run() {
     const gallery = Array.from({ length: 20 }, (_, index) => entry(`gallery-${index}.jpg`));
     flushSync(() => root.render(<div style={{ height: 144, width: 200 }}><QuickPreviewStrip
       remote={{ profileId: "host", sessionId: 1 }} open items={gallery} activeIndex={-1}
-      entryMeta={new Map()} thumbnails={new Map()} thumbnailsEnabled={false}
+      entryMeta={new Map()} thumbnails={staticLookupSource(new Map<string, string>())} thumbnailsEnabled={false}
       onRequestMeta={async () => []} onRequestThumbs={() => {}} onSelect={() => {}} />
     </div>));
     await wait();

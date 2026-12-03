@@ -22,6 +22,7 @@ test("release notes render supported formatting without active content", async (
     assert.doesNotMatch(output, /<(?:a|img|script)\b|(?:href|src|onerror)=/i);
     assert.doesNotMatch(output, /javascript:|example\.com/);
     assert.match(render("a".repeat(32_001)), /Release notes truncated\./);
+    assert.match(render("> [!NOTE]\n> Restart required.\n\n---"), /<blockquote><p>\[!NOTE\]\nRestart required\.<\/p><\/blockquote><hr\/>/);
   } finally {
     await server.close();
   }

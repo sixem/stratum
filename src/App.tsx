@@ -47,6 +47,7 @@ const App = ({ showWelcome }: { showWelcome: boolean }) => {
         }}
         statusbar={{
           statusBar: selection.statusBar,
+          selection: selection.selectionStatus,
         }}
       />
       {welcomeOpen ? <WelcomeSetup onFinish={closeWelcome} /> : null}

@@ -257,6 +257,36 @@ const writeStoredSession = (key: string, session: SessionState) => {
   }
 };
 
+// Recently closed tabs are kept beside the session, without their back/forward history.
+const CLOSED_TABS_STORED = 10;
+const closedTabsKey = (key: string) => `${key}.closed`;
+
+const readClosedTabs = (key: string): ClosedTab[] => {
+  try {
+    if (!("localStorage" in globalThis)) return [];
+    const raw = globalThis.localStorage.getItem(closedTabsKey(key));
+    const stored = raw ? JSON.parse(raw) as unknown : null;
+    if (!Array.isArray(stored)) return [];
+    return stored.flatMap((entry: { tab?: unknown; index?: unknown }) => {
+      const [tab] = coerceTabs([entry?.tab]);
+      const index = typeof entry?.index === "number" && entry.index >= 0 ? Math.floor(entry.index) : 0;
+      return tab ? [{ tab, index }] : [];
+    }).slice(0, CLOSED_TABS_STORED);
+  } catch {
+    return [];
+  }
+};
+
+const writeClosedTabs = (key: string, closedTabs: ClosedTab[]) => {
+  try {
+    if (!("localStorage" in globalThis)) return;
+    const stored = closedTabs.slice(0, CLOSED_TABS_STORED).map(({ tab, index }) => ({ tab, index }));
+    globalThis.localStorage.setItem(closedTabsKey(key), JSON.stringify(stored));
+  } catch {
+    // Ignore storage errors.
+  }
+};
+
 const applyUpdater = <T,>(value: T, updater: T | ((prev: T) => T)) => {
   return typeof updater === "function" ? (updater as (prev: T) => T)(value) : updater;
 };
@@ -279,8 +309,8 @@ const createSessionStore = (key: string) => {
 
   const store = createWithEqualityFn<SessionStore>((set) => ({
     ...readStoredSession(key),
-    // Keep undo history for this pane even if its view unmounts.
-    closedTabs: [],
+    // Keep undo history for this pane even if its view unmounts, and across restarts.
+    closedTabs: readClosedTabs(key),
     restoreRevision: 0,
     setTabs: (updater) =>
       set((state) => {
@@ -330,6 +360,7 @@ const createSessionStore = (key: string) => {
   }));
 
   store.subscribe((state, previous) => {
+    if (state.closedTabs !== previous.closedTabs) writeClosedTabs(key, state.closedTabs);
     if (state.tabs === previous.tabs && state.activeTabId === previous.activeTabId &&
         state.recentJumps === previous.recentJumps) return;
 

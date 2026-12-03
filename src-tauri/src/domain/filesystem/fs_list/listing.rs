@@ -1,7 +1,8 @@
 // Directory listing and lightweight metadata helpers live here.
 // The listing scan precomputes a normalized name once per entry for search and sorting.
 use super::super::{
-    EntryMeta, FileEntry, ListDirOptions, ListDirResult, ListDirWithParentResult, SortDir, SortKey,
+    DirChildrenResult, EntryMeta, FileEntry, ListDirOptions, ListDirResult,
+    ListDirWithParentResult, SortDir, SortKey,
 };
 use super::places::home_dir;
 use super::sort::{compare_entry_fields, default_sort_state, normalize_name, EntrySortFields};
@@ -28,6 +29,7 @@ struct ScannedEntry {
 struct NameSnapshot {
     path: PathBuf,
     direction: SortDir,
+    show_hidden: bool,
     generation: u64,
     entries: Vec<ScannedEntry>,
     total_count: usize,
@@ -71,6 +73,20 @@ fn should_cancel_list_dir(generation: Option<ScanGeneration>, scanned: usize) ->
         return false;
     }
     is_list_dir_generation_stale(generation)
+}
+
+// Items Windows marks hidden, which Explorer leaves out unless asked. This also covers
+// the hidden system junctions in a profile folder, such as "Application Data".
+#[cfg(windows)]
+fn is_hidden(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+}
+
+#[cfg(not(windows))]
+fn is_hidden(_metadata: &fs::Metadata) -> bool {
+    false
 }
 
 fn scan_dir_entry(
@@ -151,6 +167,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     let search = FileSearch::parse(options.search.as_deref().unwrap_or_default());
     let name_query = normalize_name(&search.name_query);
     let fast = options.fast.unwrap_or(false);
+    let show_hidden = options.show_hidden.unwrap_or(true);
     // For size/modified sorts we need file metadata, but keep folders name-sorted.
     let include_meta =
         options.include_meta.unwrap_or(false) || (!fast && !matches!(sort.key, SortKey::Name));
@@ -176,6 +193,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             snapshot.generation == snapshot_generation
                 && snapshot.path == target
                 && snapshot.direction == sort.dir
+                && snapshot.show_hidden == show_hidden
         }) {
             let mut entries = Vec::new();
             for (index, entry) in snapshot.entries.iter().enumerate() {
@@ -213,6 +231,10 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             Ok(value) => value,
             Err(_) => continue,
         };
+        // On Windows the attributes come with the directory read, so this adds no file access.
+        if !show_hidden && entry.metadata().is_ok_and(|metadata| is_hidden(&metadata)) {
+            continue;
+        }
         total_count += 1;
         // Only expose names that both JSON and the Windows Shell can address exactly.
         let Ok(name) = entry.file_name().into_string() else {
@@ -286,6 +308,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             *slot = Some(Arc::new(NameSnapshot {
                 path: target,
                 direction: sort.dir,
+                show_hidden,
                 generation: options.snapshot_generation.unwrap_or(value),
                 entries: items.clone(),
                 total_count,
@@ -346,6 +369,72 @@ pub fn stat_entries(paths: Vec<String>) -> Vec<EntryMeta> {
     results
 }
 
+/// Returns listing rows for the given direct children of `folder` that still
+/// exist. The folder watch uses this to update a displayed listing in place
+/// instead of reading the whole folder again. Paths outside the folder and
+/// missing entries are left out. An existing name the listing would hide sets
+/// `unsupported`, because only a full listing can count it. Hidden items count as
+/// missing when `show_hidden` is false, like the listing.
+pub fn stat_dir_children(
+    folder: String,
+    paths: Vec<String>,
+    show_hidden: bool,
+) -> DirChildrenResult {
+    let folder = Path::new(&folder);
+    let mut unsupported = false;
+    let entries = paths
+        .into_iter()
+        .filter_map(|path| {
+            let name = direct_child_name(folder, Path::new(&path))?.to_owned();
+            // Match the listing scan, which reads entries without following links.
+            let metadata = fs::symlink_metadata(&path).ok()?;
+            if !show_hidden && is_hidden(&metadata) {
+                return None;
+            }
+            #[cfg(windows)]
+            if !crate::platform::windows::file_names::plain_component(&name) {
+                unsupported = true;
+                return None;
+            }
+            let file_type = metadata.file_type();
+            #[cfg(windows)]
+            let is_dir = {
+                use std::os::windows::fs::FileTypeExt;
+                file_type.is_dir() || file_type.is_symlink_dir()
+            };
+            #[cfg(not(windows))]
+            let is_dir = file_type.is_dir();
+            let (size, modified) = if is_dir {
+                (None, None)
+            } else {
+                (
+                    Some(metadata.len()),
+                    metadata.modified().ok().and_then(super::super::to_epoch_ms),
+                )
+            };
+            Some(FileEntry {
+                name,
+                path,
+                is_dir,
+                size,
+                modified,
+            })
+        })
+        .collect();
+    DirChildrenResult {
+        entries,
+        unsupported,
+    }
+}
+
+fn direct_child_name<'a>(folder: &Path, path: &'a Path) -> Option<&'a str> {
+    let mut components = path.strip_prefix(folder).ok()?.components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(name)), None) => name.to_str(),
+        _ => None,
+    }
+}
+
 pub fn parent_dir(path: String) -> Option<String> {
     let target = Path::new(&path);
     target
@@ -373,6 +462,40 @@ mod tests {
         )));
         fs::create_dir(&root.0).unwrap();
         root
+    }
+
+    #[test]
+    fn stat_dir_children_returns_only_existing_direct_children() {
+        let root = test_folder();
+        let folder = root.0.to_str().unwrap().to_owned();
+        fs::write(root.0.join("file.txt"), b"abc").unwrap();
+        fs::create_dir(root.0.join("sub")).unwrap();
+        let child = |name: &str| root.0.join(name).to_str().unwrap().to_owned();
+        let nested = root.0.join("sub").join("deep.txt");
+        fs::write(&nested, b"x").unwrap();
+        let result = stat_dir_children(
+            folder.clone(),
+            vec![
+                child("file.txt"),
+                child("sub"),
+                child("missing.txt"),
+                nested.to_str().unwrap().to_owned(),
+                folder,
+            ],
+            true,
+        );
+        assert!(!result.unsupported);
+        let entries = result.entries;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            (entries[0].name.as_str(), entries[0].is_dir, entries[0].size),
+            ("file.txt", false, Some(3))
+        );
+        assert!(entries[0].modified.is_some());
+        assert_eq!(
+            (entries[1].name.as_str(), entries[1].is_dir, entries[1].size),
+            ("sub", true, None)
+        );
     }
 
     #[cfg(windows)]
@@ -438,6 +561,7 @@ mod tests {
             snapshot_generation,
             capture_name_snapshot: Some(true),
             pane: FilePane::Main,
+            show_hidden: None,
         };
         let listed = list_dir_with_parent(folder.clone(), Some(options(None, 1, None))).unwrap();
         assert_eq!((listed.total_count, listed.unsupported_name_count), (2, 1));
@@ -459,6 +583,42 @@ mod tests {
         );
         assert!(refreshed.entries.is_empty());
         assert_eq!(fs::read(invalid).unwrap(), b"unrepresentable");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hidden_items_are_left_out_only_when_asked() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+        let root = test_folder();
+        let folder = root.0.to_str().unwrap().to_owned();
+        fs::write(root.0.join("shown.txt"), b"a").unwrap();
+        let hidden = root.0.join("secret.txt");
+        fs::write(&hidden, b"b").unwrap();
+        let wide: Vec<u16> = hidden.as_os_str().encode_wide().chain([0]).collect();
+        assert_ne!(
+            unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN) },
+            0
+        );
+        let names = |show_hidden| {
+            let listed = list_dir(
+                folder.clone(),
+                Some(ListDirOptions {
+                    show_hidden,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            let names: Vec<_> = listed.entries.into_iter().map(|entry| entry.name).collect();
+            (names, listed.total_count)
+        };
+        assert_eq!(names(None).1, 2);
+        assert_eq!(names(Some(false)), (vec!["shown.txt".to_owned()], 1));
+        let path = hidden.to_str().unwrap().to_owned();
+        assert!(stat_dir_children(folder.clone(), vec![path.clone()], false)
+            .entries
+            .is_empty());
+        assert_eq!(stat_dir_children(folder, vec![path], true).entries.len(), 1);
     }
 
     #[cfg(windows)]
@@ -505,6 +665,7 @@ mod tests {
                         snapshot_generation: None,
                         capture_name_snapshot: None,
                         pane,
+                        show_hidden: None,
                     }),
                 )
                 .unwrap()
@@ -547,6 +708,7 @@ mod tests {
                     snapshot_generation,
                     capture_name_snapshot: Some(true),
                     pane: FilePane::Bottom,
+                    show_hidden: None,
                 }),
             )
             .unwrap()

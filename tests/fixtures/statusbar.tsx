@@ -57,7 +57,7 @@ async function run() {
       <RemoteFolderView pane="main" tabId="tab" hostId="main" path="/test" refreshVersion={revision}
         search="" sort={{ key: "name", dir: "asc" }} viewMode="list" preview={preview}
         canBack={false} canForward={false} onBack={noop} onForward={noop} onNavigate={noop} onOpenTab={noop} onSort={noop} />
-      <AppStatusbar statusBar={{ countLabel: "", selectionLabel: "", level: indexing ? "loading" : "idle",
+      <AppStatusbar selection={null} statusBar={{ countLabel: "", level: indexing ? "loading" : "idle",
         message: indexing ? "Applying changes on C:" : "Ready" }} />
     </>;
   }

@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { normalizeTypedPath } from "@/lib";
 import type { ListDirOptions } from "@/types";
 
 type UseAppViewStateOptions = {
@@ -14,7 +15,7 @@ type UseAppViewStateOptions = {
   searchValue: string;
   setSearchValue: (value: string) => void;
   jumpTo: (path: string, options?: ListDirOptions) => void;
-  browseTo: (path: string, options?: ListDirOptions) => void;
+  browseTo: (path: string, intent?: "listing") => void;
 };
 
 export const useAppViewState = ({
@@ -36,17 +37,17 @@ export const useAppViewState = ({
   }, [displayPath]);
 
   const browseFromView = useCallback(
-    (path: string) => {
+    (path: string, intent?: "listing") => {
       if (searchValue.trim()) {
         mainRef.current?.focus({ preventScroll: true });
       }
-      browseTo(path);
+      browseTo(path, intent);
     },
     [browseTo, searchValue],
   );
 
   const handleGo = useCallback(() => {
-    const trimmed = pathValue.trim();
+    const trimmed = normalizeTypedPath(pathValue.trim());
     if (!trimmed) return;
     jumpTo(trimmed);
   }, [jumpTo, pathValue]);

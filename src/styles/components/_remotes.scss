@@ -76,6 +76,8 @@
 }
 .remote-editor-actions { margin-top: 4px; }
 .remote-error { overflow-wrap: anywhere; font-size: var(--font-size-md); color: var(--text); }
+.remote-remove .settings-checkbox { margin: 8px 0 10px; color: var(--muted); }
+.remote-popover .remote-row-error { margin: 0 0 6px; padding-inline: 26px 6px; overflow-wrap: anywhere; font-size: var(--font-size-sm); color: var(--muted); }
 .remote-recovery { font-size: var(--font-size-md); color: var(--muted); overflow-wrap: anywhere; }
 .remote-recovery-item { padding-block: 8px; }
 .remote-recovery-item strong { color: var(--text); font-weight: 500; }

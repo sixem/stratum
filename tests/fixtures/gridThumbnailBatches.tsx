@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
 import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
 import { useThumbnails } from "@/hooks/domain/metadata/useThumbnails";
-import type { ThumbnailLookup, ThumbnailRequest, ThumbnailRequestOptions, ThumbnailScope } from "@/types";
+import type { ThumbnailRequest, ThumbnailSource, ThumbnailRequestOptions, ThumbnailScope } from "@/types";
 
 const options: ThumbnailRequestOptions = { size: 128, quality: 80, format: "webp", allowVideos: false,
   allowSvgs: false, darkSvgPreviews: false, cacheMb: 64 };
@@ -12,7 +12,7 @@ const entries = (extension: string, length: number) => Array.from({ length }, (_
   path: `C:\\photos\\${i}.${extension}`, size: 12, modified: 34,
 }));
 let request: (items: ThumbnailRequest[]) => void;
-let previews: ThumbnailLookup;
+let previews: ThumbnailSource;
 function Fixture({ folder }: { folder: string }) {
   const thumbs = useThumbnails(options, true);
   previews = thumbs.thumbnails;
@@ -52,7 +52,7 @@ async function run() {
 
   const photos = entries("JPG", 30);
   request([...entries("txt", 120), ...entries("mp4", 5), ...entries("svg", 5), ...photos]);
-  await until(() => previews.has(photos[29].path), "The last JPEG was never loaded");
+  await until(() => previews.getSnapshot().has(photos[29].path), "The last JPEG was never loaded");
   check(calls.length === 1 && calls[0].requests.length === 30, "Unsupported or disabled files occupied the batch");
 
   const series = entries("png", 265);
@@ -64,7 +64,7 @@ async function run() {
   await pause();
   check(maxInFlight === 1, "Overlapping calls started concurrent lookups in one scope");
   release!(); release = null;
-  await until(() => previews.has(added[5].path), "Later rows stalled after a cache miss");
+  await until(() => previews.getSnapshot().has(added[5].path), "Later rows stalled after a cache miss");
   const batches = calls.slice(1);
   const submitted = batches.flatMap(batch => batch.requests.map(item => item.path));
   check(batches.every(batch => batch.requests.length <= 120) && new Set(submitted).size === 271 &&
@@ -77,10 +77,10 @@ async function run() {
   const lastOld = calls.length;
   flushSync(() => root.render(<Fixture folder="second" />));
   request(entries("tiff", 1));
-  await until(() => previews.has(entries("tiff", 1)[0].path), "New folder waited for the old one");
+  await until(() => previews.getSnapshot().has(entries("tiff", 1)[0].path), "New folder waited for the old one");
   release!();
   await pause();
-  check(calls.length === lastOld + 1 && !previews.has(obsolete[0].path),
+  check(calls.length === lastOld + 1 && !previews.getSnapshot().has(obsolete[0].path),
     "An obsolete visit continued its batches or published a stale cache hit");
   root.unmount();
 }

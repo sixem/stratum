@@ -42,6 +42,7 @@ type UseAppFileViewPropsOptions = {
     | "onOpenPlace"
     | "onOpenPlaceNewTab"
     | "onGoUp"
+    | "onClearSearch"
     | "onOpenDir"
     | "onOpenDirNewTab"
     | "onOpenEntry"
@@ -89,6 +90,7 @@ type UseAppFileViewPropsOptions = {
   contextMenu: Pick<
     FileViewProps,
     "onContextMenu" | "onContextMenuDown" | "onEntryContextMenu" | "onEntryContextMenuDown"
+    | "folderMapCommands"
   >;
   dragDrop: Pick<
     FileViewProps,

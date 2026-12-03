@@ -56,6 +56,19 @@
   z-index: 1;
 }
 
+.dialog-window-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+
+  // Keep the window glyphs lighter than the close glyph, as in the title bar.
+  .dialog-window-button svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
 .dialog-close {
   @include control.icon-button-shell(32px);
   flex: 0 0 auto;

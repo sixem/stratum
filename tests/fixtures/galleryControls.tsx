@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { QuickPreviewOverlay } from "@/components/preview/QuickPreviewOverlay";
 import { useSettingsStore } from "@/modules/settings.store";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 const wait = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
@@ -42,11 +43,12 @@ async function run() {
     return { name, path: `C:\\${name}`, isDir: false, size: 0, modified: 0 };
   });
   const activeIndex = 11;
-  const cachedThumbnails = new Map([[items[activeIndex].path, "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"]]);
+  const cachedThumbnails = staticLookupSource(new Map([[items[activeIndex].path, "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"]]));
+  const noMeta = staticLookupSource(new Map());
   let selected = "";
   const root = createRoot(document.getElementById("root")!);
   const render = (open: boolean) => flushSync(() => root.render(<QuickPreviewOverlay open={open}
-    path={items[activeIndex].path} items={items} entryMeta={new Map()} thumbnails={cachedThumbnails} thumbnailsEnabled={false}
+    path={items[activeIndex].path} items={items} entryMeta={noMeta} thumbnails={cachedThumbnails} thumbnailsEnabled={false}
     onRequestMeta={async () => []} onRequestThumbs={() => {}} onSelectPreview={path => { selected = path; }}
     onClose={() => {}} smartTabJump={false} smartTabBlocked={false} />));
   render(true);

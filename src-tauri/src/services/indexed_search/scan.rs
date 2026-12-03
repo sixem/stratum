@@ -9,6 +9,7 @@ use super::{
 
 const INSERT_BATCH_SIZE: usize = 2048;
 const SCAN_CANCEL_CHECK_INTERVAL: usize = 512;
+#[cfg(windows)]
 const SCAN_PROGRESS_LOG_INTERVAL: usize = 25_000;
 pub(super) const SCAN_CANCELLED_MESSAGE: &str = "Indexed-search scan cancelled";
 
@@ -49,104 +50,56 @@ pub(super) fn scan_drive_into_catalog(
     {
         return Ok(summary);
     }
+    #[cfg(not(windows))]
+    {
+        let _ = (catalog, started_at, validate_mount);
+        Err("Indexed-search drive scans require Windows.".into())
+    }
+    #[cfg(windows)]
+    refresh_published_drive(catalog, capture, started_at, should_cancel, validate_mount)
+}
+
+// Replace a published drive's rows in one transaction, so its saved results
+// stay searchable until the new snapshot is complete.
+#[cfg(windows)]
+fn refresh_published_drive(
+    catalog: &IndexedCatalogStore,
+    capture: &DriveScanCapture<'_>,
+    started_at: u64,
+    should_cancel: &impl Fn() -> bool,
+    validate_mount: &impl Fn() -> Result<(), String>,
+) -> Result<DriveScanSummary, String> {
+    let drive_path = capture.drive_path;
     // Scan the captured volume even if the drive letter moves mid-scan. The
     // stored paths still use the letter and publication rechecks the binding.
-    let drive_root = Path::new(capture.volume_guid);
-    let logical_root = Path::new(drive_path);
+    let root = super::directory_crawl::CrawlRoot {
+        volume: Path::new(capture.volume_guid),
+        drive_path,
+        excluded_directory: capture.excluded_directory,
+    };
     let mut writer = catalog.begin_drive_refresh(drive_path)?;
-    let mut stack = vec![drive_root.to_path_buf()];
     let mut batch = Vec::with_capacity(INSERT_BATCH_SIZE);
     let mut entries_indexed = 0usize;
-    let mut entries_since_cancel_check = 0usize;
-    let mut entries_seen = 0usize;
     let mut directories_seen = 0usize;
     let mut next_progress_log = SCAN_PROGRESS_LOG_INTERVAL;
 
-    while let Some(directory) = stack.pop() {
+    super::directory_crawl::crawl(&root, vec![String::new()], &mut |directory| {
         ensure_scan_not_cancelled(should_cancel)?;
         directories_seen = directories_seen.saturating_add(1);
-
-        #[cfg(windows)]
-        let Some((_directory, _pinned, _depth)) = directory
-            .strip_prefix(drive_root)
-            .ok()
-            .and_then(Path::to_str)
-            .and_then(|relative| super::resumable_scan::open_frontier(drive_root, relative))
-        else {
-            // A queued path may have become a junction since its parent was read.
-            continue;
-        };
-
-        let read_dir = match fs::read_dir(&directory) {
-            Ok(value) => value,
-            Err(error) if directory == drive_root => {
-                return Err(format!(
-                    "Failed to read indexed-search drive root {drive_path}: {error}"
-                ));
-            }
-            Err(_) => continue,
-        };
-
-        for item in read_dir {
-            entries_since_cancel_check = entries_since_cancel_check.saturating_add(1);
-            if entries_since_cancel_check >= SCAN_CANCEL_CHECK_INTERVAL {
-                ensure_scan_not_cancelled(should_cancel)?;
-                entries_since_cancel_check = 0;
-            }
-
-            let entry = match item {
-                Ok(value) => value,
-                Err(error) if directory == drive_root => {
-                    return Err(format!(
-                        "Failed to list indexed-search drive root {drive_path}: {error}"
-                    ));
-                }
-                Err(_) => continue,
-            };
-            let path = entry.path();
-            let logical_path =
-                logical_root.join(path.strip_prefix(drive_root).map_err(|error| {
-                    format!("Invalid path while scanning {drive_path}: {error}")
-                })?);
-            if excluded_path(&logical_path, capture.excluded_directory) {
-                continue;
-            }
-            // Reuse the listing's Windows attributes. Traversal is verified
-            // separately when the directory is taken from the stack.
-            let metadata = match entry.metadata() {
-                Ok(value) => value,
-                Err(_) => continue,
-            };
-            entries_seen = entries_seen.saturating_add(1);
-            let is_directory = metadata.is_dir();
-            if let Some(record) = CatalogEntryRecord::from_metadata(&logical_path, &metadata) {
-                batch.push(record);
-            }
-
-            if batch.len() >= INSERT_BATCH_SIZE {
-                ensure_scan_not_cancelled(should_cancel)?;
-                writer.insert_batch(&batch)?;
-                entries_indexed = entries_indexed.saturating_add(batch.len());
-                batch.clear();
-            }
-
-            if is_directory && can_descend_into(&metadata) {
-                stack.push(path);
-            }
-
-            if entries_seen >= next_progress_log {
-                eprintln!(
-                    "[indexed-search] scan: recursive progress drive={} seen={} indexed={} dirs={} pending_dirs={}",
-                    drive_path,
-                    entries_seen,
-                    entries_indexed.saturating_add(batch.len()),
-                    directories_seen,
-                    stack.len()
-                );
-                next_progress_log = next_progress_log.saturating_add(SCAN_PROGRESS_LOG_INTERVAL);
-            }
+        batch.extend(directory.records);
+        if batch.len() >= INSERT_BATCH_SIZE {
+            writer.insert_batch(&batch)?;
+            entries_indexed = entries_indexed.saturating_add(batch.len());
+            batch.clear();
         }
-    }
+        if entries_indexed >= next_progress_log {
+            eprintln!(
+                "[indexed-search] scan: recursive progress drive={drive_path} indexed={entries_indexed} dirs={directories_seen}"
+            );
+            next_progress_log = next_progress_log.saturating_add(SCAN_PROGRESS_LOG_INTERVAL);
+        }
+        Ok(())
+    })?;
 
     if !batch.is_empty() {
         ensure_scan_not_cancelled(should_cancel)?;
@@ -165,8 +118,8 @@ pub(super) fn scan_drive_into_catalog(
         },
     )?;
     eprintln!(
-        "[indexed-search] scan: filesystem baseline complete drive={} entries={} seen={} dirs={}",
-        drive_path, entries_indexed, entries_seen, directories_seen
+        "[indexed-search] scan: filesystem baseline complete drive={} entries={} dirs={}",
+        drive_path, entries_indexed, directories_seen
     );
 
     Ok(DriveScanSummary {

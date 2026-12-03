@@ -189,9 +189,10 @@ export const useAppKeybinds = ({
     }
     const label = formatDeleteLabel(selectionTargets);
     usePromptStore.getState().showPrompt({
-      title: selectionTargets.length === 1 ? "Delete item?" : "Delete items?",
-      content: `Delete ${label}? Items may be moved to the Recycle Bin when available.`,
-      confirmLabel: "Delete",
+      title: "Move to Recycle Bin?",
+      content: `Move ${label} to the Recycle Bin? You can undo with Ctrl+Z.`,
+      confirmLabel: "Move to Recycle Bin",
+      confirmTone: "danger",
       cancelLabel: "Cancel",
       onConfirm: runDelete,
     });
@@ -330,6 +331,10 @@ export const useAppKeybinds = ({
       nextTab: () => !isEditableElement(document.activeElement) && handleAdjacentTab(1),
       increaseThumbnailSize: () => resizeGrid(1),
       decreaseThumbnailSize: () => resizeGrid(-1),
+      // The folder map handles its own zoom keys while it has focus.
+      zoomMapIn: () => false,
+      zoomMapOut: () => false,
+      fitMap: () => false,
     }),
     [
       canHandleGlobalKeybind,

@@ -43,6 +43,11 @@
     overflow: auto;
     white-space: nowrap;
     scrollbar-width: none;
+
+    // Fade the start when earlier crumbs are scrolled out of view.
+    &[data-clipped="true"] {
+      mask-image: linear-gradient(to right, transparent, #000 28px);
+    }
   }
 
   .crumbs::-webkit-scrollbar {

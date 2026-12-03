@@ -7,7 +7,7 @@ const MAX_DEPTH = 16;
 
 type SupportedToken = Tokens.Heading | Tokens.Paragraph | Tokens.Text | Tokens.Strong | Tokens.Em |
   Tokens.List | Tokens.Link | Tokens.Codespan | Tokens.Code | Tokens.Escape | Tokens.Br |
-  Tokens.Space | Tokens.HTML | Tokens.Image;
+  Tokens.Space | Tokens.HTML | Tokens.Image | Tokens.Blockquote | Tokens.Hr;
 
 function renderTokens(tokens: Token[], depth = 0): ReactNode {
   if (depth >= MAX_DEPTH) return null;
@@ -25,6 +25,9 @@ function renderTokens(tokens: Token[], depth = 0): ReactNode {
       case "codespan": return <code key={index}>{token.text}</code>;
       case "code": return <pre key={index}><code>{token.text}</code></pre>;
       case "br": return <br key={index} />;
+      // GitHub notes often use quotes for callouts; keep their text instead of dropping it.
+      case "blockquote": return <blockquote key={index}>{children(token.tokens)}</blockquote>;
+      case "hr": return <hr key={index} />;
       case "list": {
         const items = token.items.map((item, itemIndex) => <li key={itemIndex}>{children(item.tokens)}</li>);
         return token.ordered ? <ol key={index} start={typeof token.start === "number" ? token.start : undefined}>{items}</ol>

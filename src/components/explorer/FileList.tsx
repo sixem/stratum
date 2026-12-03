@@ -1,6 +1,7 @@
 // Virtualized list view for file entries.
 import { useEffect, useMemo } from "react";
 import { useScrollToIndex } from "@/hooks";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
 import { useDeferredRemovals, useRemovalViewport } from "./fileView/useDeferredRemovals";
 import { PendingRemoval } from "./fileView/PendingRemoval";
 import { useSettingsStore } from "@/modules";
@@ -30,6 +31,9 @@ const FileList = ({
   dragDrop,
   creation,
 }: FileListProps) => {
+  // The list shows sizes and dates, so it subscribes to the metadata source here
+  // instead of having the app shell re-render on each metadata batch.
+  const entryMeta = useLookupSnapshot(metadata.entryMeta);
   const isCut = useCutEntries(view.remoteProfileId);
   const density = useSettingsStore((state) => state.listDensity);
   const showSize = useSettingsStore((state) => state.listShowSize);
@@ -95,7 +99,7 @@ const FileList = ({
     listRef,
     viewKey: view.viewKey,
     visibleRows: liveVisible,
-    entryMeta: metadata.entryMeta,
+    entryMeta,
     onRequestMeta: metadata.onRequestMeta,
     loading: view.loading,
   });

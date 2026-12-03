@@ -15,7 +15,11 @@ use crate::domain::indexed_search::{
     IndexedPathPageQuery, IndexedPathQuery,
 };
 
-use super::super::{pagination::read_page, recursive_build::RecursiveBuild, CatalogEntryRecord};
+use super::super::{
+    pagination::read_page,
+    recursive_build::{RecursiveBuild, ScannedDirectory},
+    CatalogEntryRecord,
+};
 use super::*;
 
 struct TestDirectory(PathBuf);
@@ -924,13 +928,11 @@ fn substring_pages_match_fts_while_a_disk_catalog_refreshes() {
         .unwrap()
         .unwrap();
     building
-        .write_chunk(
-            "",
-            &[indexed_file("E:", "0-log-building.txt")],
-            &[],
-            0,
-            true,
-        )
+        .write_batch(&[ScannedDirectory {
+            relative: String::new(),
+            records: vec![indexed_file("E:", "0-log-building.txt")],
+            children: Vec::new(),
+        }])
         .unwrap();
 
     let mut refresh = store.begin_drive_refresh("D:\\").unwrap();
@@ -1056,10 +1058,16 @@ fn measure_substring_pages_during_disk_indexing() {
                 if stop_writer.load(Ordering::Relaxed) {
                     break;
                 }
-                let entries: Vec<_> = (0..256)
+                let records = (0..256)
                     .map(|index| indexed_file("D:", &format!("b{batch:03}-{index:03}-log.txt")))
                     .collect();
-                build.write_chunk("", &entries, &[], 0, false).unwrap();
+                build
+                    .write_batch(&[ScannedDirectory {
+                        relative: String::new(),
+                        records,
+                        children: Vec::new(),
+                    }])
+                    .unwrap();
                 batches_written.fetch_add(1, Ordering::Release);
                 if batch == 0 {
                     started.send(()).unwrap();

@@ -13,11 +13,13 @@ import { createSessionTab, getPaneSessionStore } from "@/modules/sessionStore";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 import { useSettingsStore } from "@/modules/settings.store";
 import type { FileEntry } from "@/types";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 type Pane = "main" | "bottom";
 const root = createRoot(document.getElementById("root")!);
 const noop = () => {};
+const noThumbnails = staticLookupSource(new Map<string, string>());
 const preview = { registerSource: () => noop, onPress: () => false, open: noop };
 const local = "C:\\work", remote = "/srv";
 const requests: string[] = [];
@@ -48,6 +50,7 @@ function Fixture({ pane, sftp }: { pane: Pane; sftp: boolean }) {
     clearDir: noop, keepFilterOnNavigation: false });
   const entries = useMemo(() => listing(path), [path]);
   const model = useFileViewModel(entries, null);
+  const entryMeta = useMemo(() => staticLookupSource(model.entryByPath), [model.entryByPath]);
   const tab = tabs.activeTab!;
   return <section id={pane}>
     <ViewModeButtons viewMode={tabs.viewMode} onChange={tabs.setViewMode} bottom={pane === "bottom"} />
@@ -57,7 +60,7 @@ function Fixture({ pane, sftp }: { pane: Pane; sftp: boolean }) {
       {tab.kind === "remote" ? <RemoteTabPane tab={tab} pane={pane} preview={preview} /> :
         <FileView {...useSettingsStore.getState()} {...model} pane={pane} currentPath={path} viewMode={tabs.viewMode}
           viewKey={tab.id + path} scrollRestoreKey={path} scrollRestoreTop={0} sortState={tab.sort} selectedPaths={new Set()}
-          pendingDeletePaths={new Set()} pendingTransferPaths={new Set()} entryMeta={model.entryByPath} thumbnails={new Map()}
+          pendingDeletePaths={new Set()} pendingTransferPaths={new Set()} entryMeta={entryMeta} thumbnails={noThumbnails}
           onOpenDir={tabs.browseTo} searchQuery="" recentJumps={[]} places={[]} drives={[]} driveInfo={[]}
           onRequestMeta={async () => []} onRequestThumbs={async () => {}} onSetSelection={noop} presenceEnabled={false} />}
     </div>
@@ -94,13 +97,13 @@ async function run(localPane: Pane) {
     flushSync(() => mapButton.click());
     await until(() => byLabel("Expand A"), "missing map in " + pane);
     check(paneReads().length === before, "Map rescanned its root or prefetched descendants: " + paneReads().slice(before));
-    check(!byLabel("Browse photo.png") && !byLabel("Browse I"), "Map included files or exceeded its page");
+    check(!byLabel("Explore photo.png") && !byLabel("Explore I"), "Map included files or exceeded its page");
     const rootName = pane === localPane ? "work" : "srv";
     flushSync(() => byLabel("Next folders in " + rootName)!.click());
-    check(byLabel("Browse I"), "later folders are unreachable");
+    check(byLabel("Explore I"), "later folders are unreachable");
     flushSync(() => byLabel("Previous folders in " + rootName)!.click());
     flushSync(() => byLabel("Expand A")!.click());
-    const child = await until(() => byLabel("Browse child"), "missing expanded child");
+    const child = await until(() => byLabel("Explore child"), "missing expanded child");
     check(paneReads().length === before + 1, "unexpected expansion reads: " + paneReads().slice(before));
     const scene = el.querySelector<HTMLElement>(".folder-map-scene")!;
     const transform = scene.style.transform;
@@ -119,25 +122,36 @@ async function run(localPane: Pane) {
     check(zoomed !== scene.style.transform, "pan ignored");
     const camera = scene.style.transform;
     flushSync(() => child.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    await until(() => el.querySelector('[data-root] [aria-label="Explore child"]'), "double-click did not recenter the map");
+    flushSync(() => el.querySelector<HTMLButtonElement>(".back")!.click());
+    const selectedChild = await until(() => byLabel("Explore child"), "Back lost the selected branch");
+    check(selectedChild.getAttribute("aria-pressed") === "true", "Back lost selection");
+    flushSync(() => el.querySelector<HTMLButtonElement>(".folder-map-controls .btn")!.click());
     await until(() => el.querySelector(viewport), "did not browse in previous mode");
     const state = getPaneSessionStore(pane).getState();
     const tab = state.tabs.find(t => t.id === state.activeTabId)!;
     const expected = pane === localPane ? local + "\\A\\child" : remote + "/A/child";
     check((tab.kind === "remote" ? tab.remote.path : tab.path) === expected, "opened wrong folder");
     flushSync(() => el.querySelector<HTMLButtonElement>(".back")!.click());
-    const restored = await until(() => byLabel("Browse child"), "Back lost the expanded branch");
+    const restored = await until(() => byLabel("Explore child"), "Back lost the expanded branch");
     check(restored.getAttribute("aria-pressed") === "true" && el.querySelector<HTMLElement>(".folder-map-scene")!.style.transform === camera,
       "Back lost selection or camera");
     check(mapButton.getAttribute("aria-pressed") === "true", "Map picker disagrees with history");
     flushSync(() => el.querySelector<HTMLButtonElement>(".forward")!.click());
     await until(() => el.querySelector(viewport), "Forward lost the browsing view");
     flushSync(() => el.querySelector<HTMLButtonElement>(".back")!.click());
-    const rootFolder = await until(() => byLabel("Browse " + rootName), "Back lost the root");
+    const rootFolder = await until(() => byLabel("Explore " + rootName), "Back lost the root");
     flushSync(() => rootFolder.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
-    await until(() => el.querySelector(viewport), "double-clicking the map root did not browse it");
+    const centered = el.querySelector<HTMLElement>(".folder-map-scene")!.style.transform;
+    flushSync(() => el.querySelector<HTMLButtonElement>(".folder-map-controls .btn")!.click());
+    await until(() => el.querySelector(viewport), "could not browse map root");
     flushSync(() => el.querySelector<HTMLButtonElement>(".back")!.click());
-    await until(() => byLabel("Browse child"), "Back from the same path lost its Map visit");
-    check(el.querySelector<HTMLElement>(".folder-map-scene")!.style.transform === camera, "root lost its camera");
+    await until(() => byLabel("Explore child"), "Back from the same path lost its Map visit");
+    check(el.querySelector<HTMLElement>(".folder-map-scene")!.style.transform === centered, "root lost its camera");
+    flushSync(() => mapButton.click());
+    await until(() => el.querySelector(viewport), "toolbar failed to leave Map");
+    flushSync(() => el.querySelector<HTMLButtonElement>(".back")!.click());
+    await until(() => byLabel("Expand B"), "Back lost Map after a toolbar exit");
   }
   flushSync(() => root.render(null));
 }

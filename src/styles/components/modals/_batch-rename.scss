@@ -56,6 +56,19 @@
   &:focus-visible {
     outline: 2px solid var(--accent);
   }
+
+  // An accent edge marks the chosen mode, so a hovered mode never reads as selected.
+  &:hover:not(:disabled):not(.is-active) {
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+
+  &.is-active {
+    border-color: rgba(var(--accent-rgb), 0.56);
+
+    &:hover:not(:disabled) {
+      border-color: rgba(var(--accent-rgb), 0.82);
+    }
+  }
 }
 
 :root[data-dark-mode="true"] .batch-rename-mode {

@@ -14,7 +14,38 @@ import { toMessage } from "@/lib/fsUtils";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { connectRemote, disconnectRemote, removeRemoteProfile, useRemoteHosts, type RemoteProfile } from "@/modules/remoteHosts";
 import { openRemoteTab } from "@/modules/remoteTabs";
+import { usePlacesStore } from "@/modules/placesStore";
+import { useRecovery } from "@/modules/remoteRecovery";
+import { getPaneSessionStore } from "@/modules/sessionStore";
+import { SettingsCheckbox } from "@/components/settings/SettingsCheckbox";
 import { RemoteHostEditor } from "./RemoteHostEditor";
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+// Tabs, places and recovery records refer to a host by ID or destination. Show
+// what stays behind so removal never silently strands them.
+function RemoveHost({ profile, busy, onCancel, onRemove }: {
+  profile: RemoteProfile; busy: boolean; onCancel: () => void; onRemove: (removePlaces: boolean) => void;
+}) {
+  const [removePlaces, setRemovePlaces] = useState(true);
+  const tabs = (["main", "bottom"] as const).reduce((count, pane) => count + getPaneSessionStore(pane).getState().tabs
+    .filter(tab => tab.kind === "remote" && tab.remote.hostId === profile.id).length, 0);
+  const places = usePlacesStore(state => state.places.filter(place => place.hostId === profile.id).length);
+  const recovery = useRecovery(state => state.details.filter(item =>
+    item.host === profile.destination || item.sourceHost === profile.destination).length);
+  return <div className="remote-remove">
+    <p>Disconnect and remove {profile.name}?</p>
+    {tabs > 0 && <p>{plural(tabs, "open tab uses", "open tabs use")} this host and will show it as unavailable.</p>}
+    {recovery > 0 && <p>{plural(recovery, "interrupted operation", "interrupted operations")} on this host still {recovery === 1 ? "needs" : "need"} review in Work. Add the host again to retry {recovery === 1 ? "it" : "them"}.</p>}
+    {places > 0 && <SettingsCheckbox checked={removePlaces} disabled={busy} onChange={event => setRemovePlaces(event.target.checked)}>
+      Also remove {plural(places, "saved place", "saved places")}
+    </SettingsCheckbox>}
+    <div className="remote-editor-actions">
+      <button className="btn ghost" disabled={busy} onClick={onCancel}>Cancel</button>
+      <button className="btn" disabled={busy} onClick={() => onRemove(places > 0 && removePlaces)}>Remove host</button>
+    </div>
+  </div>;
+}
 
 type Page = { kind: "list" } | { kind: "edit"; profile?: RemoteProfile } | { kind: "remove"; profile: RemoteProfile };
 
@@ -50,7 +81,7 @@ export function RemoteHostPicker() {
       button.current?.focus({ preventScroll: true });
     } });
 
-  const run = async (profile: RemoteProfile, action: "open" | "connect" | "disconnect" | "remove") => {
+  const run = async (profile: RemoteProfile, action: "open" | "connect" | "disconnect" | "remove", removePlaces = false) => {
     const token = ++interaction.current;
     const job = ++work.current;
     setWorking(profile.id);
@@ -59,6 +90,10 @@ export function RemoteHostPicker() {
     try {
       if (action === "remove") {
         await removeRemoteProfile(profile.id);
+        if (removePlaces) {
+          const places = usePlacesStore.getState();
+          for (const place of places.places.filter(item => item.hostId === profile.id)) places.removePlace(place);
+        }
         if (token === interaction.current) reset();
       } else if (action === "disconnect") {
         await disconnectRemote(profile.id);
@@ -96,16 +131,13 @@ export function RemoteHostPicker() {
       headerAction={page.kind === "list" && <button type="button" className="remote-action"
         disabled={Boolean(working)} onClick={() => { reset(); setPage({ kind: "edit" }); }}><PlusIcon />Add host</button>}>
       {page.kind === "edit" ? <RemoteHostEditor profile={page.profile} onClose={reset} />
-        : page.kind === "remove" ? <div className="remote-remove">
-          <p>Disconnect and remove {page.profile.name}?</p>
-          <div className="remote-editor-actions">
-            <button className="btn ghost" disabled={Boolean(working)} onClick={reset}>Cancel</button>
-            <button className="btn" disabled={Boolean(working)} onClick={() => void run(page.profile, "remove")}>Remove host</button>
-          </div>
-        </div>
+        : page.kind === "remove" ? <RemoveHost profile={page.profile} busy={Boolean(working)} onCancel={reset}
+          onRemove={removePlaces => void run(page.profile, "remove", removePlaces)} />
         : profiles.length ? <ul className="toolbar-popover-list remote-list">
           {profiles.map(profile => {
             const status = connections[profile.id]?.status ?? "disconnected";
+            // A failed attempt from a tab or drop keeps its SSH explanation on the connection.
+            const failure = status === "disconnected" ? connections[profile.id]?.error : undefined;
             const busy = Boolean(working) || status === "connecting";
             const selected = menu?.profile.id === profile.id;
             return <li key={profile.id}>
@@ -117,7 +149,7 @@ export function RemoteHostPicker() {
                 <small className="remote-state" data-status={status} role="status"
                   aria-label={status === "connecting" ? "Connecting" : undefined}>
                   {status === "connecting" ? <img src={loader} alt="" aria-hidden="true" />
-                    : status === "connected" ? "Connected" : "Disconnected"}
+                    : status === "connected" ? "Connected" : failure ? "Failed" : "Disconnected"}
                 </small>
                 <TooltipWrapper text={`Open folder on ${profile.name}`} delayMs={PATHBAR_TOOLTIP_DELAY_MS}>
                   <button type="button" className="remote-action" disabled={busy}
@@ -138,6 +170,7 @@ export function RemoteHostPicker() {
                     setError("");
                   }}><ContextMoreOptionsIcon /></button>}
               </div>
+              {failure && failure !== error && <p className="remote-row-error">{failure}</p>}
             </li>;
           })}
         </ul> : <p className="remote-placeholder">Add an SFTP host using a destination configured in Windows OpenSSH.</p>}

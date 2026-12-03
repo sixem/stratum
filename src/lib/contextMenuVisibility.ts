@@ -44,6 +44,7 @@ export const CONTEXT_MENU_ACTION_GROUPS = [
       { id: "new-folder", label: "New folder", items: ["layout-new-folder"] },
       { id: "new-file", label: "New file", items: ["layout-new-file"] },
       { id: "sort", label: "Sort", items: ["sort-name", "sort-size", "sort-modified"] },
+      { id: "show-hidden", label: "Show hidden items", items: ["layout-show-hidden"] },
       { id: "columns", label: "Columns", items: ["list-columns"] },
     ],
   },

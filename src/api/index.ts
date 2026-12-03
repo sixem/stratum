@@ -43,6 +43,7 @@ export {
   validateBatchRename,
   startDirWatch,
   statEntries,
+  statDirChildren,
   stopDirWatch,
   trashEntries,
 } from "./fs";

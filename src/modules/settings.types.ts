@@ -50,6 +50,7 @@ export type Settings = {
   showRecycleBinButton: boolean;
   showDriveToggle: boolean;
   collapseDrivePickerOnBlur: boolean;
+  showDriveDetails: boolean;
   showTopbarFolderChevrons: boolean;
   fullWidthBreadcrumbs: boolean;
   showWorkProgressFill: boolean;
@@ -68,6 +69,8 @@ export type Settings = {
   darkMode: boolean;
   categoryTinting: boolean;
   showParentEntry: boolean;
+  // Lists items Windows marks hidden in local folders, like Explorer's "Hidden items".
+  showHiddenItems: boolean;
   keepFilterOnNavigation: boolean;
   confirmDelete: boolean;
   confirmClose: boolean;

@@ -138,7 +138,8 @@ async function runRemoteBatch(
   } finally {
     promptLifetime.abort(); unlisteners.forEach(unlisten => unlisten()); candidates.forEach((_, index) => refresh(index));
     flushSettled(); fileJob?.finish();
-    if (remoteTarget || (moving && direction === "download")) void refreshRecovery();
+    // Any remote transfer can leave journalled staging behind for Work.
+    void refreshRecovery();
   }
 }
 

@@ -1,25 +1,29 @@
-// Collect a standard-token baseline one durable directory at a time.
+// Collect a standard-token baseline that survives restarts.
+//
+// Several threads list folders while this thread saves them in batches. Each
+// batch commits its folders' entries together with the folders still left to
+// list, so an interrupted scan resumes from the last batch.
 use std::{
-    fs::{self, File},
+    fs::File,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use crate::platform::windows::file_names::plain_component;
 
 use super::{
-    catalog::{
-        recursive_build::{RecursiveBuild, CHUNK_SIZE},
-        CatalogEntryRecord, IndexedCatalogStore,
-    },
-    scan::{
-        can_descend_into, ensure_scan_not_cancelled, excluded_path, DriveScanCapture,
-        DriveScanSummary, FILESYSTEM_SCAN_SOURCE,
-    },
+    catalog::{recursive_build::RecursiveBuild, IndexedCatalogStore},
+    directory_crawl::{crawl, CrawlRoot},
+    scan::{ensure_scan_not_cancelled, DriveScanCapture, DriveScanSummary, FILESYSTEM_SCAN_SOURCE},
     watched_paths::{has_exact_name, pin_directory},
 };
 
-const CANCEL_INTERVAL: usize = 128;
-const MAX_FRONTIER_DEPTH: usize = 512;
+/// Folders nested deeper than this are indexed but not traversed.
+pub(super) const MAX_FRONTIER_DEPTH: usize = 512;
+/// Entries saved per transaction. Larger batches spend less time committing.
+const BATCH_ENTRIES: usize = 32_768;
+/// Save at least this often so progress survives an interruption.
+const BATCH_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) fn scan(
     catalog: &IndexedCatalogStore,
@@ -50,17 +54,32 @@ pub(super) fn scan(
         );
     }
     build.clear_interrupted_directory(should_cancel)?;
-    let volume = Path::new(capture.volume_guid);
-    while let Some(relative) = build.next_directory()? {
+    let pending = build.pending_directories()?;
+    let root = CrawlRoot {
+        volume: Path::new(capture.volume_guid),
+        drive_path: capture.drive_path,
+        excluded_directory: capture.excluded_directory,
+    };
+    let mut batch = Vec::new();
+    let mut batch_entries = 0;
+    let mut last_write = Instant::now();
+    crawl(&root, pending, &mut |directory| {
         ensure_scan_not_cancelled(should_cancel)?;
-        scan_directory(
-            &mut build,
-            volume,
-            &relative,
-            capture,
-            should_cancel,
-            validate_mount,
-        )?;
+        batch_entries += directory.records.len() + 1;
+        batch.push(directory);
+        if batch_entries >= BATCH_ENTRIES || last_write.elapsed() >= BATCH_INTERVAL {
+            validate_mount()?;
+            build.write_batch(&batch)?;
+            batch.clear();
+            batch_entries = 0;
+            last_write = Instant::now();
+        }
+        Ok(())
+    })?;
+    if !batch.is_empty() {
+        ensure_scan_not_cancelled(should_cancel)?;
+        validate_mount()?;
+        build.write_batch(&batch)?;
     }
     build.publish(FILESYSTEM_SCAN_SOURCE, || {
         ensure_scan_not_cancelled(should_cancel)?;
@@ -76,94 +95,8 @@ pub(super) fn scan(
     }))
 }
 
-fn scan_directory(
-    build: &mut RecursiveBuild,
-    volume: &Path,
-    relative: &str,
-    capture: &DriveScanCapture<'_>,
-    should_cancel: &impl Fn() -> bool,
-    validate_mount: &impl Fn() -> Result<(), String>,
-) -> Result<(), String> {
-    let Some((directory, _pinned, depth)) = open_frontier(volume, relative) else {
-        // A saved directory may have disappeared or changed into a junction
-        // while the app was closed. Never traverse through that replacement.
-        validate_mount()?;
-        build.write_chunk(relative, &[], &[], 0, true)?;
-        return Ok(());
-    };
-    let listing = match fs::read_dir(&directory) {
-        Ok(listing) => listing,
-        Err(error) if relative.is_empty() => {
-            return Err(format!(
-                "Failed to read indexed-search drive root {}: {error}",
-                capture.drive_path
-            ));
-        }
-        Err(_) => {
-            validate_mount()?;
-            build.write_chunk(relative, &[], &[], 0, true)?;
-            return Ok(());
-        }
-    };
-    let logical = Path::new(capture.drive_path).join(relative);
-    let mut records = Vec::new();
-    let mut children = Vec::new();
-    let mut partial_count = 0;
-    for (index, result) in listing.enumerate() {
-        if index % CANCEL_INTERVAL == 0 {
-            ensure_scan_not_cancelled(should_cancel)?;
-        }
-        let entry = match result {
-            Ok(entry) => entry,
-            Err(error) if relative.is_empty() => {
-                return Err(format!(
-                    "Failed to list indexed-search drive root {}: {error}",
-                    capture.drive_path
-                ));
-            }
-            Err(_) => continue,
-        };
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let path = logical.join(name);
-        if excluded_path(&path, capture.excluded_directory) {
-            continue;
-        }
-        // On Windows the listing already carries the attributes used here.
-        // open_frontier still checks each directory before traversing it.
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
-        let Some(record) = CatalogEntryRecord::from_metadata(&path, &metadata) else {
-            continue;
-        };
-        records.push(record);
-        if metadata.is_dir()
-            && can_descend_into(&metadata)
-            && plain_component(name)
-            && depth < MAX_FRONTIER_DEPTH
-        {
-            let child = if relative.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{relative}\\{name}")
-            };
-            children.push(child);
-        }
-        if records.len() == CHUNK_SIZE {
-            ensure_scan_not_cancelled(should_cancel)?;
-            partial_count += build.write_chunk(relative, &records, &children, 0, false)?;
-            records.clear();
-            children.clear();
-        }
-    }
-    ensure_scan_not_cancelled(should_cancel)?;
-    build.write_chunk(relative, &records, &children, partial_count, true)?;
-    Ok(())
-}
-
+/// Opens a saved folder by path while pinning every ancestor, so none can be
+/// swapped for a junction meanwhile. Used where no parent handle is open.
 pub(super) fn open_frontier(volume: &Path, relative: &str) -> Option<(PathBuf, Vec<File>, usize)> {
     let mut path = volume.to_path_buf();
     let mut pinned = Vec::new();
@@ -189,6 +122,7 @@ mod tests {
     use super::*;
     use crate::{domain::indexed_search::IndexedPathQuery, services::indexed_search::windows};
     use std::{
+        fs,
         process::Command,
         time::{SystemTime, UNIX_EPOCH},
     };

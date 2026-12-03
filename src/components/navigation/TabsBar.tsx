@@ -21,9 +21,11 @@ import { PlusIcon, TabCloseIcon } from "@/components/icons";
 import { HorizontalChevronButton, PressButton } from "@/components/primitives";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { formatKeybind, useSettingsStore } from "@/modules";
+import { REOPEN_CLOSED_TAB_KEYBIND } from "@/constants";
 import { cancelSplitPicker, canPairFolder, pairWithFolder, useSplitPicker } from "@/modules/terminalSplit";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 import { useRemoteDrag } from "@/modules/remoteDrag";
+import { getPaneSessionStore } from "@/modules/sessionStore";
 import type { LinkedPane } from "@/lib/paneLink";
 
 type TabsBarProps = {
@@ -47,7 +49,9 @@ type TabsBarProps = {
   onReceiveTab: (transfer: TabTransfer, toIndex: number) => boolean;
   onSubmenuHoverTargetChange?: (target: DropTarget | null) => void;
   onSubmenuCloseRequest?: () => void;
-  onStripContextMenu: (event: ReactMouseEvent<HTMLDivElement>, items: ContextMenuItem[]) => void;
+  onStripContextMenu: (event: ReactMouseEvent, items: ContextMenuItem[]) => void;
+  // Reopens the closed tab at this position in the pane's recently closed list.
+  onReopenClosed?: (which: number) => void;
   onTabContextMenu?: (event: PointerEvent<HTMLDivElement>, target: PlaceContextTarget) => void;
   onTabContextMenuDown?: (
     event: PointerEvent<HTMLDivElement>,
@@ -78,6 +82,16 @@ type TabItemProps = {
   ) => void;
 };
 
+// The visible name of a tab, shared by the strip and the recently closed list.
+const tabTitle = (tab: Tab) => {
+  const location = tab.terminal?.directory.trim() ?? tab.path;
+  if (tab.kind === "remote") return tab.remote.path.split("/").filter(Boolean).pop() || "/";
+  if (tab.terminal && !location) return "PowerShell";
+  return tabLabel(location) || location || "New tab";
+};
+
+const CLOSED_TABS_SHOWN = 10;
+
 const TabItem = ({
   choosing,
   remoteHost,
@@ -99,7 +113,7 @@ const TabItem = ({
 }: TabItemProps) => {
   const location = tab.terminal?.directory.trim() ?? tab.path;
   const remote = tab.kind === "remote" ? tab.remote : null;
-  const label = remote ? remote.path.split("/").filter(Boolean).pop() || "/" : tab.terminal && !location ? "PowerShell" : tabLabel(location) || location;
+  const label = tabTitle(tab);
   const isUntitled = tab.kind === "folder" && tab.path.trim().length === 0;
   const menuTarget: PlaceContextTarget = { name: label, path: remote?.path ?? tab.path, hostId: remote?.hostId, source: "tab", tabId: tab.id };
   return (
@@ -207,12 +221,31 @@ export const TabsBar = ({
   onSubmenuHoverTargetChange,
   onSubmenuCloseRequest,
   onStripContextMenu,
+  onReopenClosed,
   onTabContextMenu,
   onTabContextMenuDown,
 }: TabsBarProps) => {
   // Container ref lets the reorder hook measure tab positions.
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const profiles = useRemoteHosts(state => state.profiles);
+  const closedTabs = getPaneSessionStore(pane)(state => state.closedTabs);
+  const reopenKeybind = formatKeybind(REOPEN_CLOSED_TAB_KEYBIND) || undefined;
+  // Most recent first; the reopen shortcut brings back the first one.
+  const closedTabItems: ContextMenuItem[] = onReopenClosed
+    ? closedTabs.slice(0, CLOSED_TABS_SHOWN).map(({ tab }, which) => {
+      const host = tab.kind === "remote" ? profiles.find(profile => profile.id === tab.remote.hostId)?.name : undefined;
+      return {
+        id: `closed-tab-${which}`,
+        label: tabTitle(tab),
+        icon: "open-folder" as const,
+        tooltip: tab.kind === "remote" ? `${host ?? "Remote"}: ${tab.remote.path}` : tab.path || undefined,
+        onSelect: () => onReopenClosed(which),
+      };
+    })
+    : [];
+  const recentlyClosedMenu: ContextMenuItem[] = closedTabItems.length
+    ? [{ kind: "divider", id: "strip-closed-divider" }, { kind: "submenu", id: "strip-closed", label: "Recently closed", items: closedTabItems }]
+    : [];
   const remoteDropTabId = useRemoteDrag(state => state.target?.tabId);
   const source = useSplitPicker(state => state.source);
   const sourceStillOpen = source?.pane === pane && tabs.some(tab => tab.id === source.id && tab.terminal?.key === source.key);
@@ -305,6 +338,7 @@ export const TabsBar = ({
           { id: "strip-new-tab", label: "New tab", icon: "add", onSelect: onNew,
             hint: formatKeybind(useSettingsStore.getState().keybinds.newTab) || undefined },
           { id: "strip-new-shell", label: "New PowerShell tab", icon: "terminal", onSelect: onNewPowerShell },
+          ...recentlyClosedMenu,
         ]);
       }}>
       {leading}
@@ -367,9 +401,18 @@ export const TabsBar = ({
           disabled={!canScrollRight}
         />
       </div>
-      <PressButton type="button" className="tab-new" onClick={onNew} aria-label="New tab">
-        <PlusIcon className="tab-new-icon" />
-      </PressButton>
+      <TooltipWrapper text={closedTabItems.length
+        ? `New tab\nRight-click for recently closed tabs${reopenKeybind ? ` (${reopenKeybind} reopens the last)` : ""}`
+        : "New tab"}>
+        <PressButton type="button" className="tab-new" onClick={onNew} aria-label="New tab"
+          onContextMenu={event => {
+            // Right-click lists recently closed tabs; with none, it offers nothing extra.
+            if (closedTabItems.length) onStripContextMenu(event, closedTabItems);
+            else event.preventDefault();
+          }}>
+          <PlusIcon className="tab-new-icon" />
+        </PressButton>
+      </TooltipWrapper>
       <TooltipWrapper text="New PowerShell tab">
         <PressButton type="button" className="tab-new" aria-label="New PowerShell tab"
           pressOnPointerDown={false} onClick={onNewPowerShell}>

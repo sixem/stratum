@@ -12,6 +12,7 @@ import { useRemoteHosts } from "@/modules/remoteHosts";
 import { usePromptStore } from "@/modules/promptStore";
 import { createSessionTab, useBottomSessionStore, useSessionStore } from "@/modules/sessionStore";
 import { useSettingsStore } from "@/modules/settings.store";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 const wait = (ms = 50) => new Promise(resolve => setTimeout(resolve, ms));
@@ -42,6 +43,9 @@ function Pane({ bottom }: { bottom?: boolean }) {
   </main>;
 }
 
+const noMeta = staticLookupSource(new Map());
+const noThumbnails = staticLookupSource(new Map<string, string>());
+
 function Fixture({ tabId }: { tabId: string }) {
   const [open, setOpen] = useState(true);
   setGalleryOpen = setOpen;
@@ -49,7 +53,7 @@ function Fixture({ tabId }: { tabId: string }) {
     <Pane /><Pane bottom />
     {open && <QuickPreviewOverlay open path={entries[0].path} remote={{ profileId: "host", sessionId: 7 }}
       origin={{ pane: "bottom", tabId, tabPath: "/alias", folderPath: "/srv", search: "second" }} items={entries}
-      entryMeta={new Map()} thumbnails={new Map()} thumbnailsEnabled={false}
+      entryMeta={noMeta} thumbnails={noThumbnails} thumbnailsEnabled={false}
       onRequestMeta={async () => []} onRequestThumbs={noop} onSelectPreview={noop}
       onClose={() => setOpen(false)} smartTabJump={false} smartTabBlocked={false} />}
   </div>;

@@ -34,7 +34,7 @@ type Props = {
   canForward: boolean;
   onBack: () => void;
   onForward: () => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, intent?: "listing") => void;
   onOpenTab: (path: string) => void;
   hostId: string;
   refreshVersion?: number;
@@ -98,13 +98,15 @@ export function RemoteFolderView(props: Props) {
     return () => useRemoteStatus.setState({ [props.pane]: null });
   }, [props.pane, props.mapVisit, data, countLabel, selectionLabel, message, level]);
   let content;
-  if (!profile) content = <EmptyState title="Remote host unavailable" subtitle="This host is no longer saved." />;
-  else if (connection?.status === "disconnected") content = <EmptyState title="Disconnected" subtitle={connection.error} actions={[{ label: "Reconnect", onClick: reconnect }]} />;
+  if (!profile) content = <EmptyState title="Remote host unavailable" subtitle="This host is no longer saved. Close this tab, or add the host again in Remote hosts." />;
+  // Only a failed connection attempt carries an error; a dropped or closed session does not.
+  else if (connection?.status === "disconnected") content = <EmptyState title={connection.error ? "Couldn't connect" : "Disconnected"}
+    subtitle={connection.error} actions={[{ label: connection.error ? "Try again" : "Reconnect", onClick: reconnect }]} />;
   else if (error) content = <EmptyState title="Couldn't open folder" subtitle={error} actions={[{ label: "Retry", onClick: refresh }]} />;
   else if (!data) content = <div className="remote-loading" role="status">{connected ? "Loading folder…" : "Connecting…"}</div>;
   else if (props.mapVisit && props.mapVisit.path === props.path) content = <Suspense fallback={<div className="remote-loading">Loading map…</div>}>
     <FolderMap key={JSON.stringify([props.mapVisit.id, data.sessionId, connection?.epoch])} visit={props.mapVisit}
-      entries={entries} listingKey={listingKey} hostId={props.hostId} sessionId={data.sessionId} showHidden={showHidden} onBrowse={props.onNavigate} />
+      entries={entries} listingKey={listingKey} hostId={props.hostId} sessionId={data.sessionId} showHidden={showHidden} pane={props.pane} onBrowse={props.onNavigate} />
   </Suspense>;
   else content = <RemoteEntries {...props} cachedOnly={cachedOnly} revealReady={!loading && !cachedOnly} directoryPath={data.path} onSelection={setSelected} key={JSON.stringify([props.hostId, data.sessionId, connection?.epoch, props.path])} entries={entries} sessionId={data.sessionId} sessionEpoch={connection?.epoch ?? 0}
     scrollTop={remoteScrollCache.get(scrollKey) ?? props.scrollTop} onScrollTop={top => { remoteScrollCache.set(scrollKey, top, 1); props.onScrollTop?.(top); }} />;

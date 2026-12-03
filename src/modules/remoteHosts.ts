@@ -99,7 +99,7 @@ function connectShared(profile: RemoteProfile): Promise<string> {
     }
     publish(id, { status: "connected", epoch, ...result });
     void checkInterruptedOperations(id, result.sessionId, destination)
-      .catch(error => usePromptStore.getState().showPrompt({ title: `Interrupted transfer on ${destination}`, content: toMessage(error, "Could not check interrupted transfers."), confirmLabel: "OK", cancelLabel: null, queued: true }));
+      .catch(error => usePromptStore.getState().showPrompt({ title: `Interrupted operations on ${destination}`, content: toMessage(error, "Could not check interrupted transfers."), confirmLabel: "OK", cancelLabel: null, queued: true }));
     return result.path;
   }).catch(error => {
     reportRemoteDisconnect(id, epoch, toMessage(error, "Could not connect to this host."));
@@ -138,11 +138,16 @@ function persist(profiles: RemoteProfile[]) {
   useRemoteHosts.setState({ profiles });
 }
 
-export async function verifyRemote(profile: RemoteProfile) {
+// Aborting closes the probe connection, which interrupts a slow SSH handshake.
+export async function verifyRemote(profile: RemoteProfile, signal?: AbortSignal) {
   const probe = crypto.randomUUID();
+  const cancel = () => { void invoke("remote_disconnect", { profileId: probe }).catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
     await invoke("remote_connect", { profileId: probe, host: profile.destination, startPath: profile.startPath });
+    signal?.throwIfAborted();
   } finally {
+    signal?.removeEventListener("abort", cancel);
     await invoke("remote_disconnect", { profileId: probe });
   }
 }
@@ -165,4 +170,9 @@ export async function saveRemote(profile: RemoteProfile) {
 export async function removeRemoteProfile(id: string) {
   await disconnectRemote(id);
   persist(useRemoteHosts.getState().profiles.filter(profile => profile.id !== id));
+  // Drop any last connection error so tabs left on this host report it as removed.
+  useRemoteHosts.setState(current => {
+    const { [id]: _removed, ...connections } = current.connections;
+    return { connections };
+  });
 }

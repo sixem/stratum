@@ -146,7 +146,7 @@ export const useShellViewBindings = ({
     deleteEntries: fileManager.deleteEntries,
     duplicateEntries: fileManager.duplicateEntries,
     moveEntries: fileManager.moveEntries,
-    pasteEntries: fileManager.pasteEntries,
+    pasteEntries: interactionModel.handlePasteEntries,
     onContextMenu: interactionModel.openKeyboardContextMenu,
     onNewTab: navigationController.handleNewTab,
     onCloseTab: navigationController.handleCloseTab,

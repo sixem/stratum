@@ -2,6 +2,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QuickPreviewStrip } from "@/components/preview/QuickPreviewStrip";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 const items = Array.from({ length: 100 }, (_, i) => ({
@@ -10,13 +11,15 @@ const items = Array.from({ length: 100 }, (_, i) => ({
 const wait = () => new Promise(resolve => setTimeout(resolve, 30));
 function check(value: unknown, message: string): asserts value { if (!value) throw Error(message); }
 
+const noThumbnails = staticLookupSource(new Map<string, string>());
+
 async function run() {
   const root = createRoot(document.getElementById("root")!);
   let photos = items;
   let selected = items[0].path;
   const render = (open = true) => flushSync(() => root.render(open ? (
     <QuickPreviewStrip open items={photos} activeIndex={photos.findIndex(item => item.path === selected)}
-      entryMeta={new Map()} thumbnails={new Map()} thumbnailsEnabled={false} onRequestMeta={async () => []}
+      entryMeta={new Map()} thumbnails={noThumbnails} thumbnailsEnabled={false} onRequestMeta={async () => []}
       onRequestThumbs={() => {}} onSelect={path => { selected = path; }} onOpenContextMenu={() => {}} contextMenuOpen={false} />
   ) : null));
   const strip = () => document.querySelector<HTMLElement>(".quick-preview-strip")!;

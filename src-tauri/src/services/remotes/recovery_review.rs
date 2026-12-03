@@ -38,8 +38,9 @@ impl RecoveryJournal {
                 WHERE NOT EXISTS (SELECT 1 FROM reviewed_deletes r WHERE r.id=remote_deletes.id AND r.state=remote_deletes.state)
             UNION ALL SELECT id, 'move', host, original, host, stage, state FROM moves
                 WHERE NOT EXISTS (SELECT 1 FROM reviewed_moves r WHERE r.id=moves.id AND r.state=moves.state)
-            UNION ALL SELECT d.id, 'destination', d.host, COALESCE(s.original, m.original),
-                COALESCE(s.host, m.host), d.path, 'remaining' FROM destination_stages d
+            UNION ALL SELECT d.id, CASE d.kind WHEN 'upload' THEN 'upload' ELSE 'destination' END,
+                d.host, COALESCE(s.original, m.original), COALESCE(s.host, m.host), d.path,
+                CASE d.kind WHEN 'upload' THEN 'incomplete' ELSE 'remaining' END FROM destination_stages d
                 LEFT JOIN destination_sources s ON s.id=d.id LEFT JOIN moves m ON m.id=d.id
             ORDER BY 3, 4, 2, 1").map_err(|e| e.to_string())?;
         let active = active_moves()
@@ -56,7 +57,8 @@ impl RecoveryJournal {
                     | "staged"
                     | "destination_published"
                     | "deleting"
-                    | "published" => &[ReviewAction::Retry, ReviewAction::Acknowledge],
+                    | "published"
+                    | "incomplete" => &[ReviewAction::Retry, ReviewAction::Acknowledge],
                     _ => &[ReviewAction::Acknowledge],
                 };
                 Ok(RecoveryDetail {
@@ -101,7 +103,9 @@ impl RecoveryJournal {
     fn acknowledge(&self, kind: &str, id: &str, host: &str, state: &str) -> Result<(), String> {
         let _guard = ActiveMove::start(id)?;
         let db = self.open()?;
-        let changed = if kind == "destination" && state == "remaining" {
+        let changed = if (kind == "destination" && state == "remaining")
+            || (kind == "upload" && state == "incomplete")
+        {
             db.execute(
                 "DELETE FROM destination_stages WHERE id=?1 AND host=?2",
                 params![id, host],
@@ -351,6 +355,54 @@ mod tests {
         assert!(restored.partial_deletion_risk && restored.at_original);
         assert_eq!(restored.location, "/file");
         assert_eq!(restored.actions, [ReviewAction::Acknowledge]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_uploads_offer_cleanup_and_acknowledge_only_their_record() {
+        use crate::services::remotes::transfer::upload_journal::{upload_stage_path, UPLOAD_KIND};
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let id = format!("{:032x}", u128::from_le_bytes(random));
+        let root = std::env::temp_dir().join(format!("upload-review-{id}"));
+        let journal = RecoveryJournal::for_test(root.join("uploads.sqlite"));
+        let stage = upload_stage_path("/home/user", &id);
+        journal
+            .track_destination(
+                &DestinationStage {
+                    id: id.clone(),
+                    kind: UPLOAD_KIND.into(),
+                    host: "user@host".into(),
+                    folder: "/home/user".into(),
+                    path: stage.clone(),
+                    identity: None,
+                },
+                "",
+                "/data/video.mkv",
+            )
+            .unwrap();
+        let guard = ActiveMove::start(&id).unwrap();
+        assert!(
+            journal.details().unwrap().is_empty(),
+            "a running upload is hidden"
+        );
+        drop(guard);
+        let row = journal.details().unwrap().pop().unwrap();
+        assert_eq!(row.kind, "upload");
+        assert_eq!(row.state, "incomplete");
+        assert_eq!(row.location, stage);
+        assert_eq!(row.original.as_deref(), Some("/data/video.mkv"));
+        assert_eq!(
+            row.actions,
+            [ReviewAction::Retry, ReviewAction::Acknowledge]
+        );
+        assert!(journal
+            .acknowledge("upload", &id, "other@host", "incomplete")
+            .is_err());
+        journal
+            .acknowledge("upload", &id, "user@host", "incomplete")
+            .unwrap();
+        assert!(journal.destination_stages().unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

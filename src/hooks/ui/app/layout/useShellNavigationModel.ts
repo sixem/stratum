@@ -100,6 +100,7 @@ export const useShellNavigationModel = ({
       onSelect: navigationController.handleSelectTab,
       onClose: navigationController.handleCloseTab,
       onNew: navigationController.handleNewTab,
+      onReopenClosed: navigationController.handleReopenClosedTab,
       onNewPowerShell: () => {
         navigationController.stashActiveScroll();
         setBottomPaneActive(false);
@@ -149,6 +150,7 @@ export const useShellNavigationModel = ({
       driveInfo: fileManager.driveInfo,
       indexedSearchState: fileManager.indexedSearchStatus?.state,
       collapseOnBlur: settings.collapseDrivePickerOnBlur,
+      showDetails: settings.showDriveDetails,
       onSelect: navigationController.handleSelectDrive,
       onSelectNewTab: navigationController.handleOpenInNewTab,
     } : undefined,
@@ -171,6 +173,12 @@ export const useShellNavigationModel = ({
       recentJumps: tabSession.recentJumps,
       activePath: resolvedView.viewPath,
       dropTargetPath: fileDrop.dropTargetPath,
+      dropMenu: {
+        state: fileDrop.tabDropSubmenu,
+        dragPoint: fileDrop.dragPoint,
+        onHoverTargetChange: fileDrop.setDropTarget,
+        onRequestClose: fileDrop.clearDragState,
+      },
       sectionOrder: settings.sidebarSectionOrder,
       hiddenSections: settings.sidebarHiddenSections,
       onSelect: navigationController.handleSelectPlace,

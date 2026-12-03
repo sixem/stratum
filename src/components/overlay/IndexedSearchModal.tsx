@@ -20,6 +20,7 @@ import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton } from "@/components/primitives";
 import { FileFilterHint } from "@/components/primitives/FileFilterHint";
 import { useModalFocusTrap } from "@/hooks";
+import { useDragOutHandler } from "@/hooks/ui/inputs/useDragOutHandler";
 import { isPlainEscape, releaseInputFocusOnEscape } from "@/hooks/ui/inputs/inputFocus";
 import type { PreviewGallerySource, PreviewSourceBindings } from "@/hooks/ui/view/useQuickPreview";
 import type { ThumbnailRequestOptions } from "@/types";
@@ -47,6 +48,12 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
   const closeModal = useIndexedSearchUiStore((state) => state.closeModal);
   // Keep the query and result list mounted behind the gallery.
   const visible = open && !previewOpen;
+  const startDrag = useDragOutHandler({
+    beginFileActivity: menuActions.beginFileActivity,
+    viewParentPath: null,
+    // After a move, refresh the open folder; the results offer their own refresh once the index catches up.
+    onRefresh: menuActions.onShellCommand,
+  });
 
   const titleId = useId();
   const filterHintId = useId();
@@ -292,6 +299,7 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
             onPreviewPress={preview.onPress}
             onSelectResult={selectResult}
             onSelectResultForCopy={selectResultForCopy}
+            onStartDrag={startDrag}
             registerResultRow={registerResultRow}
             results={results}
             resultsError={resultsError}

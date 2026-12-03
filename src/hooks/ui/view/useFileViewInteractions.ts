@@ -131,6 +131,8 @@ export const useFileViewInteractions = ({
       if (loading || blockReveal) return false;
       const main = mainRef.current;
       if (!main) return false;
+      // The folder map runs its own type-ahead over the folders it shows.
+      if (main.querySelector(".folder-map")) return false;
       const hasMainFocus = Boolean(activeElement && main.contains(activeElement));
       const isRootFocus =
         !activeElement ||

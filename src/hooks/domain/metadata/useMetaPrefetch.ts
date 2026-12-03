@@ -1,6 +1,6 @@
 // Fill gaps in a metadata-sorted directory listing after the view has painted.
-import { useEffect, useRef } from "react";
-import type { EntryMeta, EntryMetaLookup, FileEntry } from "@/types";
+import { useEffect } from "react";
+import type { EntryMeta, EntryMetaSource, FileEntry } from "@/types";
 import { nextMetadataBatch } from "./metadataBatch";
 
 const PREFETCH_BATCH_SIZE = 120;
@@ -11,7 +11,8 @@ type MetaPrefetchOptions = {
   loading: boolean;
   resetKey: string;
   entries: FileEntry[];
-  entryMeta: EntryMetaLookup;
+  // Read on each tick without subscribing, so prefetching never causes a render.
+  entryMeta: EntryMetaSource;
   requestMeta: (paths: string[], options?: { defer?: boolean }) => Promise<EntryMeta[]>;
   deferUpdates?: boolean;
   flushMeta?: () => void;
@@ -27,18 +28,13 @@ export const useMetaPrefetch = ({
   deferUpdates = false,
   flushMeta,
 }: MetaPrefetchOptions) => {
-  const metaRef = useRef(entryMeta);
-  useEffect(() => {
-    metaRef.current = entryMeta;
-  }, [entryMeta]);
-
   useEffect(() => {
     if (!enabled || loading) return;
     let cancelled = false;
     let cursor = 0;
     let timer: number;
     const tick = async () => {
-      const batch = nextMetadataBatch(entries, cursor, metaRef.current, PREFETCH_BATCH_SIZE);
+      const batch = nextMetadataBatch(entries, cursor, entryMeta.getSnapshot(), PREFETCH_BATCH_SIZE);
       cursor = batch.cursor;
       if (batch.paths.length) await requestMeta(batch.paths, { defer: deferUpdates });
       if (cancelled) return;
@@ -55,5 +51,5 @@ export const useMetaPrefetch = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [deferUpdates, enabled, entries, flushMeta, loading, requestMeta, resetKey]);
+  }, [deferUpdates, enabled, entries, entryMeta, flushMeta, loading, requestMeta, resetKey]);
 };

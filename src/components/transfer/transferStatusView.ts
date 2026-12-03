@@ -226,7 +226,7 @@ export const buildTransferItemView = (
       : job.status === "failed"
         ? "Failed"
         : isPlanning
-          ? job.statusText ?? "Planning..."
+          ? job.statusText ?? "Planning…"
         : job.statusText
           ? hasByteProgress
             ? `${job.statusText} · ${formatBytes(job.currentBytes ?? 0)} / ${formatBytes(job.currentTotalBytes ?? null)}`
@@ -237,7 +237,7 @@ export const buildTransferItemView = (
             )}`
           : total > 0
             ? `${processed}/${total} items`
-            : "Working...";
+            : "Working…";
   const currentName = job.currentPath ? getPathName(job.currentPath) : "";
   const fileLabel = currentName
     ? isPlanning
@@ -253,7 +253,7 @@ export const buildTransferItemView = (
   const countLabel = isPlanning || isExecutionWarmup
     ? total > 0
       ? `${total.toLocaleString()} items`
-      : "Preparing..."
+      : "Preparing…"
     : isReadyToExecute
       ? total > 0
         ? `${total.toLocaleString()} items ready`

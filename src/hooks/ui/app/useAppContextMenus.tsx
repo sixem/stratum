@@ -20,6 +20,7 @@ import type {
   ContextMenuItem,
   EntryContextTarget,
   FileEntry,
+  FolderMapCommands,
   Place,
   PlaceContextTarget,
   ShellAvailability,
@@ -41,6 +42,8 @@ import { getKeyboardMenuRequest } from "../menus/keyboardContextMenu";
 import { beginSplitPicker, hasSplitTarget } from "@/modules/terminalSplit";
 import type { useTabSession } from "@/hooks/domain/session/useTabSession";
 import { useWindowsContextMenu } from "../menus/useWindowsContextMenu";
+import { showEntryRenamePrompt } from "../menus/showEntryRenamePrompt";
+import { getPathName } from "@/lib/paths";
 import { buildPlaceTargetMenuItems, isSidebarPlaceTarget } from "../menus/placeTargetMenuItems";
 import { resolveGalleryStartPath } from "../view/previewGallerySource";
 import type { useAppMenuState } from "./useAppMenuState";
@@ -184,6 +187,11 @@ export const useAppContextMenus = ({
   const menuPaneTransfers = useSettingsStore((state) => state.menuPaneTransfers);
   const menuSelectionActions = useSettingsStore((state) => state.menuSelectionActions);
   const menuOpenBackgroundTab = useSettingsStore((state) => state.menuOpenBackgroundTab);
+  const showHiddenItems = useSettingsStore((state) => state.showHiddenItems);
+  const hiddenItems = useMemo(() => ({
+    shown: showHiddenItems,
+    onToggle: () => useSettingsStore.getState().updateSettings({ showHiddenItems: !showHiddenItems }),
+  }), [showHiddenItems]);
   const hiddenMenuActions = useSettingsStore((state) => state.hiddenContextMenuActions);
   const keybinds = useSettingsStore((state) => state.keybinds);
   const canPaste = useClipboardStore((state) => Boolean(state.clipboard?.paths.length || state.remote?.entries.length));
@@ -301,6 +309,8 @@ export const useAppContextMenus = ({
       const target = event.target as Element | null;
       if (target?.closest(".sidebar")) return;
       if (isEditableElement(target)) return;
+      // Like Explorer, right-clicking empty space in a list or grid targets the folder, not the selection.
+      if (selected.size > 0 && target?.closest("[data-tab-content='list'], [data-tab-content='thumbs']")) onClearSelection();
       if (event.shiftKey && currentPath &&
           openWindowsMenu({ backgroundPath: currentPath }, eventPoint(event), true)) {
         event.preventDefault();
@@ -309,7 +319,7 @@ export const useAppContextMenus = ({
       }
       openSortMenu(event);
     },
-    [currentPath, openSortMenu, openWindowsMenu],
+    [currentPath, onClearSelection, openSortMenu, openWindowsMenu, selected],
   );
 
   const handleEntryContextMenuDown = useCallback(
@@ -339,6 +349,19 @@ export const useAppContextMenus = ({
     [galleryAction, menuUseWindowsForItems, onSelectionChange, openEntryMenu, openWindowsMenu, selected, viewParentPath],
   );
 
+  const folderMapCommands = useMemo<FolderMapCommands>(() => ({
+    openMenu: handlePlaceTargetContextMenu,
+    closeMenuOnPress: handlePlaceTargetContextMenuDown,
+    openMenuAt: (target, point, native) => {
+      if (native && !target.hostId && openWindowsMenu({ paths: [target.path] }, point)) return;
+      openContextMenuAt({ kind: "place-target", target, ...point, focusFirstItem: true });
+    },
+    renameFolder: (path, onRenamed) => showEntryRenamePrompt({ path, name: getPathName(path) }, async (from, name) => {
+      await onRenameFolder(from, name);
+      onRenamed?.();
+    }, "Rename folder"),
+  }), [handlePlaceTargetContextMenu, handlePlaceTargetContextMenuDown, onRenameFolder, openContextMenuAt, openWindowsMenu]);
+
   // Context menu content is derived from the current target + sort state.
   const layoutMenuItems = useLayoutMenuItems({
     currentPath,
@@ -352,6 +375,7 @@ export const useAppContextMenus = ({
     menuOpenPwsh,
     menuOpenWsl,
     onOpenShell,
+    hiddenItems,
   });
   const otherPane = useMemo(() => onOpenDirInMainPane
     ? { label: "Open in main pane", open: onOpenDirInMainPane }
@@ -492,5 +516,6 @@ export const useAppContextMenus = ({
     handleLayoutContextMenuDown,
     handleEntryContextMenu,
     handleEntryContextMenuDown,
+    folderMapCommands,
   };
 };

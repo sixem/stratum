@@ -21,7 +21,7 @@ pub use file_identity::EntryIdentity;
 pub(crate) use fs_delete::delete_entries;
 pub use fs_list::{
     get_home, get_places, list_dir, list_dir_with_parent, list_drive_info, list_drives,
-    list_folder_thumb_samples_batch, parent_dir, stat_entries,
+    list_folder_thumb_samples_batch, parent_dir, stat_dir_children, stat_entries,
 };
 pub use fs_trash::restore_recycle_items;
 pub(crate) use fs_trash::{capture_recycle_identities, trash_entries};
@@ -40,7 +40,7 @@ pub use transfer::plan_copy_entries;
 pub(crate) use transfer::transfer_entries;
 pub use transfer::types::TransferQueueSnapshot;
 pub use types::{
-    CopyAction, CopyOptions, DriveInfo, EntryMeta, FileEntry, FilePane,
+    CopyAction, CopyOptions, DirChildrenResult, DriveInfo, EntryMeta, FileEntry, FilePane,
     FolderThumbSampleBatchOptions, FolderThumbSampleBatchResult, FolderThumbSampleStatus,
     ListDirOptions, ListDirResult, ListDirWithParentResult, Place, SortDir, SortKey, SortState,
     TransferMode, TransferOptions,

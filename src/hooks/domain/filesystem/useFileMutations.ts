@@ -146,7 +146,8 @@ export const useFileMutations = ({
           }
         }
         if (failures.length > 0) {
-          const title = options?.failureTitle ?? "Rename completed with issues";
+          const title = options?.failureTitle
+            ?? (renamed.size > 0 ? "Rename completed with issues" : failures.length === 1 ? "Couldn't rename" : "Couldn't rename items");
           const samples = failures.slice(0, 4).map((failure) => {
             const label = tabLabel(failure.path);
             return `${label} -> ${failure.nextName}\n${failure.message}`;

@@ -1,10 +1,18 @@
-// SFTP v3 framing over an authenticated OpenSSH subsystem. One caller holds
-// the stream at a time. Remote strings and counts are bounded before allocating.
+// SFTP v3 framing over an authenticated OpenSSH subsystem. Requests share the
+// stream and replies are matched by id. Remote strings and counts are bounded
+// before allocating.
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
+use tokio::sync::{mpsc, oneshot};
 
 pub(super) const MAX_PACKET: usize = 512 * 1024;
 pub(super) const MAX_IN_FLIGHT: usize = 4;
+// Reads or writes a bulk transfer keeps outstanding: 32 x 64 KB matches
+// OpenSSH's default 2 MB channel window.
+pub(super) const PIPELINE: usize = 32;
 // SSH File Transfer Protocol v3 (draft-ietf-secsh-filexfer-02).
 // Requests are limited to the operations used by browsing and file transfers.
 #[repr(u8)]
@@ -101,11 +109,10 @@ impl<'a> Fields<'a> {
         } else {
             None
         };
-        let modified = if flags & 8 != 0 {
-            self.number()?;
-            Some(u64::from(self.number()?) * 1000)
+        let (accessed, modified) = if flags & 8 != 0 {
+            (Some(self.number()?), Some(u64::from(self.number()?) * 1000))
         } else {
-            None
+            (None, None)
         };
         if flags & 0x80000000 != 0 {
             let count = self.number()?;
@@ -117,6 +124,7 @@ impl<'a> Fields<'a> {
         Ok(Attrs {
             mode,
             size,
+            accessed,
             modified,
         })
     }
@@ -124,6 +132,7 @@ impl<'a> Fields<'a> {
 pub(super) struct Attrs {
     pub mode: Option<u32>,
     pub size: Option<u64>,
+    pub accessed: Option<u32>,
     pub modified: Option<u64>,
 }
 impl Attrs {
@@ -132,55 +141,202 @@ impl Attrs {
     }
 }
 
-pub(super) struct Wire {
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-    seq: u32,
-    initialized: bool,
-    #[cfg(test)]
-    pub(super) request_counts: [usize; 256],
-    #[cfg(test)]
-    pub(super) write_windows: [usize; MAX_IN_FLIGHT + 1],
+// Replies are matched to requests by id on a reader task, so callers never hold
+// the stream across a round trip. A writer task sends whole packets, so a cancelled
+// caller can no longer leave half a frame on the stream.
+type Waiter = oneshot::Sender<Result<Vec<u8>>>;
+
+#[derive(Default)]
+struct Pending {
+    waiters: HashMap<u32, Waiter>,
+    version: Option<Waiter>,
+    failure: Option<String>,
 }
-impl Wire {
-    pub fn new(input: ChildStdin, output: ChildStdout) -> Self {
-        Self {
-            input,
-            output: BufReader::new(output),
-            seq: 0,
-            initialized: false,
-            #[cfg(test)]
-            request_counts: [0; 256],
-            #[cfg(test)]
-            write_windows: [0; MAX_IN_FLIGHT + 1],
+
+struct Shared {
+    packets: mpsc::Sender<Vec<u8>>,
+    seq: AtomicU32,
+    pending: Mutex<Pending>,
+    #[cfg(test)]
+    request_counts: Mutex<[usize; 256]>,
+}
+
+impl Shared {
+    fn fail(&self, message: &str) {
+        let mut pending = self.pending.lock().unwrap();
+        pending.failure.get_or_insert_with(|| message.to_owned());
+        let mut waiters: Vec<_> = pending.waiters.drain().map(|(_, waiter)| waiter).collect();
+        waiters.extend(pending.version.take());
+        drop(pending);
+        for waiter in waiters {
+            let _ = waiter.send(Err(Error::Transport(message.to_owned())));
         }
     }
-    async fn send(&mut self, kind: u8, number: u32, payload: &[u8]) -> Result<()> {
+    fn closed() -> Error {
+        Error::Transport("The SSH connection closed.".into())
+    }
+    async fn send(&self, kind: u8, number: u32, payload: &[u8]) -> Result<()> {
         #[cfg(test)]
         {
-            self.request_counts[kind as usize] += 1;
+            self.request_counts.lock().unwrap()[kind as usize] += 1;
         }
         let mut packet = Vec::with_capacity(9 + payload.len());
         packet.extend_from_slice(&((5 + payload.len()) as u32).to_be_bytes());
         packet.push(kind);
         packet.extend_from_slice(&number.to_be_bytes());
         packet.extend_from_slice(payload);
-        self.input.write_all(&packet).await?;
-        Ok(())
+        self.packets.send(packet).await.map_err(|_| Self::closed())
     }
-    async fn receive(&mut self) -> Result<Vec<u8>> {
-        let size = self.output.read_u32().await? as usize;
-        if !(5..=MAX_PACKET).contains(&size) {
-            return Err(invalid());
+}
+
+async fn receive(output: &mut BufReader<ChildStdout>) -> Result<Vec<u8>> {
+    let size = output.read_u32().await? as usize;
+    if !(5..=MAX_PACKET).contains(&size) {
+        return Err(invalid());
+    }
+    let mut reply = vec![0; size];
+    output.read_exact(&mut reply).await?;
+    Ok(reply)
+}
+
+async fn write_packets(
+    shared: Weak<Shared>,
+    mut input: ChildStdin,
+    mut packets: mpsc::Receiver<Vec<u8>>,
+) {
+    while let Some(packet) = packets.recv().await {
+        if input.write_all(&packet).await.is_err() {
+            if let Some(shared) = shared.upgrade() {
+                shared.fail(Shared::closed().message());
+            }
+            return;
         }
-        let mut reply = vec![0; size];
-        self.output.read_exact(&mut reply).await?;
-        Ok(reply)
+    }
+}
+
+async fn read_replies(shared: Weak<Shared>, mut output: BufReader<ChildStdout>) {
+    loop {
+        let reply = receive(&mut output).await;
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => return shared.fail(error.message()),
+        };
+        let waiter = {
+            let mut pending = shared.pending.lock().unwrap();
+            if reply[0] == Reply::Version as u8 {
+                pending.version.take()
+            } else {
+                let number = u32::from_be_bytes(reply[1..5].try_into().unwrap());
+                pending.waiters.remove(&number)
+            }
+        };
+        match waiter {
+            // The caller may have been cancelled; its reply is simply discarded.
+            Some(waiter) => drop(waiter.send(Ok(reply))),
+            None => return shared.fail(invalid().message()),
+        }
+    }
+}
+
+// A reply that has been requested but not yet awaited.
+pub(super) struct Call {
+    reply: oneshot::Receiver<Result<Vec<u8>>>,
+    expected: Reply,
+}
+
+impl Call {
+    pub async fn finish(self) -> Result<Vec<u8>> {
+        let reply = self.reply.await.map_err(|_| Shared::closed())??;
+        decode(reply, self.expected)
+    }
+}
+
+// A lock-free handle for pipelined requests on the same SFTP stream.
+#[derive(Clone)]
+pub(super) struct Pipe(Arc<Shared>);
+
+impl Pipe {
+    pub async fn start(&self, kind: Request, payload: &[u8], expected: Reply) -> Result<Call> {
+        let (sender, reply) = oneshot::channel();
+        let number = self.0.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        {
+            let mut pending = self.0.pending.lock().unwrap();
+            if let Some(failure) = &pending.failure {
+                return Err(Error::Transport(failure.clone()));
+            }
+            if pending.waiters.insert(number, sender).is_some() {
+                return Err(Error::Transport("Too many SFTP requests are pending.".into()));
+            }
+        }
+        // Remove the waiter if the packet never reaches the writer.
+        struct Unsent<'a>(&'a Shared, u32, bool);
+        impl Drop for Unsent<'_> {
+            fn drop(&mut self) {
+                if !self.2 {
+                    self.0.pending.lock().unwrap().waiters.remove(&self.1);
+                }
+            }
+        }
+        let mut unsent = Unsent(&self.0, number, false);
+        self.0.send(kind as u8, number, payload).await?;
+        unsent.2 = true;
+        Ok(Call { reply, expected })
+    }
+    pub async fn request(&self, kind: Request, payload: &[u8], expected: Reply) -> Result<Vec<u8>> {
+        self.start(kind, payload, expected).await?.finish().await
+    }
+    #[cfg(test)]
+    pub fn request_counts(&self) -> [usize; 256] {
+        *self.0.request_counts.lock().unwrap()
+    }
+}
+
+pub(super) struct Wire {
+    pipe: Pipe,
+    initialized: bool,
+}
+impl Wire {
+    pub fn new(input: ChildStdin, output: ChildStdout) -> Self {
+        let (packets, queue) = mpsc::channel(64);
+        let shared = Arc::new(Shared {
+            packets,
+            seq: AtomicU32::new(0),
+            pending: Mutex::default(),
+            #[cfg(test)]
+            request_counts: Mutex::new([0; 256]),
+        });
+        tauri::async_runtime::spawn(write_packets(Arc::downgrade(&shared), input, queue));
+        tauri::async_runtime::spawn(read_replies(
+            Arc::downgrade(&shared),
+            BufReader::new(output),
+        ));
+        Self {
+            pipe: Pipe(shared),
+            initialized: false,
+        }
+    }
+    pub fn pipe(&self) -> &Pipe {
+        &self.pipe
+    }
+    #[cfg(test)]
+    pub fn request_counts(&self) -> [usize; 256] {
+        self.pipe.request_counts()
     }
     pub async fn init(&mut self) -> Result<()> {
         if !self.initialized {
-            self.send(Request::Init as u8, 3, &[]).await?;
-            let response = self.receive().await?;
+            let (sender, version) = oneshot::channel();
+            {
+                let mut pending = self.pipe.0.pending.lock().unwrap();
+                if let Some(failure) = &pending.failure {
+                    return Err(Error::Transport(failure.clone()));
+                }
+                pending.version = Some(sender);
+            }
+            self.pipe.0.send(Request::Init as u8, 3, &[]).await?;
+            let response = version.await.map_err(|_| Shared::closed())??;
             if response[..5] != [Reply::Version as u8, 0, 0, 0, 3] {
                 return Err(Error::Transport(
                     "This server did not negotiate SFTP v3.".into(),
@@ -196,17 +352,10 @@ impl Wire {
         payload: &[u8],
         expected: Reply,
     ) -> Result<Vec<u8>> {
-        self.seq = self.seq.wrapping_add(1);
-        self.send(kind as u8, self.seq, payload).await?;
-        let reply = self.receive().await?;
-        if reply[1..5] != self.seq.to_be_bytes() {
-            return Err(invalid());
-        }
-        Self::decode(reply, expected)
+        self.pipe.request(kind, payload, expected).await
     }
 
-    // Read and write windows hold the wire only until all their replies arrive.
-    // Drain ordinary request errors too, so the next caller sees its own frame.
+    // Send a small batch together and return every reply in request order.
     pub async fn window(
         &mut self,
         requests: &[(Request, Vec<u8>)],
@@ -215,59 +364,21 @@ impl Wire {
         if requests.len() > MAX_IN_FLIGHT {
             return Err(Error::Request("SFTP window is too large.".into()));
         }
-        let first = self.seq.wrapping_add(1);
+        let mut calls = Vec::with_capacity(requests.len());
         for (kind, payload) in requests {
-            self.seq = self.seq.wrapping_add(1);
-            self.send(*kind as u8, self.seq, payload).await?;
+            calls.push(self.pipe.start(*kind, payload, expected).await?);
         }
-        #[cfg(test)]
-        if matches!(requests.first(), Some((Request::Write, _))) {
-            self.write_windows[requests.len()] += 1;
-        }
-        let mut replies: Vec<Option<Result<Vec<u8>>>> = (0..requests.len()).map(|_| None).collect();
-        for _ in requests {
-            let reply = self.receive().await?;
-            let index =
-                u32::from_be_bytes(reply[1..5].try_into().unwrap()).wrapping_sub(first) as usize;
-            let slot = replies.get_mut(index).ok_or_else(invalid)?;
-            if slot.is_some() {
-                return Err(invalid());
-            }
-            let result = Self::decode(reply, expected);
+        let mut replies = Vec::with_capacity(calls.len());
+        for call in calls {
+            let result = call.finish().await;
             if let Err(error @ Error::Transport(_)) = result {
                 return Err(error);
             }
-            *slot = Some(result);
+            replies.push(result);
         }
-        replies
-            .into_iter()
-            .map(|slot| slot.ok_or_else(invalid)?)
-            .collect()
+        replies.into_iter().collect()
     }
 
-    fn decode(mut reply: Vec<u8>, expected: Reply) -> Result<Vec<u8>> {
-        let ty = reply[0];
-        if ty == Reply::Status as u8 {
-            let mut fields = Fields(&reply[5..]);
-            return match fields.number()? {
-                0 if expected == Reply::Status => Ok(vec![]),
-                1 => Err(Error::Eof),
-                2 => Err(Error::NotFound),
-                3 => Err(Error::Request(
-                    "Permission denied by the remote server.".into(),
-                )),
-                6 | 7 => Err(Error::Transport("The remote connection was lost.".into())),
-                _ => Err(Error::Request(
-                    "The SFTP server could not complete this request.".into(),
-                )),
-            };
-        }
-        if ty != expected as u8 {
-            return Err(invalid());
-        }
-        reply.drain(..5);
-        Ok(reply)
-    }
     pub async fn path_request(
         &mut self,
         kind: Request,
@@ -283,4 +394,28 @@ impl Wire {
             .await?;
         Ok(())
     }
+}
+
+fn decode(mut reply: Vec<u8>, expected: Reply) -> Result<Vec<u8>> {
+    let ty = reply[0];
+    if ty == Reply::Status as u8 {
+        let mut fields = Fields(&reply[5..]);
+        return match fields.number()? {
+            0 if expected == Reply::Status => Ok(vec![]),
+            1 => Err(Error::Eof),
+            2 => Err(Error::NotFound),
+            3 => Err(Error::Request(
+                "Permission denied by the remote server.".into(),
+            )),
+            6 | 7 => Err(Error::Transport("The remote connection was lost.".into())),
+            _ => Err(Error::Request(
+                "The SFTP server could not complete this request.".into(),
+            )),
+        };
+    }
+    if ty != expected as u8 {
+        return Err(invalid());
+    }
+    reply.drain(..5);
+    Ok(reply)
 }

@@ -10,8 +10,8 @@ import { RemoteFolderView } from "./RemoteFolderView";
 
 export function RemoteTabPane({ pane, tab, preview, onPreviewRelease }: { pane: LinkedPane; tab: RemoteTab; preview: PanePreviewBindings; onPreviewRelease?: (path: string) => boolean }) {
   const { id, remote, remoteHistory } = tab;
-  const visit = useCallback((path: string) => updateRemoteTab(pane, id, current =>
-    navigateRemoteTab(current, { path })), [pane, id]);
+  const visit = useCallback((path: string, intent?: "listing") => updateRemoteTab(pane, id, current =>
+    navigateRemoteTab(current, { path, intent })), [pane, id]);
   // Persist once scrolling settles. Switching tabs flushes the last offset, while
   // navigation in the same tab keeps the new folder's offset independent.
   const scroll = useMemo(() => {

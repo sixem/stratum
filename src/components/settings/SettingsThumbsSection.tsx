@@ -104,6 +104,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       <SettingsItem item={THUMBS_SETTINGS_ITEMS.enable}>
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.enable.label}
             type="checkbox"
             checked={thumbnailsEnabled}
             onChange={(event) =>
@@ -169,6 +170,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       >
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.folderPreviews.label}
             type="checkbox"
             checked={thumbnailFolders}
             disabled={isThumbsDisabled}
@@ -185,6 +187,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       >
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.videoPreviews.label}
             type="checkbox"
             checked={thumbnailVideos}
             disabled={isThumbsDisabled}
@@ -201,6 +204,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       >
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.svgPreviews.label}
             type="checkbox"
             checked={thumbnailSvgs}
             disabled={isThumbsDisabled}
@@ -214,6 +218,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       <SettingsItem item={THUMBS_SETTINGS_ITEMS.appIcons}>
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.appIcons.label}
             type="checkbox"
             checked={thumbnailAppIcons}
             onChange={(event) =>

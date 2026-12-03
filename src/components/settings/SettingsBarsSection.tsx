@@ -37,11 +37,11 @@ const TAB_SETTINGS_ITEMS = {
   },
   tabDropSubfolders: {
     label: "Tab drop subfolders",
-    description: "When dragging onto a tab, reveal its direct subfolders as extra drop targets.",
+    description: "When dragging onto a tab or a sidebar folder, reveal its direct subfolders as extra drop targets.",
   },
   tabDropParentFolder: {
     label: "Tab drop parent folder",
-    description: "Show the parent folder at the top of the tab drop menu.",
+    description: "Show the parent folder at the top of the drop menu for tabs and sidebar folders.",
   },
 } satisfies Record<string, SettingsItemText>;
 
@@ -79,6 +79,12 @@ const TOPBAR_SETTINGS_OPTIONS = [
     label: "Collapse drive picker on focus loss",
     description: "Close the expanded drive list when you click or move focus outside it.",
     keywords: "drives topbar unfocus",
+  },
+  {
+    key: "showDriveDetails",
+    label: "Drive names and usage",
+    description: "Show each drive's name and a faint fill for how full it is in the expanded drive list.",
+    keywords: "drives topbar volume label storage",
   },
   {
     key: "showTopbarFolderChevrons",
@@ -119,6 +125,7 @@ export const SettingsBarsSection = ({
       showRecycleBinButton: state.showRecycleBinButton,
       showDriveToggle: state.showDriveToggle,
       collapseDrivePickerOnBlur: state.collapseDrivePickerOnBlur,
+      showDriveDetails: state.showDriveDetails,
       showTopbarFolderChevrons: state.showTopbarFolderChevrons,
       fullWidthBreadcrumbs: state.fullWidthBreadcrumbs,
       showWorkProgressFill: state.showWorkProgressFill,

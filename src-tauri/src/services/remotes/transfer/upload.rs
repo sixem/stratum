@@ -3,11 +3,12 @@
 use super::super::{
     browse::check_path,
     file::{CHUNK, WINDOW_BYTES},
-    wire::{put_string, Fields, Reply, Request},
+    wire::{put_string, Call, Fields, Reply, Request, PIPELINE},
     Remotes, Session,
 };
 use super::permissions::MoveMode;
-use std::{fs, path::Path, sync::Arc};
+use super::upload_journal::{stage_id, upload_stage_path, UploadTrack};
+use std::{collections::VecDeque, fs, path::Path, sync::Arc};
 use tokio::io::AsyncReadExt;
 
 pub(super) struct UploadStage {
@@ -15,6 +16,9 @@ pub(super) struct UploadStage {
     path: String,
     handle: Option<Vec<u8>>,
     mode: Option<MoveMode>,
+    // Writes sent on the session's pipe whose status has not been checked yet.
+    writes: VecDeque<Call>,
+    track: Option<UploadTrack>,
 }
 
 impl UploadStage {
@@ -22,15 +26,12 @@ impl UploadStage {
         session: Arc<Session>,
         folder: &str,
         mode: Option<MoveMode>,
+        origin: (&str, &str),
     ) -> Result<Self, String> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|_| "Could not create a temporary upload name.")?;
-        let path = format!(
-            "{}/.stratum-upload-{:032x}.part",
-            folder.trim_end_matches('/'),
-            u128::from_le_bytes(random)
-        );
+        let id = stage_id()?;
+        let path = upload_stage_path(folder, &id);
         check_path(&path, false).map_err(|error| error.message().to_owned())?;
+        let track = UploadTrack::start(&session, folder, &path, &id, origin)?;
         let handle = {
             let mut wire = session.wire.lock().await;
             session
@@ -51,36 +52,74 @@ impl UploadStage {
                     60,
                 )
                 .await
-                .map_err(|error| format!("{error} Check {path} for an incomplete upload."))?
+        };
+        let handle = match handle {
+            Ok(handle) => handle,
+            Err(error) => {
+                // A refused open created nothing. After a dropped connection the
+                // record stays, and the next connection removes any leftover.
+                if !*session.stop.borrow() {
+                    UploadTrack::finish(track);
+                }
+                return Err(error);
+            }
         };
         Ok(Self {
             session,
             path,
             handle: Some(handle),
             mode,
+            writes: VecDeque::with_capacity(PIPELINE),
+            track,
         })
     }
 
-    pub(super) async fn write(&self, offset: u64, bytes: &[u8]) -> Result<(), String> {
-        let handle = self.handle.as_ref().ok_or("The upload is closed.")?;
-        let mut wire = self.session.wire.lock().await;
-        self.session
+    // Queue the bytes as WRITE requests, waiting only for the oldest replies once
+    // PIPELINE writes are outstanding. `flush` checks the rest.
+    pub(super) async fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<(), String> {
+        let Self {
+            session,
+            handle,
+            writes,
+            ..
+        } = self;
+        let handle = handle.as_deref().ok_or("The upload is closed.")?;
+        session
             .complete(
                 async {
-                    let requests = bytes
-                        .chunks(CHUNK)
-                        .enumerate()
-                        .map(|(index, chunk)| {
-                            let mut payload = Vec::with_capacity(handle.len() + chunk.len() + 16);
-                            put_string(&mut payload, handle);
-                            payload.extend_from_slice(
-                                &(offset + (index * CHUNK) as u64).to_be_bytes(),
-                            );
-                            put_string(&mut payload, chunk);
-                            (Request::Write, payload)
-                        })
-                        .collect::<Vec<_>>();
-                    wire.window(&requests, Reply::Status).await?;
+                    for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+                        if writes.len() >= PIPELINE {
+                            if let Some(write) = writes.pop_front() {
+                                write.finish().await?;
+                            }
+                        }
+                        let mut payload = Vec::with_capacity(handle.len() + chunk.len() + 16);
+                        put_string(&mut payload, handle);
+                        payload.extend_from_slice(&(offset + (index * CHUNK) as u64).to_be_bytes());
+                        put_string(&mut payload, chunk);
+                        let write = session
+                            .pipe
+                            .start(Request::Write, &payload, Reply::Status)
+                            .await?;
+                        writes.push_back(write);
+                    }
+                    Ok(())
+                },
+                60,
+            )
+            .await
+    }
+
+    pub(super) async fn flush(&mut self) -> Result<(), String> {
+        let Self {
+            session, writes, ..
+        } = self;
+        session
+            .complete(
+                async {
+                    while let Some(write) = writes.pop_front() {
+                        write.finish().await?;
+                    }
                     Ok(())
                 },
                 60,
@@ -89,6 +128,8 @@ impl UploadStage {
     }
 
     async fn close(&mut self) -> Result<(), String> {
+        // Unchecked writes only matter to a published upload, which flushes first.
+        self.writes.clear();
         if let Some(handle) = self.handle.take() {
             let mut wire = self.session.wire.lock().await;
             self.session.complete(wire.close(&handle), 60).await?;
@@ -109,10 +150,17 @@ impl UploadStage {
                 },
                 60,
             )
-            .await
+            .await?;
+        UploadTrack::finish(self.track.take());
+        Ok(())
     }
 
-    pub(super) async fn publish(&mut self, target: &str) -> Result<(), String> {
+    pub(super) async fn publish(
+        &mut self,
+        target: &str,
+        modified: Option<u64>,
+    ) -> Result<(), String> {
+        self.flush().await?;
         if let Some(mode) = self.mode {
             let handle = self.handle.as_deref().ok_or("The upload is closed.")?;
             let mut wire = self.session.wire.lock().await;
@@ -120,6 +168,19 @@ impl UploadStage {
                 .complete(mode.apply(&mut wire, handle), 60)
                 .await
                 .map_err(|err| format!("Cannot preserve permissions for {target}: {err}"))?;
+        }
+        if let Some(modified) = modified {
+            let handle = self.handle.as_deref().ok_or("The upload is closed.")?;
+            let mut wire = self.session.wire.lock().await;
+            self.session
+                .complete(
+                    super::timestamps::preserve(&mut wire, handle, false, modified),
+                    60,
+                )
+                .await
+                .map_err(|err| {
+                    format!("Cannot preserve the modification time for {target}: {err}")
+                })?;
         }
         self.close().await?;
         let mut wire = self.session.wire.lock().await;
@@ -135,7 +196,9 @@ impl UploadStage {
                 },
                 60,
             )
-            .await
+            .await?;
+        UploadTrack::finish(self.track.take());
+        Ok(())
     }
 }
 
@@ -213,7 +276,8 @@ pub(super) async fn upload_open_file(
         .modified()
         .map_err(|error| format!("Could not check the source file: {error}"))?;
     let session = remotes.current(profile, Some(session_id))?;
-    let mut stage = UploadStage::create(session, folder, None).await?;
+    let origin = source.to_string_lossy();
+    let mut stage = UploadStage::create(session, folder, None, ("", &origin)).await?;
     let result: Result<(), String> = async {
         let mut file = tokio::fs::File::from_std(file);
         let size = initial.len();
@@ -238,25 +302,22 @@ pub(super) async fn upload_open_file(
             done += count as u64;
             progress(done, size);
         }
+        stage.flush().await?;
         let final_metadata = file.metadata().await.map_err(|error| error.to_string())?;
         if final_metadata.len() != size || final_metadata.modified().ok() != Some(modified) {
             return Err("The source file changed while uploading.".into());
         }
         checkpoint()?;
-        stage.publish(&target).await.map_err(|error| {
+        stage.publish(&target, None).await.map_err(|error| {
             format!("Could not publish the upload. The destination may already exist: {error}")
         })?;
         Ok(())
     }
     .await;
     if let Err(error) = result {
-        return match stage.remove().await {
-            Ok(()) => Err(error),
-            Err(_) => Err(format!(
-                "{error} Check {target} and {} for the upload's outcome.",
-                stage.path,
-            )),
-        };
+        // A stage that could not be removed stays journalled for Work and reconnect.
+        let _ = stage.remove().await;
+        return Err(error);
     }
     Ok(target)
 }

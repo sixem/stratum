@@ -1,19 +1,13 @@
 // Preview section container for App.tsx.
-// Keeps quick-preview state, refs, and derived preview metadata together.
+// Keeps quick-preview state and refs together. The previewed entry's metadata
+// is read inside the preview overlay, so metadata loading does not re-render
+// the app shell.
 import { useRef } from "react";
-import type { EntryMetaLookup } from "@/types";
 import { useQuickPreview } from "@/hooks/ui/view/useQuickPreview";
 
-type QuickPreviewOptions = Parameters<typeof useQuickPreview>[0];
+type UseAppPreviewSectionOptions = Parameters<typeof useQuickPreview>[0];
 
-type UseAppPreviewSectionOptions = QuickPreviewOptions & {
-  entryMeta: EntryMetaLookup;
-};
-
-export const useAppPreviewSection = ({
-  entryMeta,
-  ...quickPreviewOptions
-}: UseAppPreviewSectionOptions) => {
+export const useAppPreviewSection = (quickPreviewOptions: UseAppPreviewSectionOptions) => {
   const previewOpenRef = useRef(false);
   const {
     previewOpen,
@@ -30,10 +24,6 @@ export const useAppPreviewSection = ({
 
   previewOpenRef.current = previewOpen;
 
-  const previewMeta = previewPath
-    ? entryMeta.get(previewPath) ?? previewGallery?.entryByPath.get(previewPath) ?? null
-    : null;
-
   return {
     previewOpenRef,
     previewOpen,
@@ -42,7 +32,6 @@ export const useAppPreviewSection = ({
     mainPreview,
     bottomPreview,
     indexedPreview,
-    previewMeta,
     openPreview,
     selectPreview,
     closePreview,

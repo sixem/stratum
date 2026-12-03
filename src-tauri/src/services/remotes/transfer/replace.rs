@@ -1,5 +1,6 @@
 // Replacements preserve the old item as a sibling backup. A failed publish
 // attempts to restore it, without ever replacing a concurrently created item.
+use super::upload_journal::{replace_stage_path, stage_id, UploadTrack};
 use super::{
     destination, download_entry, remote_destination,
     tree::{remote_mkdir, remote_remove, remote_rename},
@@ -96,15 +97,18 @@ pub(crate) async fn upload(
         .map(|metadata| metadata.is_file())
         .unwrap_or(false);
     let session = remotes.current(profile, Some(session_id))?;
-    let stage = format!(
-        "{}/{}",
-        folder.trim_end_matches('/'),
-        random_name("replace")?
-    );
+    let id = stage_id()?;
+    let stage = replace_stage_path(folder, &id);
     super::super::browse::check_path(&stage, false).map_err(|error| error.message().to_owned())?;
-    remote_mkdir(&session, &stage)
-        .await
-        .map_err(|error| format!("{error} Check {stage} for an incomplete upload."))?;
+    let origin = source.to_string_lossy();
+    let track = UploadTrack::start(&session, folder, &stage, &id, ("", &origin))?;
+    if let Err(error) = remote_mkdir(&session, &stage).await {
+        if !*session.stop.borrow() {
+            UploadTrack::finish(track);
+        }
+        return Err(error);
+    }
+    // From here an unremoved stage stays journalled for Work and reconnect.
     let (prepared, kind) = match upload_entry(
         remotes, profile, session_id, source, &stage, checkpoint, progress,
     )
@@ -112,10 +116,10 @@ pub(crate) async fn upload(
     {
         Ok(path) => path,
         Err(error) => {
-            return match remote_remove(&session, &stage, true).await {
-                Ok(()) => Err(error),
-                Err(_) => Err(format!("{error} Check {stage} for an incomplete upload.")),
-            };
+            if remote_remove(&session, &stage, true).await.is_ok() {
+                UploadTrack::finish(track);
+            }
+            return Err(error);
         }
     };
     let result: Result<TransferResult, String> = async {
@@ -133,12 +137,10 @@ pub(crate) async fn upload(
         Ok(TransferResult { completion: super::ItemCompletion::Confirmed(kind), path: target.clone(), backup: saved.then_some(backup), warning: None, local_path: None })
     }.await;
     match result {
-        Ok(mut output) => {
-            // Only remove the empty stage; never recursively delete unknown names.
-            if let Err(error) = remote_remove(&session, &stage, true).await {
-                output.warning = Some(format!(
-                    "The copy completed, but {stage} could not be removed: {error}"
-                ));
+        Ok(output) => {
+            // Only remove the empty stage here. A leftover is removed on reconnect.
+            if remote_remove(&session, &stage, true).await.is_ok() {
+                UploadTrack::finish(track);
             }
             Ok(output)
         }
@@ -149,12 +151,9 @@ pub(crate) async fn upload(
                 && remote_remove(&session, &prepared, false).await.is_ok()
                 && remote_remove(&session, &stage, true).await.is_ok()
             {
-                Err(error)
-            } else {
-                Err(format!(
-                    "{error} Check {stage} and {target} for the upload's outcome."
-                ))
+                UploadTrack::finish(track);
             }
+            Err(error)
         }
     }
 }

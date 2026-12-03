@@ -61,6 +61,11 @@
       0 0 0 calc(var(--surface-border-width) + 1px) rgba(var(--accent-rgb), 0.28);
   }
 
+  .rename-input[aria-invalid="true"],
+  .rename-input[aria-invalid="true"]:focus {
+    box-shadow: 0 0 0 calc(var(--surface-border-width) + 1px) var(--danger, #e5534b);
+  }
+
   .rename-input::selection {
     background: #fff;
     color: #000;
@@ -91,5 +96,20 @@
   border: 1px solid rgba(var(--accent-rgb), 0.9);
   background: rgba(var(--accent-rgb), 0.18);
   border-radius: 0;
+  pointer-events: none;
+}
+
+// Shown under an inline rename field when the name is rejected.
+.rename-error {
+  position: fixed;
+  z-index: 1000;
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--danger, #e5534b);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   pointer-events: none;
 }

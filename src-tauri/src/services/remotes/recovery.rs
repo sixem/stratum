@@ -681,6 +681,19 @@ pub(super) async fn check_interrupted(
         let Ok(_active) = ActiveMove::start(&stage.id) else {
             continue;
         };
+        if stage.kind == super::transfer::upload_journal::UPLOAD_KIND {
+            if stage.host == session.host {
+                match remove_upload_stage(remotes, journal, &stage, profile_id, session_id).await {
+                    Ok(true) => restored.push(stage.path),
+                    Ok(false) => {}
+                    Err(error) => warnings.push(format!(
+                        "Could not remove the incomplete upload {} on {}: {error}",
+                        stage.path, stage.host
+                    )),
+                }
+            }
+            continue;
+        }
         let exists = if stage.kind == "local" {
             !matches!(fs::symlink_metadata(&stage.path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
         } else if stage.host == session.host {
@@ -710,6 +723,32 @@ pub(super) async fn check_interrupted(
         warnings,
         delete_notice_ids,
     })
+}
+
+// Upload stages carry a random name that nothing else creates, so a leftover is
+// removed outright. Returns whether anything was removed.
+async fn remove_upload_stage(
+    remotes: &Remotes,
+    journal: &RecoveryJournal,
+    stage: &DestinationStage,
+    profile_id: &str,
+    session_id: u32,
+) -> Result<bool, String> {
+    use super::transfer::upload_journal::{replace_stage_path, upload_stage_path};
+    let valid = stage.id.len() == 32
+        && stage.id.bytes().all(|b| b.is_ascii_hexdigit())
+        && (stage.path == upload_stage_path(&stage.folder, &stage.id)
+            || stage.path == replace_stage_path(&stage.folder, &stage.id));
+    if !valid {
+        return Err("The recovery record is invalid, so the item was kept.".into());
+    }
+    if !remotes.exists(profile_id, session_id, &stage.path).await? {
+        journal.clear_destination(&stage.id)?;
+        return Ok(false);
+    }
+    super::operations::purge_staged(remotes, profile_id, session_id, &stage.path).await?;
+    journal.clear_destination(&stage.id)?;
+    Ok(true)
 }
 
 #[tauri::command]

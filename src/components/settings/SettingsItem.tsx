@@ -80,6 +80,8 @@ export const SettingsToggleItem = ({ item, checked, onChange }: SettingsToggleIt
         <input
           type="checkbox"
           id={id}
+          // The visible label sits outside this wrapping label, so name the switch directly.
+          aria-label={item.label}
           aria-describedby={descriptionId}
           checked={checked}
           onChange={(event) => onChange(event.currentTarget.checked)}

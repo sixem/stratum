@@ -3,6 +3,7 @@ name = "stratum"
 version = "0.2.4"
 description = "Stratum File Manager"
 authors = ["emy"]
+license = "GPL-3.0-or-later"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

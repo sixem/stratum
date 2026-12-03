@@ -6,9 +6,10 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from "react";
 import { FILE_TOOLTIP_DELAY_MS } from "@/constants";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailLookup, ThumbnailRequest } from "@/types";
+import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailRequest, ThumbnailSource } from "@/types";
 import { formatBytes, formatDate, getFileKind, splitNameExtension } from "@/lib";
 import { useEntryMetaRequest, useThumbnailRequest, useVirtualRange } from "@/hooks";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
 import { useThumbnailScope, useVisibleThumbnails } from "@/hooks/domain/metadata/useThumbnailScope";
 import { useRemoteThumbnails } from "@/components/remote/useRemoteThumbnails";
 import { useSettingsStore } from "@/modules/settings.store";
@@ -21,7 +22,9 @@ type QuickPreviewStripProps = {
   items: FileEntry[];
   activeIndex: number;
   entryMeta: EntryMetaLookup;
-  thumbnails: ThumbnailLookup;
+  // The strip subscribes to thumbnails itself so arriving images do not
+  // re-render the whole preview overlay.
+  thumbnails: ThumbnailSource;
   thumbnailsEnabled: boolean;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   onRequestThumbs: RequestScopedThumbnails;
@@ -63,7 +66,7 @@ export const QuickPreviewStrip = ({
   items,
   activeIndex,
   entryMeta,
-  thumbnails,
+  thumbnails: thumbnailSource,
   thumbnailsEnabled,
   onRequestMeta,
   onRequestThumbs,
@@ -74,6 +77,7 @@ export const QuickPreviewStrip = ({
   contextMenuOpen,
   stripRef: externalStripRef,
 }: QuickPreviewStripProps) => {
+  const thumbnails = useLookupSnapshot(thumbnailSource);
   const internalStripRef = useRef<HTMLDivElement | null>(null);
   const stripRef = externalStripRef ?? internalStripRef;
   const idleTimerRef = useRef<number | null>(null);

@@ -85,6 +85,25 @@ pub(crate) async fn webhook_retry(webview: Webview, id: i64) -> Result<(), Strin
     .await
 }
 #[tauri::command]
+pub(crate) async fn webhook_retry_all(webview: Webview) -> Result<usize, String> {
+    with_engine(webview, move |e| {
+        let count = e.core.store()?.retry_all()?;
+        e.core.wake.notify_one();
+        (e.core.changed)();
+        Ok(count)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn webhook_dismiss_all(webview: Webview) -> Result<(), String> {
+    with_engine(webview, move |e| {
+        e.core.store()?.dismiss_failed()?;
+        (e.core.changed)();
+        Ok(())
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn webhook_dismiss(webview: Webview, id: Option<i64>) -> Result<(), String> {
     with_engine(webview, move |e| {
         e.core.store()?.dismiss(id)?;

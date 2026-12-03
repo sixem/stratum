@@ -140,7 +140,7 @@ export const buildConversionModalDerivedState = ({
             ? "running"
             : "idle";
   const primaryActionLabel = runInProgress
-    ? "Queueing..."
+    ? "Queueing…"
     : queueCompleted
       ? "Dismiss"
       : queueFailed

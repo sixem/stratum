@@ -2,7 +2,8 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { PREVIEW_STRIP_OPEN_KEY } from "@/constants/settings";
 import { getFileKind, getPathName, isEditableElement, isPreviewableEntry } from "@/lib";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailLookup } from "@/types";
+import type { EntryMeta, EntryMetaSource, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailSource } from "@/types";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
 import type { GalleryOrigin } from "@/lib/galleryReveal";
 import { ContextMenu } from "@/components/overlay/ContextMenu";
 import { useSettingsStore } from "@/modules";
@@ -30,10 +31,13 @@ export type QuickPreviewOverlayProps = {
   path: string | null;
   remote?: { profileId: string; sessionId: number };
   origin?: GalleryOrigin;
-  meta?: EntryMeta | null;
   items: FileEntry[];
-  entryMeta: EntryMetaLookup;
-  thumbnails: ThumbnailLookup;
+  // Gallery listing used when the previewed file is not in the metadata source
+  // (for example an indexed search result outside the current folder).
+  galleryEntries?: ReadonlyMap<string, EntryMeta>;
+  // Stable sources; the overlay and strip subscribe only while the preview is open.
+  entryMeta: EntryMetaSource;
+  thumbnails: ThumbnailSource;
   thumbnailsEnabled: boolean;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   onRequestThumbs: RequestScopedThumbnails;
@@ -54,8 +58,8 @@ const QuickPreviewOverlayContent = ({
   path,
   remote,
   origin,
-  meta,
   items,
+  galleryEntries,
   entryMeta,
   thumbnails,
   thumbnailsEnabled,
@@ -68,6 +72,8 @@ const QuickPreviewOverlayContent = ({
   smartTabJump,
   smartTabBlocked,
 }: QuickPreviewOverlayContentProps) => {
+  const entryMetaLookup = useLookupSnapshot(entryMeta);
+  const meta = entryMetaLookup.get(path) ?? galleryEntries?.get(path) ?? null;
   const [stripOpen, setStripOpen] = useState(readPreviewStripOpen);
   const stripId = useId();
   const returnButtonRef = useRef<HTMLButtonElement>(null);
@@ -274,7 +280,7 @@ const QuickPreviewOverlayContent = ({
             open={open}
             items={previewItems}
             activeIndex={activePreviewIndex}
-            entryMeta={entryMeta}
+            entryMeta={entryMetaLookup}
             thumbnails={thumbnails}
             thumbnailsEnabled={thumbnailsEnabled}
             onRequestMeta={onRequestMeta}

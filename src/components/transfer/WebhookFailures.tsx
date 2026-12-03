@@ -8,12 +8,24 @@ export function WebhookFailures() {
   const { failures, total, missed, error } = useWebhookWork();
   const [busy, setBusy] = useState<number | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [confirmDismissAll, setConfirmDismissAll] = useState(false);
   if (!total && !missed && !error && !feedback) return null;
   async function act(command: "webhook_retry" | "webhook_dismiss", id: number | null) {
     setBusy(id ?? -1);
     setFeedback("");
     try { await invoke(command, { id }); }
     catch (cause) { setFeedback(toMessage(cause, "Could not update the delivery.")); }
+    finally { await refreshWebhookWork(); setBusy(null); }
+  }
+  // Bulk actions cover every failure, including rows beyond the displayed page.
+  async function actAll(command: "webhook_retry_all" | "webhook_dismiss_all") {
+    setBusy(-2);
+    setFeedback("");
+    setConfirmDismissAll(false);
+    try {
+      const retried = await invoke<number | null>(command);
+      if (command === "webhook_retry_all" && retried === 0) setFeedback("No failures can be retried. Check each webhook's destination and enabled status.");
+    } catch (cause) { setFeedback(toMessage(cause, "Could not update the deliveries.")); }
     finally { await refreshWebhookWork(); setBusy(null); }
   }
 
@@ -26,6 +38,16 @@ export function WebhookFailures() {
       <p>{missed} operation {missed === 1 ? "event expired" : "events expired"} before Stratum could queue delivery.</p>
       <button className="btn ghost" disabled={busy !== null} onClick={() => void act("webhook_dismiss", null)}>Dismiss</button>
     </article>}
+    {total > 1 && <div className="recovery-actions recovery-bulk">
+      {confirmDismissAll ? <>
+        <span>Dismiss all {total} failures? Their events will not be sent.</span>
+        <button type="button" className="btn ghost" disabled={busy !== null} onClick={() => setConfirmDismissAll(false)}>Cancel</button>
+        <button type="button" className="btn" disabled={busy !== null} onClick={() => void actAll("webhook_dismiss_all")}>Dismiss all</button>
+      </> : <>
+        <button type="button" className="btn" disabled={busy !== null} onClick={() => void actAll("webhook_retry_all")}>Retry all</button>
+        <button type="button" className="btn ghost" disabled={busy !== null} onClick={() => setConfirmDismissAll(true)}>Dismiss all</button>
+      </>}
+    </div>}
     {total > failures.length && <p>Showing the oldest {failures.length} of {total} failures.</p>}
     {failures.map(row => <article key={row.id} className="recovery-item">
       <strong>{row.name} · {row.kind}</strong>

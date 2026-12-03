@@ -1,15 +1,32 @@
 // Durable batches for an unpublished recursive scan. The existing query
 // scope accepts only ready drives, so these rows become visible together.
+//
+// Listed entries are staged in a table without the catalog's secondary and
+// full-text indexes. Publishing copies them into the catalog in large
+// transactions, which is several times faster than indexing every folder's
+// rows as they arrive.
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::{
-    schema::DRIVE_CATALOG_STATE_READY, writer::insert_records, CatalogEntryRecord,
+    schema::DRIVE_CATALOG_STATE_READY, writer::kind_to_int, CatalogEntryRecord,
     IndexedCatalogStore, JournalCheckpoint,
 };
 use crate::services::indexed_search::{scan::SCAN_CANCELLED_MESSAGE, state::now_epoch_ms};
 
 const BUILDING: &str = "building";
-pub(in crate::services::indexed_search) const CHUNK_SIZE: usize = 2048;
+/// Rows removed per transaction while discarding an interrupted folder.
+const CHUNK_SIZE: usize = 2048;
+/// Staged rows copied into the catalog per transaction while publishing.
+const PUBLISH_CHUNK_SIZE: i64 = 100_000;
+
+/// A completely listed folder of a recursive build.
+pub(in crate::services::indexed_search) struct ScannedDirectory {
+    /// The folder's path relative to the drive root; empty for the root.
+    pub(in crate::services::indexed_search) relative: String,
+    pub(in crate::services::indexed_search) records: Vec<CatalogEntryRecord>,
+    /// Relative paths of child folders that still need to be listed.
+    pub(in crate::services::indexed_search) children: Vec<String>,
+}
 
 pub(in crate::services::indexed_search) struct RecursiveBuild {
     connection: Connection,
@@ -131,6 +148,11 @@ impl RecursiveBuild {
                     [drive],
                 )
                 .map_err(database_error)?;
+                tx.execute(
+                    "DELETE FROM indexed_recursive_entries WHERE drive_path = ?1",
+                    [drive],
+                )
+                .map_err(database_error)?;
                 // An empty relative path is the drive root. Cleanup discards
                 // any old or orphaned partial rows before beginning there.
                 (Some(String::new()), 0, checkpoint)
@@ -218,79 +240,95 @@ impl RecursiveBuild {
         }
     }
 
-    pub(in crate::services::indexed_search) fn next_directory(
+    /// Folders that still need to be listed, including an interrupted one.
+    pub(in crate::services::indexed_search) fn pending_directories(
         &self,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Vec<String>, String> {
         ensure_owned(
             &self.connection,
             &self.drive,
             &self.volume_id,
             &self.attempt,
         )?;
-        if let Some(active) = &self.active {
-            return Ok(Some(active.clone()));
-        }
-        self.connection
-            .query_row(
+        let mut statement = self
+            .connection
+            .prepare(
                 "SELECT relative_path FROM indexed_recursive_directories
-             WHERE drive_path = ?1 ORDER BY relative_path LIMIT 1",
-                [&self.drive],
-                |row| row.get(0),
+                 WHERE drive_path = ?1 ORDER BY relative_path DESC",
             )
-            .optional()
-            .map_err(database_error)
+            .map_err(database_error)?;
+        let rows = statement
+            .query_map([&self.drive], |row| row.get(0))
+            .map_err(database_error)?;
+        rows.collect::<Result<_, _>>().map_err(database_error)
     }
 
-    pub(in crate::services::indexed_search) fn write_chunk(
+    /// Saves fully listed folders in one transaction. A folder must be written
+    /// in the same or an earlier batch than its children, so the saved list of
+    /// pending folders stays complete when a scan stops between batches.
+    pub(in crate::services::indexed_search) fn write_batch(
         &mut self,
-        directory: &str,
-        records: &[CatalogEntryRecord],
-        children: &[String],
-        entries_in_directory: usize,
-        finished: bool,
-    ) -> Result<usize, String> {
-        if records.len() > CHUNK_SIZE || children.len() > CHUNK_SIZE {
-            return Err("Recursive index batch exceeded its size limit.".into());
-        }
+        directories: &[ScannedDirectory],
+    ) -> Result<(), String> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(database_error)?;
         ensure_owned(&tx, &self.drive, &self.volume_id, &self.attempt)?;
-        let inserted = {
-            let inserted = insert_records(&tx, records, true).map_err(database_error)?;
+        let mut staged = 0usize;
+        {
+            let mut stage = tx
+                .prepare_cached(
+                    "INSERT INTO indexed_recursive_entries
+                         (drive_path, path, normalized_name, kind, size_bytes)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .map_err(database_error)?;
             let mut pending = tx
                 .prepare_cached(
                     "INSERT OR IGNORE INTO indexed_recursive_directories VALUES (?1, ?2)",
                 )
                 .map_err(database_error)?;
-            for child in children {
-                pending
-                    .execute(params![self.drive, child])
+            let mut finished = tx
+                .prepare_cached(
+                    "DELETE FROM indexed_recursive_directories
+                     WHERE drive_path = ?1 AND relative_path = ?2",
+                )
+                .map_err(database_error)?;
+            for directory in directories {
+                for record in &directory.records {
+                    stage
+                        .execute(params![
+                            self.drive,
+                            record.path,
+                            record.normalized_name,
+                            kind_to_int(record.kind),
+                            record.size_bytes
+                        ])
+                        .map_err(database_error)?;
+                }
+                staged = staged.saturating_add(directory.records.len());
+                for child in &directory.children {
+                    pending
+                        .execute(params![self.drive, child])
+                        .map_err(database_error)?;
+                }
+                finished
+                    .execute(params![self.drive, directory.relative])
                     .map_err(database_error)?;
             }
-            inserted
-        };
-        let completed = if finished {
-            tx.execute(
-                "DELETE FROM indexed_recursive_directories WHERE drive_path = ?1 AND relative_path = ?2",
-                params![self.drive, directory],
-            ).map_err(database_error)?;
-            self.entries
-                .saturating_add(entries_in_directory)
-                .saturating_add(inserted)
-        } else {
-            self.entries
-        };
-        let active = (!finished).then_some(directory);
+        }
+        let completed = self.entries.saturating_add(staged);
         tx.execute(
-            "UPDATE indexed_recursive_builds SET active_dir = ?2, completed_entries = ?3 WHERE drive_path = ?1",
-            params![self.drive, active, completed],
-        ).map_err(database_error)?;
+            "UPDATE indexed_recursive_builds SET active_dir = NULL, completed_entries = ?2
+             WHERE drive_path = ?1",
+            params![self.drive, completed],
+        )
+        .map_err(database_error)?;
         tx.commit().map_err(database_error)?;
-        self.active = active.map(str::to_owned);
+        self.active = None;
         self.entries = completed;
-        Ok(inserted)
+        Ok(())
     }
 
     pub(in crate::services::indexed_search) fn publish(
@@ -298,21 +336,15 @@ impl RecursiveBuild {
         source: &str,
         verify: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
+        // Check before copying, so an incomplete build leaves its rows staged.
+        ensure_no_pending_directories(&self.connection, &self.drive)?;
+        self.copy_staged_entries()?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(database_error)?;
         ensure_owned(&tx, &self.drive, &self.volume_id, &self.attempt)?;
-        let pending: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM indexed_recursive_directories WHERE drive_path = ?1)",
-                [&self.drive],
-                |row| row.get(0),
-            )
-            .map_err(database_error)?;
-        if pending {
-            return Err("Cannot publish an index with pending directories.".into());
-        }
+        ensure_no_pending_directories(&tx, &self.drive)?;
         tx.execute(
             "UPDATE indexed_drive_catalog_state SET lifecycle_state = ?2, last_scan_source = ?3,
                  last_scan_completed_at = ?4, saved_entry_count = ?5 WHERE drive_path = ?1",
@@ -328,6 +360,56 @@ impl RecursiveBuild {
         retire(&tx, &self.drive).map_err(database_error)?;
         verify()?;
         tx.commit().map_err(database_error)
+    }
+
+    /// Copies staged rows into the catalog in bounded transactions. They stay
+    /// hidden until `publish` marks the drive ready, and an interrupted copy
+    /// continues from the rows that are still staged.
+    fn copy_staged_entries(&mut self) -> Result<(), String> {
+        loop {
+            let tx = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(database_error)?;
+            ensure_owned(&tx, &self.drive, &self.volume_id, &self.attempt)?;
+            let last: Option<i64> = tx
+                .query_row(
+                    "SELECT max(rowid) FROM (
+                         SELECT rowid FROM indexed_recursive_entries
+                         WHERE drive_path = ?1 ORDER BY rowid LIMIT ?2
+                     )",
+                    params![self.drive, PUBLISH_CHUNK_SIZE],
+                    |row| row.get(0),
+                )
+                .map_err(database_error)?;
+            let Some(last) = last else {
+                return Ok(());
+            };
+            let inserted = tx
+                .execute(
+                    "INSERT OR IGNORE INTO indexed_entries (path, normalized_name, kind, size_bytes)
+                     SELECT path, normalized_name, kind, size_bytes FROM indexed_recursive_entries
+                     WHERE drive_path = ?1 AND rowid <= ?2",
+                    params![self.drive, last],
+                )
+                .map_err(database_error)?;
+            let staged = tx
+                .execute(
+                    "DELETE FROM indexed_recursive_entries WHERE drive_path = ?1 AND rowid <= ?2",
+                    params![self.drive, last],
+                )
+                .map_err(database_error)?;
+            // Rows that are already in the catalog, such as those an earlier
+            // version saved for this build, are not counted twice.
+            let completed = self.entries.saturating_sub(staged.saturating_sub(inserted));
+            tx.execute(
+                "UPDATE indexed_recursive_builds SET completed_entries = ?2 WHERE drive_path = ?1",
+                params![self.drive, completed],
+            )
+            .map_err(database_error)?;
+            tx.commit().map_err(database_error)?;
+            self.entries = completed;
+        }
     }
 }
 
@@ -355,7 +437,25 @@ fn ensure_owned(
     Ok(())
 }
 
+fn ensure_no_pending_directories(connection: &Connection, drive: &str) -> Result<(), String> {
+    let pending: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM indexed_recursive_directories WHERE drive_path = ?1)",
+            [drive],
+            |row| row.get(0),
+        )
+        .map_err(database_error)?;
+    if pending {
+        return Err("Cannot publish an index with pending directories.".into());
+    }
+    Ok(())
+}
+
 pub(super) fn retire(connection: &Connection, drive: &str) -> rusqlite::Result<()> {
+    connection.execute(
+        "DELETE FROM indexed_recursive_entries WHERE drive_path = ?1",
+        [drive],
+    )?;
     connection.execute(
         "DELETE FROM indexed_recursive_directories WHERE drive_path = ?1",
         [drive],

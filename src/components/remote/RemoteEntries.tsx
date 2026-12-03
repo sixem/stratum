@@ -21,6 +21,7 @@ import type { LinkedPane } from "@/lib/paneLink";
 import type { SortState, ViewMode } from "@/types";
 import { isPreviewableEntry } from "@/lib/fileKind";
 import { isEditableElement } from "@/lib";
+import { staticLookupSource } from "@/lib/lookupStore";
 import { openRemoteFile } from "./remoteOpen";
 import { showLocalCopies } from "./LocalCopies";
 import { canBrowseEntry, remoteParent, type RemoteEntry } from "./remoteDirectory";
@@ -35,7 +36,7 @@ import { buildEntryOpenItems } from "@/hooks/ui/menus/entryMenu/buildEntryOpenIt
 import { buildEntryRenameItems } from "@/hooks/ui/menus/entryMenu/buildEntryRenameItems";
 import type { ContextMenuItem } from "@/types";
 import { useRemoteOperations } from "./useRemoteOperations";
-import { useClipboardStore, writeRemoteClipboard } from "@/modules/clipboardStore";
+import { useClipboardStore, writeRemoteClipboard, writeTextClipboard } from "@/modules/clipboardStore";
 import { clearRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 import { usePlacesStore } from "@/modules/placesStore";
@@ -64,7 +65,8 @@ type Props = {
 };
 
 const emptyPaths = new Set<string>();
-const emptyPreviews = new Map<string, string>();
+// Remote panes draw previews through externalPreview, so the local thumbnail source stays empty.
+const emptyPreviews = staticLookupSource(new Map<string, string>());
 const noop = () => {};
 const listingMetadata = async () => [];
 
@@ -79,6 +81,8 @@ export function RemoteEntries(props: Props) {
   const items = useMemo(() => buildEntryItems(entries, parent), [entries, parent]);
   const paths = useMemo(() => items.map(item => item.type === "parent" ? item.path : item.entry.path), [items]);
   const entryByPath = useMemo(() => new Map(entries.map(entry => [entry.path, entry])), [entries]);
+  // Remote listings carry their own sizes and dates; a new listing replaces the source.
+  const entryMetaSource = useMemo(() => staticLookupSource(entryByPath), [entryByPath]);
   const folder = useMemo(() => ({ profileId: hostId, sessionId, path: props.directoryPath }), [hostId, sessionId, props.directoryPath]);
   const remoteSelection = useCallback((paths: string[]) => ({
     kind: "remote" as const, folder, entries: selectedRemoteEntries(paths, entryByPath),
@@ -152,7 +156,8 @@ export function RemoteEntries(props: Props) {
   const backgroundMenu = useLayoutMenuItems({ currentPath: props.directoryPath, sortState: props.sort,
     onSortChange: props.onSort, onPaste: paste, onCreateFolder: (folder, name) => ops.create(folder, name, true),
     onCreateFolderAndGo: createFolderAndOpen, onCreateFile: (folder, name) => ops.create(folder, name, false), preserveWhitespace: true,
-    shellAvailability: null, menuOpenPwsh: false, menuOpenWsl: false, onOpenShell: noop });
+    shellAvailability: null, menuOpenPwsh: false, menuOpenWsl: false, onOpenShell: noop,
+    hiddenItems: { shown: settings.remoteShowHidden, onToggle: () => settings.updateSettings({ remoteShowHidden: !settings.remoteShowHidden }) } });
   useLayoutEffect(() => { onSelection(selection.selected); }, [onSelection, selection.selected]);
   const gallery = useMemo<PreviewGallerySource>(() => ({
     remote: { profileId: hostId, sessionId }, items: entries.filter(entry => !entry.isSymlink), entryByPath,
@@ -273,7 +278,7 @@ export function RemoteEntries(props: Props) {
       onSelectItem: selection.selectItem, onSetSelection: selection.setSelection, onClearSelection: selection.clearSelection },
     navigation: { canBrowseEntry: browsable, onOpenDir: props.onNavigate, onOpenDirNewTab: props.onOpenTab,
       onOpenEntry: (path: string) => { if (browsable(path)) props.onNavigate(path); else openFile(path); } },
-    metadata: { entryMeta: entryByPath, onRequestMeta: listingMetadata },
+    metadata: { entryMeta: entryMetaSource, onRequestMeta: listingMetadata },
     rename: { renameTargetPath: ops.target?.path, renameValue: ops.value, onRenameChange: ops.setValue,
       onRenameCommit: ops.commitRename, onRenameCancel: ops.cancelRename },
     contextMenu: { onEntryContextMenu: showMenu,
@@ -326,6 +331,13 @@ export function RemoteEntries(props: Props) {
     ] : []),
     { id: "entry-cut", icon: "cut", label: "Cut", onSelect: () => copySelection(menuPaths, "move") },
     { id: "copy", icon: "copy", label: "Copy", onSelect: () => copySelection(menuPaths) },
+    // Same submenu ID as local entries so the menu visibility settings apply to both.
+    { kind: "submenu", id: "entry-copy-as-text", label: "Copy as text", icon: "copy", items: [
+      { id: "entry-copy-full-paths", label: menuEntries.length === 1 ? "Full path" : "Full paths", icon: "copy",
+        onSelect: () => { void writeTextClipboard(menuEntries.map(entry => entry.path).join("\r\n")); } },
+      { id: "entry-copy-file-names", label: menuEntries.length === 1 ? "File name" : "File names", icon: "copy",
+        onSelect: () => { void writeTextClipboard(menuEntries.map(entry => entry.name).join("\r\n")); } },
+    ] },
     { id: "entry-quick-move", label: "Quick Move…", icon: "paste-into-folder", onSelect: () => quickMove(menuEntries) },
     ...(menuEntry.isDir && !menuEntry.isSymlink && menuPaths.length === 1 ? [{ id: "paste", icon: "paste-into-folder" as const,
       label: "Paste into folder", disabled: !canPaste, onSelect: () => paste(menuEntry.path) }] : []),

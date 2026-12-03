@@ -6,11 +6,15 @@ import type { DirChangedEvent, DirRenameEvent } from "@/types";
 
 export type QueuedWatchChange = {
   watchedPath: string;
+  // Entries that were created, removed, renamed or otherwise changed.
   entryPaths: string[];
+  // Entries that were only written to, so only their size or date changed.
+  writtenPaths: string[];
   rename?: boolean;
+  // Too many entries changed to list; the folder should be listed again.
+  overflow?: boolean;
   rescan?: boolean;
   watchFailed?: boolean;
-  writing?: boolean;
 };
 
 type Normalizer<Payload> = (payload: Payload | null | undefined) => QueuedWatchChange | null;
@@ -50,9 +54,10 @@ export const normalizeDirChangedEvent = (
   return {
     watchedPath,
     entryPaths: collectEntryPaths(payload?.paths ?? []),
+    writtenPaths: collectEntryPaths(payload?.writtenPaths ?? []),
+    overflow: payload?.overflow === true,
     rescan: payload?.rescan === true,
     watchFailed: payload?.watchFailed === true,
-    writing: payload?.writing === true,
   };
 };
 
@@ -72,6 +77,7 @@ export const normalizeDirRenameEvent = (
   return {
     watchedPath,
     entryPaths,
+    writtenPaths: [],
     rename: true,
   };
 };

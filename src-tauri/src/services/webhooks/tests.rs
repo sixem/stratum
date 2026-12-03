@@ -313,11 +313,14 @@ fn credentials_stay_protected_and_endpoint_changes_never_redirect_queued_data() 
     });
     assert!(!db.work().unwrap().failures[0].can_retry);
     assert!(db.retry(job.id).is_err());
+    assert_eq!(db.retry_all().unwrap(), 0);
     let mut restored = edit(url);
     restored.id = Some(id.clone());
     db.save(restored).unwrap();
     assert!(db.work().unwrap().failures[0].can_retry);
-    db.retry(job.id).unwrap();
+    assert_eq!(db.retry_all().unwrap(), 1);
+    assert_eq!(db.work().unwrap().total, 0);
+    assert_eq!(db.dismiss_failed().unwrap(), 0);
     db.capture(&[], 17).unwrap();
     assert_eq!(db.work().unwrap().missed, 17);
     db.dismiss(None).unwrap();

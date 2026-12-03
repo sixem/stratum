@@ -52,8 +52,8 @@ export const useShellOverlayModel = ({
     quickPreview: {
       open: shellView.overlayContext.previewOpen,
       path: shellView.overlayContext.previewPath,
-      meta: shellView.overlayContext.previewMeta,
       items: shellView.overlayContext.galleryItems,
+      galleryEntries: shellView.overlayContext.galleryEntries,
       remote: shellView.overlayContext.remotePreview,
       origin: shellView.overlayContext.galleryOrigin,
       entryMeta: shellView.overlayContext.entryMeta,

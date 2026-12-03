@@ -2,7 +2,7 @@
 import { useCallback, useRef } from "react";
 import type { RefObject } from "react";
 import { copyEntries, createTrackedFolder, finishFileCut, planCopyEntries, removeCreatedFolderIfEmpty } from "@/api";
-import { folderPathKey, getParentPath, normalizeDropPath, toMessage } from "@/lib";
+import { folderPathKey, getParentPath, getPathName, normalizeDropPath, toMessage } from "@/lib";
 import { refreshFileClipboard, usePromptStore, useTransferStore } from "@/modules";
 import { captureMoveHistoryWorkspace } from "@/modules/recentMoveStore";
 import type { UndoMoveEntry } from "./fileManagerUndo";
@@ -17,6 +17,9 @@ import {
   getTransferErrorMessage,
   isTransferCancelledError,
 } from "@/hooks/domain/filesystem/transferJobErrors";
+
+const joinChild = (folder: string, name: string) =>
+  /[\\/]$/.test(folder) ? folder + name : `${folder}\\${name}`;
 
 type UseFileManagerCopyOptions = {
   beginFileActivity: BeginFileActivity;
@@ -82,13 +85,18 @@ export const useFileManagerCopy = ({
           job.id,
         );
         showTransferResult(promptStore, operationLabel, report);
+        // Copies keep their names, so skipped conflicts are the only items that did not land.
+        const skipped = new Set(decisions.filter((choice) => choice.action === "skip").map((choice) => choice.sourcePath));
+        const destinations = report.published
+          ? unique.filter((path) => !skipped.has(path)).map((path) => joinChild(target, getPathName(path)))
+          : [];
         if (report.published && currentPathRef.current === target) {
           await refreshAfterChange();
         }
         if (report.published) {
           onDirectoryChildrenChanged?.([target]);
         }
-        return report;
+        return { ...report, destinations };
       } catch (error) {
         if (isTransferCancelledError(error)) {
           if (currentPathRef.current === target) {
@@ -218,10 +226,11 @@ export const useFileManagerCopy = ({
     }
   }, [beginFileActivity, currentPathRef, onDirectoryChildrenChanged, refreshAfterChange, runMoveOperation, trackRequest]);
 
+  // Resolves to the pasted items' new paths so the view can select them.
   const pasteEntriesInView = useCallback(
-    async (destination?: string) => {
+    async (destination?: string): Promise<string[]> => {
       const target = destination ?? currentPathRef.current;
-      if (!target) return;
+      if (!target) return [];
       const prompts = usePromptStore.getState();
       const moveHistoryWorkspace = captureMoveHistoryWorkspace();
       let cutSequence: number | undefined;
@@ -230,11 +239,11 @@ export const useFileManagerCopy = ({
       const finishPreparing = beginFileActivity(`Preparing to paste into ${target}`);
       try {
         const remote = await readRemoteClipboard();
-        if (remote) { await pasteRemoteClipboardToLocal(target, remote); return; }
+        if (remote) { await pasteRemoteClipboardToLocal(target, remote); return []; }
         const clipboard = await refreshFileClipboard();
-        if (!clipboard.paths.length) return;
-        if (clipboard.mode === "copy") return copyEntriesToFolder(clipboard.paths, target);
-        if (activeCuts.has(clipboard.sequence)) return;
+        if (!clipboard.paths.length) return [];
+        if (clipboard.mode === "copy") return (await copyEntriesToFolder(clipboard.paths, target))?.destinations ?? [];
+        if (activeCuts.has(clipboard.sequence)) return [];
         cutSequence = clipboard.sequence;
         activeCuts.add(cutSequence);
         finishRequest = trackRequest();
@@ -244,7 +253,7 @@ export const useFileManagerCopy = ({
           await finishFileCut(cutSequence, report.movedEntries.map((entry) => entry.sourcePath));
           await refreshFileClipboard();
         }
-        return report;
+        return report?.movedEntries.map((entry) => entry.destinationPath) ?? [];
       } catch (error) {
         prompts.showPrompt({
           title: moved ? "Couldn't update the cut selection" : "Paste failed",
@@ -252,6 +261,7 @@ export const useFileManagerCopy = ({
           confirmLabel: "OK",
           cancelLabel: null,
         });
+        return [];
       } finally {
         finishPreparing();
         if (cutSequence !== undefined) activeCuts.delete(cutSequence);

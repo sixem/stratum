@@ -5,6 +5,7 @@ use super::super::{
     wire::{put_string, Error, Reply, Request},
     Session,
 };
+use super::upload_journal::UploadTrack;
 use super::EntryKind;
 use super::{destination, download_file, upload_file, valid_windows_name, Remotes};
 use crate::domain::filesystem::staging::{rename_new, StageDirectory};
@@ -366,18 +367,19 @@ async fn upload_entry_inner(
         .ok_or("The folder name cannot be represented on the remote host.")?;
     let target = format!("{}/{name}", folder.trim_end_matches('/'));
     check_path(&target, false).map_err(|e| e.message().to_owned())?;
-    let mut random = [0u8; 16];
-    getrandom::fill(&mut random).map_err(|_| "Could not create a temporary upload name.")?;
-    let stage = format!(
-        "{}/.stratum-upload-{:032x}.part",
-        folder.trim_end_matches('/'),
-        u128::from_le_bytes(random)
-    );
+    let id = super::upload_journal::stage_id()?;
+    let stage = super::upload_journal::upload_stage_path(folder, &id);
     check_path(&stage, false).map_err(|e| e.message().to_owned())?;
     let session = remotes.current(profile, Some(session_id))?;
-    remote_mkdir(&session, &stage)
-        .await
-        .map_err(|e| format!("{e} Check {stage} for an incomplete upload."))?;
+    let origin = source.to_string_lossy();
+    let track = UploadTrack::start(&session, folder, &stage, &id, ("", &origin))?;
+    if let Err(error) = remote_mkdir(&session, &stage).await {
+        // Keep the record only when the connection dropped mid-request.
+        if !*session.stop.borrow() {
+            UploadTrack::finish(track);
+        }
+        return Err(error);
+    }
     let mut created = vec![(stage.clone(), true)];
     let result: Result<(), String> = async {
         // Enter/leave frames keep ancestor handles pinned while walking children.
@@ -501,14 +503,13 @@ async fn upload_entry_inner(
                 clean = false;
             }
         }
-        return if clean {
-            Err(error)
-        } else {
-            Err(format!(
-                "{error} Check {stage} and {target} for the upload's outcome."
-            ))
-        };
+        // An unclean stage stays journalled; Work lists it and reconnect removes it.
+        if clean {
+            UploadTrack::finish(track);
+        }
+        return Err(error);
     }
+    UploadTrack::finish(track);
     Ok((target, EntryKind::Directory))
 }
 

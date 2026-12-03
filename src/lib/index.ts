@@ -1,5 +1,5 @@
 // Barrel exports for shared helpers and utilities.
-export { isEditableElement } from "./dom";
+export { isEditableElement, isTypingElsewhere } from "./dom";
 export { getEmptyMessage } from "./emptyMessage";
 export { buildEntryItems, isEntryItem } from "./entryItems";
 export type { EntryPresence } from "./entryPresence";
@@ -35,8 +35,9 @@ export {
   resolvePathCrumbs,
 } from "./pathCrumbs";
 export type { PathCrumb, PathCrumbsState } from "./pathCrumbs";
-export { activeDrive, folderPathKey, getParentPath, getPathName, normalizePath, tabLabel } from "./paths";
+export { activeDrive, folderPathKey, getParentPath, getPathName, normalizePath, normalizeTypedPath, tabLabel } from "./paths";
 export { entryExists, getDriveKey, toMessage } from "./fsUtils";
+export { describeFolderError } from "./folderError";
 export { getRenameInputValue, resolveRenameInput } from "./renamePlan";
 export { formatDeleteLabel, getSelectionTargets } from "./selection";
 export { DEFAULT_SORT, getDefaultSortDir, nextSortState } from "./sort";

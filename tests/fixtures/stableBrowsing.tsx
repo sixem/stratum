@@ -11,9 +11,11 @@ import { useRemoteHosts } from "@/modules/remoteHosts";
 import { checkInterruptedOperations, type RecoveryDetail } from "@/modules/remoteRecovery";
 import { useSettingsStore } from "@/modules/settings.store";
 import type { FileEntry, SortState, ViewMode } from "@/types";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 const noop = () => {};
+const noThumbnails = staticLookupSource(new Map<string, string>());
 const next = () => new Promise(resolve => setTimeout(resolve, 25));
 const check = (ok: unknown, message: string) => { if (!ok) throw new Error(message); };
 const root = createRoot(document.getElementById("root")!);
@@ -84,8 +86,8 @@ function Local({ pane, mode, filter, order, unsupportedNameCount = 0 }: {
     onSortChange={noop} selectedPaths={new Set()} pendingDeletePaths={new Set()} pendingTransferPaths={new Set()}
     onSelectItem={noop} onSetSelection={noop} onClearSelection={noop} onOpenDir={noop} onOpenEntry={noop}
     onCreateFolder={noop} onCreateFile={noop} onCreateFolderAndGo={noop} renameValue="" onRenameChange={noop}
-    onRenameCommit={noop} onRenameCancel={noop} entryMeta={map} onRequestMeta={async () => []}
-    thumbnailsEnabled={false} thumbnails={new Map()} onRequestThumbs={async () => {}} presenceEnabled={false} />;
+    onRenameCommit={noop} onRenameCancel={noop} entryMeta={staticLookupSource(map)} onRequestMeta={async () => []}
+    thumbnailsEnabled={false} thumbnails={noThumbnails} onRequestThumbs={async () => {}} presenceEnabled={false} />;
 }
 
 async function views(local: Pane, mode: ViewMode) {

@@ -11,9 +11,13 @@ export function openRemoteTab(hostId: string, path: string, pane: LinkedPane) {
   const current = store.tabs.findIndex(t => t.id === store.activeTabId);
   const base = createSessionTab("", { sort: store.tabs[current]?.sort });
   const tab: RemoteTab = { ...base, kind: "remote", split: undefined, crumbTrailPath: path, remote: { hostId, path } };
+  // Connecting from a blank new tab turns that tab into the remote one instead of adding another.
+  const active = store.tabs[current];
+  const replaceBlank = active?.kind === "folder" && !active.path.trim() && !active.split && !active.anchored;
   const position = current < 0 ? store.tabs.length : Math.max(current + 1, firstUnanchoredTabIndex(store.tabs));
   const tabs = store.tabs.slice();
-  tabs.splice(position, 0, tab);
+  if (replaceBlank) tabs.splice(current, 1, tab);
+  else tabs.splice(position, 0, tab);
   store.updateSession({ tabs, activeTabId: tab.id });
   setBottomPaneActive(pane === "bottom");
   return tab.id;

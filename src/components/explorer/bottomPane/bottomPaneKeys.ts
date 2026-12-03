@@ -34,6 +34,7 @@ type Options = {
   clearSelection: () => void;
   undo: () => Promise<void>;
   moveEntries: (paths: string[], destination: string) => void;
+  pasteEntries: (destination: string) => Promise<void>;
   paneFileCommands: PaneFileCommands;
   scrollTo: (index: number) => void;
   handleTypeahead: (event: KeyboardEvent) => boolean;
@@ -43,7 +44,7 @@ type Options = {
 export function bottomPaneKeys({
   folder, actions, address, files, searchInput, clearSearchAndFocusFiles, browseFromView,
   openContextMenu, paths, ready, commandsBlocked, gridColumns, closeTab,
-  startRename, clearSelection, undo, moveEntries, paneFileCommands, scrollTo, handleTypeahead, handleTabJump,
+  startRename, clearSelection, undo, moveEntries, pasteEntries, paneFileCommands, scrollTo, handleTypeahead, handleTabJump,
 }: Options) {
   const { dir, tabs, model, selection } = folder;
   const navigate = tabs.browseTo;
@@ -111,9 +112,13 @@ export function bottomPaneKeys({
       event.preventDefault();
       return;
     } else if (event.target !== event.currentTarget && !(event.target as Element).closest("[data-pane-path]")) return;
-    else if (cmd && key === "a") selection.setSelection(model.itemPaths, model.itemPaths[0]);
+    else if (cmd && key === "a") {
+      // Select the folder contents only, not the Parent row.
+      const items = model.itemPaths.filter(item => item !== dir.parentPath);
+      selection.setSelection(items, items[0]);
+    }
     else if (paths.length && cmd && (key === "c" || key === "x")) void writeFileClipboard(paths, key === "x" ? "move" : "copy");
-    else if (cmd && key === "v") void actions.pasteEntries(path);
+    else if (cmd && key === "v") void pasteEntries(path);
     else if (binding === keybinds.undo) void undo();
     else if (key === "escape") clearSelection();
     else if (binding === keybinds.duplicateSelection && paths.length) void actions.duplicateEntries(paths, path);

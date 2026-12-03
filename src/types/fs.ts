@@ -22,6 +22,8 @@ export type ListDirOptions = {
   // Reuse the matching native, unfiltered name-sorted listing when available.
   snapshotGeneration?: number;
   captureNameSnapshot?: boolean;
+  // False leaves out items Windows marks hidden. Omitted lists everything.
+  showHidden?: boolean;
 };
 
 export type ListDirResult = {
@@ -32,6 +34,14 @@ export type ListDirResult = {
 
 export type ListDirWithParentResult = ListDirResult & {
   parentPath: string | null;
+};
+
+// Fresh rows for direct children a folder watch reported as changed.
+export type DirChildrenResult = {
+  // Entries that still exist; missing paths are left out.
+  entries: FileEntry[];
+  // An existing entry has a name the listing hides, so only a full listing can count it.
+  unsupported: boolean;
 };
 
 export type Place = {
@@ -228,13 +238,17 @@ export type RestoreRecycleReport = {
 };
 
 // Emitted when the native watcher detects a change in a watched directory.
+// The native watcher merges notifications into one event per short window.
 export type DirChangedEvent = {
   path: string;
-  // Paths reported by the native watcher (when available).
+  // Entries that were created, removed or otherwise changed.
   paths?: string[];
+  // Entries that were only written to, so only their size or date changed.
+  writtenPaths?: string[];
+  // Too many entries changed to list them; the folder should be listed again.
+  overflow?: boolean;
   rescan?: boolean;
   watchFailed?: boolean;
-  writing?: boolean;
 };
 
 // Emitted when the native watcher detects a rename in a watched directory.

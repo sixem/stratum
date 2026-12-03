@@ -8,7 +8,7 @@ import type {
 import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type { GridNameEllipsis } from "@/modules";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RenameCommitReason, SortState } from "@/types";
+import type { EntryMeta, EntryMetaSource, FileEntry, RenameCommitReason, SortState } from "@/types";
 
 export type FileListEntryContextTarget = {
   name: string;
@@ -35,6 +35,7 @@ export type FileListViewProps = {
   smoothScroll: boolean;
   canGoUp?: boolean;
   onGoUp?: () => void;
+  onClearSearch?: () => void;
 };
 
 export type FileListSelectionProps = {
@@ -61,8 +62,9 @@ export type FileListRenameProps = {
   onRenameCancel: () => void;
 };
 
+// A stable source: FileList subscribes so metadata loading re-renders only the list.
 export type FileListMetadataProps = {
-  entryMeta: EntryMetaLookup;
+  entryMeta: EntryMetaSource;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
 };
 

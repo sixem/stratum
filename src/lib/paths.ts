@@ -1,6 +1,6 @@
 // Filesystem paths retain whitespace. Normalize only separators and casing where needed.
 export const tabLabel = (path: string) => {
-  if (!path) return "<new tab>";
+  if (!path) return "New tab";
   const normalized = path.replace(/[\\/]+$/, "");
   if (/^[a-zA-Z]:$/.test(normalized)) {
     return normalized.toUpperCase();
@@ -58,4 +58,14 @@ export const activeDrive = (path: string, drives: string[]) => {
   return (
     drives.find((drive) => current.startsWith(normalizePath(drive))) ?? null
   );
+};
+
+// Typed Windows paths ("c:/users/me", "//server/share") keep the native
+// spelling everywhere else in the app, so convert them before navigating.
+export const normalizeTypedPath = (path: string) => {
+  if (!/^[a-zA-Z]:([\\/]|$)|^[\\/]{2}[^\\/]/.test(path)) return path;
+  const native = path.replace(/\//g, "\\").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  // Collapse doubled separators after the UNC prefix and drop a trailing one, but keep "C:\".
+  const tidy = native.replace(/(?<=.)\\{2,}/g, "\\");
+  return /^[A-Z]:\\$/.test(tidy) ? tidy : tidy.replace(/(?<=[^\\:])\\+$/, "");
 };

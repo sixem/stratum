@@ -83,6 +83,11 @@ export function useBottomPaneActions({
     onSelectionChange: selectionHandlers.handleSelectionChange,
     onScrollToIndex: scrollTo,
   });
+  const pasteEntries = async (destination?: string) => {
+    if (!destination) return;
+    const pasted = await actions.pasteEntries(destination);
+    if (pasted.length && viewVisit.current) queueCreateSelection(pasted, destination);
+  };
   const createFile = async (parent: string, name: string) => {
     const created = await actions.createFile(parent, name);
     if (created && viewVisit.current) queueCreateSelection(created, parent);
@@ -135,7 +140,7 @@ export function useBottomPaneActions({
     onDeleteEntries: actions.deleteEntries,
     onClearSelection: clearSelectionForVisit,
     onRenameEntry: selectionHandlers.handleRenameStart,
-    onPasteEntries: actions.pasteEntries,
+    onPasteEntries: pasteEntries,
     onCopyEntries: actions.copyEntries,
     onMoveEntries: moveEntries,
     onRefreshTransferDestination: dir.refreshAfterChange,
@@ -150,5 +155,5 @@ export function useBottomPaneActions({
     onRemoveRecentJump: tabs.removeRecentJump,
   });
 
-  return { ...rename, ...selectionHandlers, ...context, createFile, createFolder, createFolderAndGo, changeSort, clearSelectionForVisit, undo, moveEntries };
+  return { ...rename, ...selectionHandlers, ...context, createFile, createFolder, createFolderAndGo, changeSort, clearSelectionForVisit, undo, moveEntries, pasteEntries };
 }

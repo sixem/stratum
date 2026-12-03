@@ -16,6 +16,11 @@ export const FILE_VIEW_DEFAULTS_ITEMS = {
     label: "Smooth scrolling",
     description: "Scroll smoothly when using the mouse wheel.",
   },
+  hiddenItems: {
+    label: "Show hidden items",
+    description: "List files and folders Windows marks as hidden in local folders. Also in the folder's right-click menu.",
+    keywords: "hidden system dot files attribute",
+  },
   parentEntry: {
     label: "Parent directory entry",
     description: "Show an entry that opens the parent folder.",
@@ -39,6 +44,7 @@ const DEFAULT_VIEW_OPTIONS = [
 
 export const SettingsFileViewDefaults = ({ sectionId }: { sectionId: string }) => {
   const deferOffscreenRemovals = useSettingsStore(state => state.deferOffscreenRemovals);
+  const showHiddenItems = useSettingsStore(state => state.showHiddenItems);
   const { defaultViewMode, smoothScroll, showParentEntry, keepFilterOnNavigation, updateSettings } = useSettingsStore(
     (state) => ({
       defaultViewMode: state.defaultViewMode,
@@ -79,6 +85,8 @@ export const SettingsFileViewDefaults = ({ sectionId }: { sectionId: string }) =
         onChange={(smoothScroll) => updateSettings({ smoothScroll })} />
       <SettingsToggleItem item={FILE_VIEW_DEFAULTS_ITEMS.deferredRemovals} checked={deferOffscreenRemovals}
         onChange={value => updateSettings({ deferOffscreenRemovals: value })} />
+      <SettingsToggleItem item={FILE_VIEW_DEFAULTS_ITEMS.hiddenItems} checked={showHiddenItems}
+        onChange={value => updateSettings({ showHiddenItems: value })} />
       <SettingsToggleItem item={FILE_VIEW_DEFAULTS_ITEMS.parentEntry} checked={showParentEntry}
         onChange={(showParentEntry) => updateSettings({ showParentEntry })} />
       <SettingsToggleItem item={FILE_VIEW_DEFAULTS_ITEMS.keepFilter} checked={keepFilterOnNavigation}

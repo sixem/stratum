@@ -5,6 +5,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { QuickPreviewStrip } from "@/components/preview/QuickPreviewStrip";
 import { clearRemoteThumbnailMemory, requestRemoteThumbnail } from "@/components/remote/remoteThumbnailCache";
 import { useSettingsStore } from "@/modules/settings.store";
+import { staticLookupSource } from "@/lib/lookupStore";
 import "@/styles/app.scss";
 
 const wait = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
@@ -23,7 +24,7 @@ async function run() {
   await requestRemoteThumbnail("host", 1, first, new AbortController().signal);
   const root = createRoot(document.getElementById("root")!);
   flushSync(() => root.render(<QuickPreviewStrip remote={{ profileId: "host", sessionId: 1 }} open
-    items={[first, second]} activeIndex={0} entryMeta={new Map()} thumbnails={new Map()} thumbnailsEnabled={false}
+    items={[first, second]} activeIndex={0} entryMeta={new Map()} thumbnails={staticLookupSource(new Map<string, string>())} thumbnailsEnabled={false}
     onRequestMeta={async () => []} onRequestThumbs={() => {}} onSelect={() => {}} />));
   await wait(500);
   check(document.querySelectorAll(".quick-preview-strip-thumb").length === 2, "Remote video thumbnails are missing");

@@ -9,16 +9,17 @@ import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type {
   EntryMeta,
-  EntryMetaLookup,
+  EntryMetaSource,
   FileEntry,
   DriveInfo,
   RenameCommitReason,
   SortState,
   RequestScopedThumbnails,
   SetVisibleThumbnails,
-  ThumbnailLookup,
+  ThumbnailSource,
   ViewMode,
   Place,
+  FolderMapCommands,
 } from "@/types";
 import { LoadingIndicator } from "@/components/primitives/LoadingIndicator";
 import { PerfProfiler } from "@/components/diagnostics/PerfProfiler";
@@ -51,6 +52,7 @@ type FileViewProps = {
   onOpenPlaceNewTab?: (path: string) => void;
   canGoUp: boolean;
   onGoUp: () => void;
+  onClearSearch?: () => void;
   searchQuery: string;
   unsupportedNameCount?: number;
   confirmedQueryKey?: string | null;
@@ -65,7 +67,7 @@ type FileViewProps = {
   onSortChange: (next: SortState) => void;
   selectedPaths: Set<string>;
   onSetSelection: (paths: string[], anchor?: string) => void;
-  onOpenDir: (path: string) => void;
+  onOpenDir: (path: string, intent?: "listing") => void;
   onOpenDirNewTab?: (path: string) => void;
   onOpenEntry: (path: string) => void;
   onSelectItem: (path: string, index: number, event: ReactMouseEvent) => void;
@@ -78,10 +80,12 @@ type FileViewProps = {
   onRenameChange: (value: string) => void;
   onRenameCommit: (reason: RenameCommitReason) => void;
   onRenameCancel: () => void;
-  entryMeta: EntryMetaLookup;
+  // Stable sources: the grid and list subscribe to them so that loading
+  // metadata and thumbnails re-renders only the visible view.
+  entryMeta: EntryMetaSource;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   thumbnailsEnabled: boolean;
-  thumbnails: ThumbnailLookup;
+  thumbnails: ThumbnailSource;
   onRequestThumbs: RequestScopedThumbnails;
   setVisibleThumbnails?: SetVisibleThumbnails;
   thumbnailFit: ThumbnailFit;
@@ -111,10 +115,19 @@ type FileViewProps = {
     event: ReactPointerEvent,
     target: { name: string; path: string; isDir: boolean },
   ) => void;
+  // Folder map nodes open the shared folder menu, with the map's own commands on top.
+  folderMapCommands?: FolderMapCommands;
   onEntryPreviewPress?: (path: string) => boolean;
   onEntryPreviewRelease?: (path: string) => boolean;
   dropTargetPath?: string | null;
   onStartDragOut?: import("@/types").EntryDragHandler;
+};
+
+// The most recently selected folder in the list or grid, which the map opens on.
+const selectedFolder = (selected: Set<string>, entries: Map<string, FileEntry>) => {
+  let folder: string | undefined;
+  for (const path of selected) if (entries.get(path)?.isDir) folder = path;
+  return folder;
 };
 
 export const FileView = ({
@@ -136,6 +149,7 @@ export const FileView = ({
   onOpenPlaceNewTab,
   canGoUp,
   onGoUp,
+  onClearSearch,
   thumbnailsEnabled,
   thumbnails,
   onRequestThumbs,
@@ -221,7 +235,9 @@ export const FileView = ({
       }
     >
       {visit && folderPathKey(visit.path) === folderPathKey(currentPath) ? (
-        <FolderMap key={visit.id} visit={visit} entries={viewProps.entryByPath} onBrowse={viewProps.onOpenDir} />
+        <FolderMap key={visit.id} visit={visit} entries={viewProps.entryByPath} onBrowse={viewProps.onOpenDir} pane={pane}
+          onOpenNewTab={viewProps.onOpenDirNewTab} commands={viewProps.folderMapCommands}
+          focus={selectedFolder(viewProps.selectedPaths, viewProps.entryByPath)} />
       ) : viewMode === "thumbs" ? (
         <PerfProfiler id="file-grid">
           <FileGrid
@@ -233,6 +249,7 @@ export const FileView = ({
               smoothScroll,
               canGoUp,
               onGoUp,
+              onClearSearch,
             }}
             selection={{
               pendingDeletePaths,
@@ -318,6 +335,7 @@ export const FileView = ({
               smoothScroll,
               canGoUp,
               onGoUp,
+              onClearSearch,
             }}
             selection={{
               pendingDeletePaths,

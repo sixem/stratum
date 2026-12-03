@@ -1,8 +1,12 @@
 // Translates the shell data + interaction models into the render-facing slices
 // consumed by AppContent, status UI, and overlay builders.
-import { useStatusLabels } from "@/hooks/domain/metadata";
+// Thumbnails and entry metadata are passed on as stable sources; the views that
+// display them subscribe, so their loading never re-renders this shell.
+import { useMemo } from "react";
+import { useCountLabel, type SelectionStatus } from "@/hooks/domain/metadata/useStatusLabels";
+import { staticLookupSource } from "@/lib/lookupStore";
 import { usePendingFilePaths } from "@/modules/transferStore";
-import type { FileEntry } from "@/types";
+import type { EntryMetaLookup, FileEntry } from "@/types";
 import { useAppFileViewController } from "../useAppFileViewController";
 import type { UseShellViewModelOptions } from "./shellViewModel.types";
 import type { ShellViewDataPipeline } from "./useShellViewDataPipeline";
@@ -40,15 +44,28 @@ export const useShellFileViewAssembly = ({
   interactionModel,
 }: UseShellFileViewAssemblyOptions) => {
   const { pendingDeletePaths, pendingTransferPaths } = usePendingFilePaths();
-  const { countLabel, selectionLabel } = useStatusLabels({
+  const countLabel = useCountLabel({
     isFiltered: dataPipeline.isFiltered,
     visibleCount: dataPipeline.visibleCount,
     totalCount: dataPipeline.resolvedTotalCount,
     unsupportedNameCount: resolvedView.unsupportedNameCount,
     currentDriveInfo: dataPipeline.currentDriveInfo,
-    selected: interactionModel.selected,
-    entryMeta: fileManager.entryMeta,
   });
+  // The selection size label reads metadata inside the status bar, so metadata
+  // loading never re-renders the app shell.
+  const selectionHidden = resolvedView.showLander || !!resolvedView.activeTab?.mapVisit;
+  const selectionStatus = useMemo<SelectionStatus | null>(
+    () => selectionHidden ? null : { selected: interactionModel.selected, entryMeta: fileManager.entryMeta },
+    [fileManager.entryMeta, interactionModel.selected, selectionHidden],
+  );
+  // A remote gallery carries its own listing metadata, which changes only with the gallery.
+  const remoteGalleryEntries = interactionModel.previewGallery?.remote
+    ? interactionModel.previewGallery.entryByPath
+    : null;
+  const previewEntryMeta = useMemo(
+    () => remoteGalleryEntries ? staticLookupSource<EntryMetaLookup>(remoteGalleryEntries) : fileManager.entryMeta,
+    [fileManager.entryMeta, remoteGalleryEntries],
+  );
 
   const { fileViewProps, layoutClass, layoutContextMenu, layoutContextMenuDown } =
     useAppFileViewController({
@@ -92,6 +109,7 @@ export const useShellFileViewAssembly = ({
           onOpenPlace: navigationController.handleSelectPlace,
           onOpenPlaceNewTab: navigationController.handleOpenInNewTab,
           onGoUp: viewState.handleUp,
+          onClearSearch: viewState.clearSearchAndFocusView,
           onOpenDir: viewState.browseFromView,
           onOpenDirNewTab: navigationController.handleOpenInNewTab,
           onOpenEntry: fileManager.openEntry,
@@ -147,6 +165,7 @@ export const useShellFileViewAssembly = ({
           onContextMenuDown: interactionModel.handleLayoutContextMenuDown,
           onEntryContextMenu: interactionModel.handleEntryContextMenu,
           onEntryContextMenuDown: interactionModel.handleEntryContextMenuDown,
+          folderMapCommands: interactionModel.folderMapCommands,
         },
         dragDrop: {
           dropTargetPath: fileDrop.dropTargetPath,
@@ -184,8 +203,8 @@ export const useShellFileViewAssembly = ({
         message: fileManager.status.message,
         level: fileManager.status.level,
         countLabel: resolvedView.showLander ? "" : countLabel,
-        selectionLabel: resolvedView.showLander || resolvedView.activeTab?.mapVisit ? "" : selectionLabel,
       },
+      selectionStatus,
     },
     preview: {
       open: interactionModel.previewOpen,
@@ -208,11 +227,11 @@ export const useShellFileViewAssembly = ({
       contextMenuOpen: interactionModel.contextMenuOpen,
       previewOpen: interactionModel.previewOpen,
       previewPath: interactionModel.previewPath,
-      previewMeta: interactionModel.previewMeta,
       galleryItems: interactionModel.previewGallery?.items ?? EMPTY_GALLERY,
+      galleryEntries: interactionModel.previewGallery?.entryByPath,
       remotePreview: interactionModel.previewGallery?.remote,
       galleryOrigin: interactionModel.previewGallery?.origin,
-      entryMeta: interactionModel.previewGallery?.remote ? interactionModel.previewGallery.entryByPath : fileManager.entryMeta,
+      entryMeta: previewEntryMeta,
       thumbnailsEnabled: settings.thumbnailsEnabled,
       requestMeta: interactionModel.previewGallery?.remote ? async () => [] : fileManager.requestEntryMeta,
       thumbnails: dataPipeline.thumbnails,

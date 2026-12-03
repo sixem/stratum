@@ -94,6 +94,7 @@ export const SettingsIndexingSection = ({
       <SettingsItem item={INDEXING_SETTINGS_ITEMS.enable}>
         <label className="settings-toggle">
           <input
+            aria-label={INDEXING_SETTINGS_ITEMS.enable.label}
             type="checkbox"
             checked={indexedSearchEnabled}
             onChange={(event) => {

@@ -134,6 +134,7 @@ export const SettingsMenusSection = ({ sectionId }: SettingsMenusSectionProps) =
       <SettingsItem item={MENUS_SETTINGS_ITEMS.conversionActions}>
         <label className="settings-toggle">
           <input
+            aria-label={MENUS_SETTINGS_ITEMS.conversionActions.label}
             type="checkbox"
             checked={menuShowConvert}
             onChange={(event) =>

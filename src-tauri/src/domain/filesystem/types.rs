@@ -57,6 +57,8 @@ pub struct ListDirOptions {
     // The generation of a complete name-sorted listing that may be reused.
     pub snapshot_generation: Option<u64>,
     pub capture_name_snapshot: Option<bool>,
+    // False leaves out items Windows marks hidden. Missing means show everything.
+    pub show_hidden: Option<bool>,
     #[serde(default)]
     pub pane: FilePane,
 }
@@ -67,6 +69,16 @@ pub struct ListDirResult {
     pub entries: Vec<FileEntry>,
     pub total_count: usize,
     pub unsupported_name_count: usize,
+}
+
+/// Fresh listing rows for entries a folder watch reported as changed.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirChildrenResult {
+    pub entries: Vec<FileEntry>,
+    /// An existing entry has a name the listing hides, so only a full listing
+    /// can keep the folder counts right.
+    pub unsupported: bool,
 }
 
 #[derive(Clone, Serialize)]

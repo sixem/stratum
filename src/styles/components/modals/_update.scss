@@ -49,6 +49,8 @@
     li p { margin: 0; }
     strong { color: var(--text); }
     pre { overflow-x: auto; white-space: pre-wrap; }
+    blockquote { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--stroke); }
+    hr { margin: 12px 0; border: 0; border-top: 1px solid var(--stroke); }
   }
 }
 .update-actions {

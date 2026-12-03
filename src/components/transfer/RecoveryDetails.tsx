@@ -2,39 +2,47 @@
 import { useState } from "react";
 import { toMessage } from "@/lib/fsUtils";
 import { acknowledgeRecovery, checkInterruptedOperations, refreshRecovery, useRecovery, type RecoveryAction, type RecoveryDetail } from "@/modules/remoteRecovery";
-import { useRemoteHosts } from "@/modules/remoteHosts";
+import { connectRemote, useRemoteHosts } from "@/modules/remoteHosts";
 
 function RecoveryItem({ item }: { item: RecoveryDetail }) {
-  const [busy, setBusy] = useState<RecoveryAction | null>(null);
+  const [busy, setBusy] = useState<RecoveryAction | "connect" | null>(null);
   const [error, setError] = useState("");
-  const session = useRemoteHosts(s => {
-    const profile = s.profiles.find(p => p.destination === item.host);
-    const connection = profile && s.connections[profile.id];
-    return profile && connection?.status === "connected" && connection.sessionId !== undefined
-      ? { profileId: profile.id, sessionId: connection.sessionId } : null;
-  });
+  const profile = useRemoteHosts(s => s.profiles.find(p => p.destination === item.host));
+  const connection = useRemoteHosts(s => profile ? s.connections[profile.id] : undefined);
+  const session = profile && connection?.status === "connected" && connection.sessionId !== undefined
+    ? { profileId: profile.id, sessionId: connection.sessionId } : null;
   const canRetry = item.actions.includes("retry");
-  const act = async (action: RecoveryAction) => {
+  const upload = item.kind === "upload";
+  const act = async (action: RecoveryAction | "connect") => {
     setBusy(action);
     setError("");
     try {
-      if (action === "acknowledge") await acknowledgeRecovery(item);
-      else if (session) await checkInterruptedOperations(session.profileId, session.sessionId, item.host);
+      // Connecting runs the same recovery check as a manual retry.
+      if (action === "connect") { if (profile) await connectRemote(profile); }
+      else if (action === "acknowledge") await acknowledgeRecovery(item);
+      else if (session) await checkInterruptedOperations(session.profileId, session.sessionId, item.host, { fromWork: true });
     } catch (cause) { setError(toMessage(cause, "Could not update recovery.")); }
     finally { setBusy(null); }
   };
   return <article className="recovery-item">
-    <strong>{item.kind === "delete" ? "Interrupted delete" : item.kind === "move" ? "Interrupted move" : "Incomplete transfer"} · {item.host || "This PC"}</strong>
+    <strong>{item.kind === "delete" ? "Interrupted delete" : item.kind === "move" ? "Interrupted move" : upload ? "Incomplete upload" : "Incomplete transfer"} · {item.host || "This PC"}</strong>
     <dl>
       {item.original && (item.original !== item.location || item.sourceHost !== item.host) &&
         <><dt>Item</dt><dd>{item.sourceHost && item.sourceHost !== item.host ? `${item.sourceHost}:` : ""}{item.original}</dd></>}
-      <dt>{item.atOriginal ? "Check original" : "Check location"}</dt><dd>{item.location}</dd>
+      <dt>{upload ? "Partial copy" : item.atOriginal ? "Check original" : "Check location"}</dt><dd>{item.location}</dd>
     </dl>
     {item.partialDeletionRisk && <p>Some original contents may already have been deleted.</p>}
-    <p>{canRetry ? "Recovery retries on reconnect, even after acknowledgement." : "Acknowledging keeps the remaining files."}</p>
+    <p>{!canRetry ? "Acknowledging keeps the remaining files."
+      : item.host && !profile ? `No saved host uses ${item.host}. Add it again in Remote hosts to retry, or acknowledge to keep the remaining files.`
+      : upload ? "The original was not changed. The partial copy is removed the next time this host connects."
+      : "Recovery retries on reconnect, even after acknowledgement."}</p>
     <div className="recovery-actions">
+      {canRetry && !session && profile && <button type="button" className="btn ghost"
+        disabled={!!busy || connection?.status === "connecting"} onClick={() => void act("connect")}>
+        {busy === "connect" || connection?.status === "connecting" ? "Connecting…" : `Connect to ${profile.name}`}
+      </button>}
       {canRetry && session && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("retry")}>
-        {busy === "retry" ? "Checking…" : "Retry host recovery"}
+        {upload ? (busy === "retry" ? "Removing…" : "Remove partial copy") : busy === "retry" ? "Checking…" : "Retry host recovery"}
       </button>}
       {item.actions.includes("acknowledge") && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("acknowledge")}>
         {busy === "acknowledge" ? "Saving…" : "Acknowledge"}

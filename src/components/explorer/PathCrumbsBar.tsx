@@ -1,5 +1,5 @@
 // Breadcrumb navigation for the current filesystem path.
-import { Fragment, useMemo, useRef } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -50,6 +50,26 @@ export const PathCrumbsBar = ({
   const crumbsRef = useRef<HTMLDivElement>(null);
   const locationDrag = useLocationDrag();
   useHorizontalWheelScroll(crumbsRef, Boolean(trimmedPath));
+  // A long path scrolls so the current folder (and one forward crumb) stays in view.
+  useLayoutEffect(() => {
+    const bar = crumbsRef.current;
+    if (!bar) return;
+    const reveal = () => {
+      const current = bar.querySelector<HTMLElement>("[aria-current=page]");
+      if (!current) return;
+      const next = current.nextElementSibling?.nextElementSibling as HTMLElement | null | undefined;
+      const end = (next ?? current).getBoundingClientRect().right - bar.getBoundingClientRect().left + bar.scrollLeft;
+      bar.scrollLeft = Math.max(0, Math.min(end + 8 - bar.clientWidth,
+        current.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft));
+      mark();
+    };
+    const mark = () => { bar.dataset.clipped = bar.scrollLeft > 0 ? "true" : "false"; };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    bar.addEventListener("scroll", mark, { passive: true });
+    return () => { observer.disconnect(); bar.removeEventListener("scroll", mark); };
+  }, [crumbs, activeIndex]);
   if (!trimmedPath) {
     return reserveSpace ? <div className="crumbbar" aria-hidden="true" /> : null;
   }

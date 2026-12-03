@@ -44,7 +44,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
                 Request::Fstat,
                 Request::Read,
             ]
-            .map(|kind| wire.request_counts[kind as usize])
+            .map(|kind| wire.request_counts()[kind as usize])
         };
         for open_copy in [false, true] {
             let before = counts().await;

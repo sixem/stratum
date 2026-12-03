@@ -143,6 +143,7 @@ export const SettingsFlairSection = ({ sectionId, open }: SettingsFlairSectionPr
         <SettingsItem item={FLAIR_SETTINGS_ITEMS.categoryTints}>
           <label className="settings-toggle">
             <input
+              aria-label={FLAIR_SETTINGS_ITEMS.categoryTints.label}
               type="checkbox"
               checked={categoryTinting}
               onChange={(event) =>
@@ -155,6 +156,7 @@ export const SettingsFlairSection = ({ sectionId, open }: SettingsFlairSectionPr
         <SettingsItem item={FLAIR_SETTINGS_ITEMS.ambientBackground}>
           <label className="settings-toggle">
             <input
+              aria-label={FLAIR_SETTINGS_ITEMS.ambientBackground.label}
               type="checkbox"
               checked={ambientBackground}
               onChange={(event) =>
@@ -167,6 +169,7 @@ export const SettingsFlairSection = ({ sectionId, open }: SettingsFlairSectionPr
         <SettingsItem item={FLAIR_SETTINGS_ITEMS.blurOverlays}>
           <label className="settings-toggle">
             <input
+              aria-label={FLAIR_SETTINGS_ITEMS.blurOverlays.label}
               type="checkbox"
               checked={blurOverlays}
               onChange={(event) => updateSettings({ blurOverlays: event.currentTarget.checked })}

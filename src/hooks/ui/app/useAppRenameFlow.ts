@@ -5,6 +5,7 @@ import type { EntryContextTarget, FileEntry, RenameCommitReason } from "@/types"
 import { getRenameInputValue, getSelectionTargets, resolveRenameInput } from "@/lib";
 import type { RenameRequest } from "@/hooks/domain/filesystem/fileManager.types";
 import { useBatchRenameStore } from "@/modules/batchRenameStore";
+import { setRenameError } from "@/modules/renameErrorStore";
 
 type UseAppRenameFlowOptions = {
   viewVisit: RefObject<boolean>;
@@ -52,8 +53,13 @@ export const useAppRenameFlow = ({
   }, [renameSelection, setSelection, viewVisit]);
 
   const handleRenameCancel = useCallback(() => {
+    setRenameError(null);
     setRenameTarget(null);
     setRenameValue("");
+  }, []);
+  const changeRenameValue = useCallback((value: string) => {
+    setRenameError(null);
+    setRenameValue(value);
   }, []);
 
   const beginInlineRename = useCallback((target: EntryContextTarget) => {
@@ -105,6 +111,12 @@ export const useAppRenameFlow = ({
       if (!renameTarget) return;
       if (renameCommitRef.current) return;
       const nextName = resolveRenameInput(renameValue, renameTarget);
+      // A name taken by a sibling keeps the field open, as in Explorer. A case-only change is allowed.
+      const lower = nextName?.toLocaleLowerCase();
+      if (lower && [...entryByPath.values()].some(entry => entry.path !== renameTarget.path && entry.name.toLocaleLowerCase() === lower)) {
+        setRenameError(`"${nextName}" already exists here. Choose another name.`);
+        return;
+      }
       handleRenameCancel();
       if (nextName === null) return;
       const shouldSelect = reason === "enter";
@@ -119,6 +131,7 @@ export const useAppRenameFlow = ({
         });
     },
     [
+      entryByPath,
       handleRenameCancel,
       renameEntry,
       renameTarget,
@@ -131,7 +144,7 @@ export const useAppRenameFlow = ({
     renameTarget,
     renameValue,
     beginInlineRename,
-    setRenameValue,
+    setRenameValue: changeRenameValue,
     handleRenameCommit,
     handleRenameCancel,
     tryStartBatchRename,

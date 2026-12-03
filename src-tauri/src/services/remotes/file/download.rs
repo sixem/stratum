@@ -1,5 +1,6 @@
-// Stream a whole download without holding the session lock during local writes or pauses.
-use super::{metadata, open_regular, read_window, WINDOW_BYTES};
+// Stream a whole download without holding the session lock. Reads stay in flight
+// on the session's pipe while each block is written to disk.
+use super::{metadata, open_regular, ReadStream, WINDOW_BYTES};
 use crate::services::remotes::{browse::check_path, Remotes, Session};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
@@ -74,16 +75,12 @@ pub(in crate::services::remotes) async fn download_to(
             return Err("The server did not provide a modification time for this file.".into());
         }
         let mut offset = 0;
+        let mut reads = ReadStream::new(&session.pipe, &source.handle, 0, size);
         progress(0, size, &[]);
         while offset < size {
             checkpoint()?;
             let length = (size - offset).min(WINDOW_BYTES as u64) as usize;
-            let bytes = {
-                let mut wire = session.wire.lock().await;
-                session
-                    .complete(read_window(&mut wire, &source.handle, offset, length), 60)
-                    .await?
-            };
+            let bytes = session.complete(reads.read(length), 60).await?;
             output
                 .write_all(&bytes)
                 .await
@@ -91,6 +88,7 @@ pub(in crate::services::remotes) async fn download_to(
             offset += bytes.len() as u64;
             progress(offset, size, &bytes);
         }
+        drop(reads);
         checkpoint()?;
         output
             .flush()

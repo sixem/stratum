@@ -6,6 +6,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockConvertFileSrc, mockIPC } from "@tauri-apps/api/mocks";
 import { useGridThumbRequests } from "@/components/explorer/fileGrid/useGridThumbRequests";
 import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
 import { useThumbnails } from "@/hooks/domain/metadata/useThumbnails";
 import { buildEntryItems } from "@/lib/entryItems";
 import type { EntryMeta, ThumbnailRequest, ThumbnailRequestOptions, ThumbnailView } from "@/types";
@@ -29,9 +30,10 @@ let requestOther: (items: ThumbnailRequest[]) => void;
 function Grid({ pane, rows, cache }: { pane: "main" | "bottom"; rows: typeof mainRows; cache: Cache }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const onRequestThumbs = useThumbnailScope(pane, folder, true, cache.requestThumbnails);
+  const thumbnails = useLookupSnapshot(cache.thumbnails);
   const { folderThumbSource } = useGridThumbRequests({
     pane, viewportRef, viewKey: folder, visibleItems: rows, isResizing: false, entryMeta: metadata,
-    onRequestMeta: requestMeta, thumbnailsEnabled: true, thumbnails: cache.thumbnails, onRequestThumbs,
+    onRequestMeta: requestMeta, thumbnailsEnabled: true, thumbnails, onRequestThumbs,
     setVisibleThumbnails: cache.setVisibleThumbnails, thumbnailAppIcons: false, thumbnailFolders: true,
     thumbnailVideos: false, thumbnailSvgs: false, loading: false,
   });
@@ -74,7 +76,7 @@ async function run() {
   mockConvertFileSrc("windows");
   const root = createRoot(document.getElementById("root")!);
   const render = (main: typeof mainRows, bottom: boolean) => flushSync(() => root.render(<Fixture main={main} bottom={bottom} />));
-  const has = (path: string) => cache.thumbnails.has(path);
+  const has = (path: string) => cache.thumbnails.getSnapshot().has(path);
   const showsCover = () => document.querySelector('[data-pane="main"]')?.textContent === cover;
   render(mainRows, true);
   await until(() => has(mainPhoto) && has(bottomPhoto) && showsCover(), "Initial photos or cover did not load");

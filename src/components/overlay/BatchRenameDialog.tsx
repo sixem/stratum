@@ -245,7 +245,7 @@ export const BatchRenameDialog = ({ items, onClose, onApply, remote = false, onV
           </div>
           <div className="batch-rename-actions">
             <PressButton className="btn ghost" type="button" onClick={close} disabled={applying}>Cancel</PressButton>
-            <button className="btn" type="submit" disabled={!canApply}>Apply</button>
+            <button className="btn primary" type="submit" disabled={!canApply}>Apply</button>
           </div>
         </div>
       </form>

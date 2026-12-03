@@ -293,6 +293,19 @@ pub async fn stat_entries(paths: Vec<String>) -> Vec<fs::EntryMeta> {
 }
 
 #[tauri::command]
+pub async fn stat_dir_children(
+    folder: String,
+    paths: Vec<String>,
+    show_hidden: Option<bool>,
+) -> Result<fs::DirChildrenResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::stat_dir_children(folder, paths, show_hidden.unwrap_or(true))
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn list_folder_thumb_samples_batch(
     folder_paths: Vec<String>,
     options: Option<fs::FolderThumbSampleBatchOptions>,

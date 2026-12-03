@@ -105,10 +105,11 @@ export const useTabSession = ({
         ? tabs.map(item => item === tab ? { ...tab, mapVisit: visit } : item) : tabs;
     });
   }, [setTabs]);
-  const recordHistory = useCallback((id: string, from: string, to: string) => {
+  const recordHistory = useCallback((id: string, from: string, to: string, listing = false) => {
     const map = mapAt(id, from);
+    if (map && !listing && folderPathKey(from) === folderPathKey(to)) return;
     pushHistory(id, map ?? from, to);
-    if (map) setMapVisit(id);
+    if (map) setMapVisit(id, listing ? undefined : { path: to, id: crypto.randomUUID() });
   }, [mapAt, pushHistory, setMapVisit]);
   const { queuePendingJump, shouldSyncEmptyTab } = usePendingJump({
     activeTabId,
@@ -233,16 +234,15 @@ export const useTabSession = ({
   }), [currentPath, pane, performNavigation, useStore]);
 
   const jumpTo = useCallback(
-    (path: string, options?: ListDirOptions) => {
+    (path: string, options?: ListDirOptions, listing = false) => {
       const resolvedTabId = ensureActiveTab(path);
-      if (resolvedTabId) recordHistory(resolvedTabId, pathForHistory, path);
+      if (resolvedTabId) recordHistory(resolvedTabId, pathForHistory, path, listing);
       performNavigation(path, options, "navigate", resolvedTabId);
     },
     [ensureActiveTab, pathForHistory, performNavigation, recordHistory],
   );
-  // browseTo = in-view navigation (clicking folders in the current view).
-  // It currently shares the same behavior as jumpTo, but the alias keeps intent clear.
-  const browseTo = jumpTo;
+  // Only an explicit request to browse the listing leaves a map visit.
+  const browseTo = useCallback((path: string, intent?: "listing") => jumpTo(path, undefined, intent === "listing"), [jumpTo]);
 
   useLayoutEffect(() => registerShellNavigation(pane, (tab, path) => {
     if (folderPathKey(tab.path) === folderPathKey(path)) return;
@@ -284,10 +284,16 @@ export const useTabSession = ({
       log("view mode -> %s", nextView);
       const settings = useSettingsStore.getState();
       if (settings.lastUsedViewMode !== nextView) settings.updateSettings({ lastUsedViewMode: nextView });
-      if (activeTabId) updateActiveTab({ viewMode: nextView, mapVisit: undefined });
+      if (activeTab?.kind === "remote" && activeTab.mapVisit) {
+        setTabs(tabs => tabs.map(tab => tab.id === activeTab.id && tab.kind === "remote"
+          ? { ...navigateRemoteTab(tab, { path: tab.remote.path, intent: "listing" }), viewMode: nextView } : tab));
+      } else if (activeTabId) {
+        if (activeTab?.mapVisit) pushHistory(activeTabId, activeTab.mapVisit, activeTab.path);
+        updateActiveTab({ viewMode: nextView, mapVisit: undefined });
+      }
       else if (viewMode !== nextView) openEmptyTab(nextView);
     },
-    [activeTabId, openEmptyTab, updateActiveTab, viewMode],
+    [activeTab, activeTabId, openEmptyTab, pushHistory, setTabs, updateActiveTab, viewMode],
   );
 
   const setSort = useCallback(
@@ -560,12 +566,18 @@ export const useTabSession = ({
     }
   };
 
-  const reopenClosedTab = useCallback(() => {
+  // Reopens the most recently closed tab, or the one at `which` in the closed list.
+  const reopenClosedTab = useCallback((which = 0) => {
     const session = useStore.getState();
-    const [closed, ...remainingClosedTabs] = session.closedTabs;
+    const closed = session.closedTabs[which];
     if (!closed) return false;
+    const remainingClosedTabs = session.closedTabs.filter((_, position) => position !== which);
 
-    const { tab, index, history } = closed;
+    const { index, history } = closed;
+    // Closed tabs outlive restarts and workspace switches, so their id may be taken again.
+    const tab = session.tabs.some(({ id }) => id === closed.tab.id)
+      ? { ...closed.tab, id: createSessionTab(closed.tab.path).id }
+      : closed.tab;
     const nextTabs = [...session.tabs];
     const boundary = firstUnanchoredTabIndex(nextTabs);
     const position = tab.anchored ? Math.min(index, boundary) : Math.max(index, boundary);

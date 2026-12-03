@@ -72,7 +72,8 @@
 
   // Bordered controls stay black when the pointer enters them. A brighter
   // edge gives immediate feedback without changing their size or fill.
-  :is(.btn, .inputbar-refresh, .tab-new, .empty-action,
+  // Filled buttons (danger, primary) keep their fill.
+  :is(.btn:not(.danger, .primary), .inputbar-refresh, .tab-new, .empty-action,
       .transfer-item-action, .settings-nav-item, .settings-pill, .settings-toggle,
       .conversion-mode-btn, .ui-select-trigger, .indexed-search-drive) {
     background: var(--surface-control);

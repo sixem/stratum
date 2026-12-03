@@ -232,6 +232,7 @@ export const SettingsGridSection = ({ sectionId }: SettingsGridSectionProps) => 
       <SettingsItem item={GRID_SETTINGS_ITEMS.hideExtension}>
         <label className="settings-toggle">
           <input
+            aria-label={GRID_SETTINGS_ITEMS.hideExtension.label}
             type="checkbox"
             checked={gridNameHideExtension}
             onChange={(event) =>

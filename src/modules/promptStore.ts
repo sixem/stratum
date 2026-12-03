@@ -7,6 +7,8 @@ export type PromptConfig = {
   content: ReactNode;
   footerNote?: string;
   confirmLabel?: string | null;
+  // "danger" styles the confirm button for actions that remove data.
+  confirmTone?: "danger";
   cancelLabel?: string | null;
   // Optional extra actions rendered alongside the confirm/cancel buttons.
   actions?: {

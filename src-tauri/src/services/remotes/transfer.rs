@@ -21,8 +21,10 @@ pub(crate) mod preflight;
 mod remote_copy;
 mod replace;
 mod report;
+mod timestamps;
 pub(super) mod tree;
 mod upload;
+pub(crate) mod upload_journal;
 pub(crate) use move_remote::move_entry as move_remote_entry;
 pub(crate) use move_upload::move_file as move_upload_file;
 pub(crate) use remote_copy::copy_transfer as copy_remote_entry;
@@ -869,8 +871,12 @@ mod tests {
             let session = remotes
                 .current("upload-test", Some(connection.session_id))
                 .unwrap();
-            // One full window before cancellation, then two full windows and a short tail.
-            assert_eq!(session.wire.lock().await.write_windows, [0, 0, 1, 0, 3]);
+            // One block of chunks before cancellation, then two blocks, a chunk and a short tail.
+            let chunks = WINDOW_BYTES / CHUNK;
+            assert_eq!(
+                session.pipe.request_counts()[Request::Write as usize],
+                chunks + 2 * chunks + 2
+            );
             let read = remotes
                 .read_range("upload-test", connection.session_id, &remote, 0, data.len())
                 .await

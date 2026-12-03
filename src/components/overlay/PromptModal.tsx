@@ -164,7 +164,7 @@ export const PromptModal = () => {
                 );
               })}
               {showConfirm ? (
-                <PressButton type="button" className="btn" onClick={handleConfirm}>
+                <PressButton type="button" className={prompt.confirmTone === "danger" ? "btn danger" : "btn primary"} onClick={handleConfirm}>
                   {confirmLabel}
                 </PressButton>
               ) : null}

@@ -107,7 +107,7 @@ pub(crate) async fn move_entry(
         .await?;
     let cleanup = async {
         journal.advance(&id, "staged", "destination_published")?;
-        copied_source.verify_destination_modes(job, &staged, &path, checkpoint).await?;
+        copied_source.verify_destination_metadata(job, &staged, &path, checkpoint).await?;
         copied_source.remove(&job.remotes, &job.profile, job.session, &staged, &session, checkpoint,
             || journal.advance(&id, "destination_published", "deleting")).await?;
         Ok::<(), String>(())

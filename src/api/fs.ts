@@ -6,6 +6,7 @@ import type {
   CopyPlan,
   CopyReport,
   DeleteReport,
+  DirChildrenResult,
   DriveInfo,
   EntryMeta,
   FolderThumbSampleBatchOptions,
@@ -49,6 +50,10 @@ export const listDirWithParent = (path: string, options?: ListDirOptions) =>
 
 export const statEntries = (paths: string[]) =>
   invoke<EntryMeta[]>("stat_entries", { paths });
+
+// Fresh listing rows for changed direct children of a folder.
+export const statDirChildren = (folder: string, paths: readonly string[], showHidden = true) =>
+  invoke<DirChildrenResult>("stat_dir_children", { folder, paths, showHidden });
 
 export const inspectOverwriteTargets = (paths: string[]) =>
   invoke<Record<string, string>>("inspect_overwrite_targets", { paths });

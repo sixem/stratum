@@ -113,7 +113,12 @@ export const getDropTargetHit = (x: number, y: number): DropTargetHit => {
   }
   const dropPane = element?.closest<HTMLElement>("[data-drop-pane]")?.dataset.dropPane;
   const entryPane = dropPane === "bottom" || dropPane === "main" ? dropPane : undefined;
-  return { target: { kind: "entry", pane: pane ? paneId : entryPane, path }, element: entryTarget ?? null };
+  // A sidebar folder names itself as a drop menu host, the way a tab does.
+  const hostId = entryTarget?.dataset.dropHostId;
+  return {
+    target: { kind: "entry", pane: pane ? paneId : entryPane, path, ...(hostId ? { tabId: hostId } : {}) },
+    element: entryTarget ?? null,
+  };
 };
 
 export const getDropTargetFromPoint = (x: number, y: number): DropTarget | null =>

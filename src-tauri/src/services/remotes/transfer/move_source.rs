@@ -9,7 +9,7 @@ use crate::services::remotes::{
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
-mod permissions;
+mod metadata;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {

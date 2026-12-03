@@ -38,7 +38,15 @@ type WorkspaceListProps = {
 export function WorkspaceList({
   workspaces, activeId, changedIds, onLoad, onRename, onDuplicate, onReplace, onRemove,
 }: WorkspaceListProps) {
-  if (!workspaces.length) return null;
+  // Explain what a workspace is before there is one to switch to.
+  if (!workspaces.length) {
+    return (
+      <p className="workspace-empty">
+        No saved workspaces yet. Save workspace keeps your current tabs, panes, and places so you can switch back to them.
+        New workspace starts over with a single empty tab.
+      </p>
+    );
+  }
 
   return (
     <ul className="toolbar-popover-list workspace-list">

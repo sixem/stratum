@@ -1,5 +1,4 @@
-// Inspect the published paths before retiring a remote source. A server may
-// normalize permissions when it publishes a staged file or folder.
+// Verify published metadata before retiring a remote source.
 use super::CopiedSource;
 use crate::services::remotes::{
     browse::check_path,
@@ -8,7 +7,7 @@ use crate::services::remotes::{
 };
 
 impl CopiedSource {
-    pub(in crate::services::remotes::transfer) async fn verify_destination_modes(
+    pub(in crate::services::remotes::transfer) async fn verify_destination_metadata(
         &self,
         job: &Transfer,
         source: &str,
@@ -39,17 +38,23 @@ impl CopiedSource {
                 let mut payload = Vec::new();
                 put_string(&mut payload, target.as_bytes());
                 requests.push((Request::Lstat, payload));
-                expected.push((target, entry.stamp.mode));
+                expected.push((target, entry.stamp.mode, entry.stamp.modified));
             }
             let mut wire = session.wire.lock().await;
             session
                 .complete(
                     async {
                         let replies = wire.window(&requests, Reply::Attrs).await?;
-                        for (reply, (target, mode)) in replies.iter().zip(expected) {
-                            if Fields(reply).attrs()?.mode != Some(mode) {
+                        for (reply, (target, mode, modified)) in replies.iter().zip(expected) {
+                            let attrs = Fields(reply).attrs()?;
+                            if attrs.mode != Some(mode) {
                                 return Err(Error::Request(format!(
                                     "Could not verify the published permissions at {target}."
+                                )));
+                            }
+                            if attrs.modified != Some(modified) {
+                                return Err(Error::Request(format!(
+                                    "Could not verify the published modification time at {target}."
                                 )));
                             }
                         }

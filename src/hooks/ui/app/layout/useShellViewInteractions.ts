@@ -87,7 +87,6 @@ export const useShellViewInteractions = ({
     previewOpenRef,
     previewOpen,
     previewPath,
-    previewMeta,
     previewGallery,
     mainPreview,
     bottomPreview,
@@ -101,7 +100,6 @@ export const useShellViewInteractions = ({
     settingsOpen: menuState.settingsOpen,
     contextMenuOpen: dataPipeline.contextMenuActive,
     promptOpen,
-    entryMeta: fileManager.entryMeta,
   });
 
   const {
@@ -175,9 +173,11 @@ export const useShellViewInteractions = ({
     return true;
   }, [closePreview, previewOpen]);
   const handleSelectAll = useCallback(() => {
-    if (selectionItems.length === 0) return;
-    setSelection(selectionItems, selectionItems[0]);
-  }, [selectionItems, setSelection]);
+    // Select the folder contents only, not the Parent row.
+    const items = selectionItems.filter((path) => path !== dataPipeline.viewParentPath);
+    if (items.length === 0) return;
+    setSelection(items, items[0]);
+  }, [dataPipeline.viewParentPath, selectionItems, setSelection]);
 
   const {
     renameTarget,
@@ -269,6 +269,13 @@ export const useShellViewInteractions = ({
     onScrollToIndex: requestScrollToIndexForView,
   });
 
+  // Select what was pasted once it shows up, like a newly created item.
+  const handlePasteEntries = useCallback(async (destination?: string) => {
+    const target = destination ?? resolvedView.viewPath;
+    const pasted = await fileManager.pasteEntries(target);
+    if (pasted.length && viewVisit.current) queueCreateSelection(pasted, target);
+  }, [fileManager.pasteEntries, queueCreateSelection, resolvedView.viewPath, viewVisit]);
+
   const {
     handleCreateFile,
     handleCreateFolder,
@@ -327,6 +334,7 @@ export const useShellViewInteractions = ({
     handleLayoutContextMenuDown,
     handleEntryContextMenu,
     handleEntryContextMenuDown,
+    folderMapCommands,
   } = useAppContextMenuSection({
     ...menuServices,
     onShellCommand,
@@ -365,7 +373,7 @@ export const useShellViewInteractions = ({
     onDeleteEntries: fileManager.deleteEntries,
     onClearSelection: handleClearSelection,
     onRenameEntry: handleRenameStart,
-    onPasteEntries: fileManager.pasteEntries,
+    onPasteEntries: handlePasteEntries,
     onCopyEntries: fileManager.copyEntries,
     onMoveEntries: fileManager.moveEntries,
     onCreateFolderWithSelection: async (paths, parent, name, onCreated) => {
@@ -379,12 +387,12 @@ export const useShellViewInteractions = ({
   });
 
   return {
+    handlePasteEntries,
     viewModel,
     requestScrollToIndexForView,
     previewOpenRef,
     previewOpen,
     previewPath,
-    previewMeta,
     previewGallery,
     mainPreview,
     bottomPreview,
@@ -456,6 +464,7 @@ export const useShellViewInteractions = ({
     handleLayoutContextMenuDown,
     handleEntryContextMenu,
     handleEntryContextMenuDown,
+    folderMapCommands,
   };
 };
 

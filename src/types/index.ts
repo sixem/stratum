@@ -19,6 +19,7 @@ export type {
   CopyPlan,
   CopyReport,
   DeleteReport,
+  DirChildrenResult,
   MovedTransferEntry,
   DriveInfo,
   EntryMeta,
@@ -47,10 +48,12 @@ export type {
   DirChangedEvent,
   DirRenameEvent,
 } from "./fs";
+export type { EntryMetaSource, LookupSource, ThumbnailSource } from "./lookupSource";
 export type {
   ContextMenuItem,
   ContextMenuIcon,
   EntryContextTarget,
+  FolderMapCommands,
   PlaceContextSource,
   PlaceContextTarget,
 } from "./contextMenu";

@@ -66,7 +66,7 @@ export const WelcomeSetup = ({ onFinish }: WelcomeSetupProps) => {
 
         <div className="welcome-appearance">
           <fieldset className="welcome-group">
-            <legend>Theme</legend>
+            <legend>Appearance</legend>
             <div className="welcome-themes">
               {[false, true].map((darkMode) => (
                 <label className="welcome-theme welcome-choice" key={String(darkMode)}>
@@ -76,14 +76,15 @@ export const WelcomeSetup = ({ onFinish }: WelcomeSetupProps) => {
                     checked={draft.darkMode === darkMode}
                     onChange={() => setDraft((current) => ({ ...current, darkMode }))}
                   />
-                  {darkMode ? "Darker" : "Dark"}
+                  {/* Same names as Settings > Appearance, where Dark Mode is a toggle. */}
+                  {darkMode ? "Dark Mode" : "Default"}
                 </label>
               ))}
             </div>
           </fieldset>
 
           <fieldset className="welcome-group">
-            <legend>Flair color</legend>
+            <legend>Accent color</legend>
             <div className="welcome-color-options">
               {ACCENT_THEMES.map(({ id: accentTheme, label }) => (
                 <TooltipWrapper key={accentTheme} text={label}>

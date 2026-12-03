@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { useDriveInfo } from "@/hooks/domain/filesystem/useDriveInfo";
-import { useStatusLabels } from "@/hooks/domain/metadata/useStatusLabels";
+import { useCountLabel, type SelectionStatus } from "@/hooks/domain/metadata/useStatusLabels";
 import { useScrollRequest } from "@/hooks/perf/scroll";
 import type { ScrollAlignment } from "@/hooks/perf/scroll";
 import { useRemoteNavigation } from "@/components/remote/useRemoteNavigation";
@@ -33,7 +33,7 @@ import { useTabReveal } from "@/hooks/ui/view/useTabReveal";
 import { useSettingsStore } from "@/modules";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { hideBottomPane, setBottomPaneActive, useBottomPaneStore } from "@/modules/bottomPaneStore";
-import { folderPathKey, getNextTrailPath } from "@/lib";
+import { folderPathKey, getNextTrailPath, normalizeTypedPath } from "@/lib";
 import type { useFileManager } from "@/hooks/domain/filesystem/useFileManager";
 import type { useFileDrop } from "@/hooks/domain/filesystem/useFileDrop";
 import { bottomPaneKeys } from "./bottomPaneKeys";
@@ -46,7 +46,8 @@ export type PaneDrop = ReturnType<typeof useFileDrop>;
 export type PaneSummary = {
   path: string;
   countLabel: string;
-  selectionLabel: string;
+  // The status bar labels this selection itself; null hides the label.
+  selection: SelectionStatus | null;
   loadingPath: string | null;
   failedPath: string | null;
 };
@@ -88,18 +89,30 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   const { currentDriveInfo } = useDriveInfo({
     currentPath: path, drives: upper.drives, driveInfo: upper.driveInfo,
   });
-  const { countLabel, selectionLabel } = useStatusLabels({
+  const countLabel = useCountLabel({
     isFiltered: !!tabs.searchValue.trim(), visibleCount: dir.entries.length, totalCount: dir.totalCount,
     unsupportedNameCount: dir.unsupportedNameCount,
-    currentDriveInfo, selected: selection.selected, entryMeta: meta.entryMeta,
+    currentDriveInfo,
   });
+  const mapVisible = !!tabs.activeTab?.mapVisit;
+  const selectionStatus = useMemo<SelectionStatus | null>(
+    () => mapVisible ? null : { selected: selection.selected, entryMeta: meta.entryMeta },
+    [mapVisible, meta.entryMeta, selection.selected],
+  );
   useLayoutEffect(() => {
-    onSummary({ path, countLabel, selectionLabel: tabs.activeTab?.mapVisit ? "" : selectionLabel, loadingPath: remote || terminal ? null : dir.loadingPath,
+    onSummary({ path, countLabel, selection: selectionStatus, loadingPath: remote || terminal ? null : dir.loadingPath,
       failedPath: !remote && !terminal && dir.failedPath && folderPathKey(dir.failedPath) === folderPathKey(tabs.displayPath)
         ? dir.failedPath : null });
-  }, [onSummary, path, countLabel, selectionLabel, remote, terminal, dir.loadingPath, dir.failedPath, tabs.displayPath, tabs.activeTab?.mapVisit]);
+  }, [onSummary, path, countLabel, selectionStatus, remote, terminal, dir.loadingPath, dir.failedPath, tabs.displayPath]);
   // The listing can commit one render before its tab is updated.
   const remoteNav = useRemoteNavigation(remote, "bottom");
+  // The bottom pane has no breadcrumbs, so keep the end of a long path (the open folder) in view.
+  const addressValue = remote ? remoteNav.path : draft;
+  const revealAddressEnd = useCallback(() => {
+    const input = address.current;
+    if (input && document.activeElement !== input) input.scrollLeft = input.scrollWidth;
+  }, []);
+  useLayoutEffect(revealAddressEnd, [addressValue, revealAddressEnd]);
   // A refresh of the displayed query can keep its viewport mounted while it reads.
   const refreshingView = busy && folderPathKey(dir.loadingPath ?? "") === folderPathKey(path) &&
     dir.displayedQueryKey === buildQueryKey(path, { search: tabs.searchValue, sort: tabs.sortState });
@@ -169,10 +182,10 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     tabs.setSearch("");
     focusFiles();
   };
-  const browseFromView = (next: string) => {
+  const browseFromView = (next: string, intent?: "listing") => {
     if (!next.trim()) return;
     focusFiles();
-    tabs.browseTo(next);
+    tabs.browseTo(next, intent);
   };
   const openNew = tabs.openInNewTab;
   const openLocationTab = useCallback((location: string) => {
@@ -225,7 +238,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     folder, actions, address, files, paths, ready, closeTab, commandsBlocked, gridColumns,
     openContextMenu: paneActions.openKeyboardContextMenu,
     startRename: paneActions.handleRenameStart, clearSelection: paneActions.clearSelectionForVisit,
-    undo: paneActions.undo, moveEntries: paneActions.moveEntries,
+    undo: paneActions.undo, moveEntries: paneActions.moveEntries, pasteEntries: paneActions.pasteEntries,
     paneFileCommands: paneActions.paneFileCommands,
     scrollTo: (index) => { focusFiles(); scrollTo(index); },
     handleTypeahead, handleTabJump, searchInput, clearSearchAndFocusFiles, browseFromView,
@@ -282,8 +295,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       >
         <ChevronDownIcon />
       </ToolbarIconButton>
-      <form onSubmit={event => { event.preventDefault(); if (remote) remoteNav.submit(); else navigate(draft.trim()); focusFiles(); }}>
-        <input ref={address} aria-label="Bottom pane folder" value={remote ? remoteNav.path : draft} placeholder="Folder path" onChange={event => (remote ? remoteNav.setPath : setDraft)(event.target.value)} />
+      <form onSubmit={event => { event.preventDefault(); if (remote) remoteNav.submit(); else navigate(normalizeTypedPath(draft.trim())); focusFiles(); }}>
+        <input ref={address} aria-label="Bottom pane folder" value={addressValue} placeholder="Folder path" onBlur={revealAddressEnd} onChange={event => (remote ? remoteNav.setPath : setDraft)(event.target.value)} />
       </form>
       <label className="bottom-search">
         <FileFilterHint id={filterHintId}><FilterIcon /></FileFilterHint>
@@ -319,7 +332,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       </ToolbarIconButton>
     </nav>
     <TabsBar pane="bottom" tabs={tabs.tabs} activeId={tabs.activeTabId} showTabNumbers={tabNumbers} fixedWidthTabs={fixedWidth}
-      onSelect={tabs.selectTab} onClose={closeTab} onNew={tabs.newTab} onNewPowerShell={tabs.newPowerShellTab} onReorder={tabs.reorderTabs}
+      onSelect={tabs.selectTab} onClose={closeTab} onNew={tabs.newTab} onReopenClosed={tabs.reopenClosedTab} onNewPowerShell={tabs.newPowerShellTab} onReorder={tabs.reorderTabs}
       onMoveTab={(id, receive) => tabs.moveTab(id, receive, id === activeTabId ? scrollTop.current ?? undefined : undefined)}
       onReceiveTab={(transfer, index) => {
         if (activeTabId && scrollTop.current !== null) setTabScrollTop(activeTabId, scrollTop.current);
@@ -362,6 +375,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
         scrollRequest={scrollRequest} selectedPaths={selection.selected} onSelectItem={paneActions.handleSelectItemWithRename}
         onSetSelection={paneActions.handleSelectionChange} onClearSelection={paneActions.handleClearSelection}
         onOpenDir={browseFromView} onOpenDirNewTab={openNew} onGoUp={() => dir.parentPath && navigate(dir.parentPath)} canGoUp={!!dir.parentPath}
+        onClearSearch={() => tabs.setSearch("")}
         sortState={tabs.sortState} onSortChange={paneActions.changeSort}
         entryMeta={meta.entryMeta} onRequestMeta={meta.requestEntryMeta} onStartDragOut={dragOut}
         onCreateFile={paneActions.createFile} onCreateFolder={paneActions.createFolder}
@@ -370,6 +384,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
         onRenameChange={paneActions.setRenameValue} onRenameCommit={paneActions.handleRenameCommit}
         onRenameCancel={paneActions.handleRenameCancel}
         onEntryContextMenu={paneActions.handleEntryContextMenu} onEntryContextMenuDown={paneActions.handleEntryContextMenuDown}
+        folderMapCommands={paneActions.folderMapCommands}
         onContextMenu={ready ? paneActions.handleLayoutContextMenu : undefined}
         onContextMenuDown={ready ? paneActions.handleLayoutContextMenuDown : undefined}
         onEntryPreviewPress={bottomPreview.onPress} onEntryPreviewRelease={upper.onEntryPreviewRelease}

@@ -79,6 +79,19 @@ impl Store {
         Ok(())
     }
 
+    // Bulk retry skips deliveries whose webhook is disabled or now points elsewhere.
+    pub fn retry_all(&self) -> Result<usize, String> {
+        self.conn.execute("UPDATE deliveries SET state='pending', attempts=0,due=?1,error=NULL
+            WHERE state='failed' AND EXISTS(SELECT 1 FROM hooks h WHERE h.id=deliveries.hook
+            AND (h.enabled OR deliveries.kind='webhook.test') AND h.fingerprint=deliveries.fingerprint)",params![now()]).map_err(storage)
+    }
+
+    pub fn dismiss_failed(&self) -> Result<usize, String> {
+        self.conn
+            .execute("DELETE FROM deliveries WHERE state='failed'", [])
+            .map_err(storage)
+    }
+
     pub fn dismiss(&self, id: Option<i64>) -> Result<(), String> {
         if let Some(id) = id {
             self.conn

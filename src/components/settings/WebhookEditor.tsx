@@ -20,6 +20,8 @@ export function WebhookEditor({ hook, types, busy, save, cancel }: {
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [clearToken, setClearToken] = useState(false);
+  // URLs can embed secrets, so they stay masked until the user asks to check them.
+  const [showUrl, setShowUrl] = useState(false);
   const [enabled, setEnabled] = useState(hook?.enabled ?? true);
   const [events, setEvents] = useState(hook?.events ?? ["transfer.completed", "transfer.failed", "transfer.cancelled"]);
 
@@ -36,10 +38,11 @@ export function WebhookEditor({ hook, types, busy, save, cancel }: {
             onChange={event => setName(event.target.value)} />
         </label>
         <label className="webhook-field">{hook ? "Replace URL" : "Destination URL"}
-          <input name="url" className="settings-backup-input" type="password" autoComplete="off" spellCheck={false}
+          <input name="url" className="settings-backup-input" type={showUrl ? "text" : "password"} autoComplete="off" spellCheck={false}
             required={!hook} value={url} onChange={event => setUrl(event.target.value)}
             placeholder={hook ? `Saved at ${hook.origin}` : "https://example.com/webhook"} />
         </label>
+        <SettingsCheckbox checked={showUrl} onChange={e => setShowUrl(e.target.checked)}>Show URL while typing</SettingsCheckbox>
         <label className="webhook-field">Bearer token
           <input name="token" className="settings-backup-input" type="password" autoComplete="new-password"
             spellCheck={false} value={token} disabled={clearToken} onChange={event => setToken(event.target.value)}

@@ -5,12 +5,14 @@ import { jumpThroughTabHistory, visitPath } from "../hooks/domain/session/tabHis
 
 import { resolveCrumbTrailPath } from "./crumbTrail.ts";
 
-export function navigateRemoteTab(tab: RemoteTab, destination: { path: string } | "back" | "forward", offset = 0, expectedPath?: string): RemoteTab {
+export function navigateRemoteTab(tab: RemoteTab, destination: { path: string; intent?: "listing" } | "back" | "forward", offset = 0, expectedPath?: string): RemoteTab {
   const { back = [], forward = [] } = tab.remoteHistory ?? {};
   const from = tab.remote.path;
   const remoteHistory = { back: [...back], forward: [...forward] };
   const current = tab.mapVisit ?? from;
-  const next = typeof destination === "object" ? destination.path
+  if (typeof destination === "object" && from === destination.path && (!tab.mapVisit || destination.intent !== "listing")) return tab;
+  const next = typeof destination === "object" ? (tab.mapVisit && !destination.intent
+    ? { path: destination.path, id: crypto.randomUUID() } : destination.path)
     : jumpThroughTabHistory(remoteHistory, destination, current, offset, 40, expectedPath);
   if (!next || next === current) return tab;
   const path = visitPath(next);

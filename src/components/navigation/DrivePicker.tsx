@@ -1,5 +1,5 @@
 // Compact drive selector used in the path bar.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
   activeDrive,
   buildDriveTooltip,
@@ -23,6 +23,8 @@ type DrivePickerProps = {
   driveInfo: DriveInfo[];
   indexedSearchState?: IndexedSearchServiceState;
   collapseOnBlur?: boolean;
+  // Show the volume name after each letter and a fill behind it for how full it is in the expanded list.
+  showDetails?: boolean;
   onSelect: (path: string) => void;
   onSelectNewTab?: (path: string) => void;
 };
@@ -52,6 +54,15 @@ const buildDriveAriaLabel = (driveLabel: string, state?: DriveMarkerState) => {
   return state ? `${driveLabel}. Indexed search ${formatIndexedDriveState(state).toLowerCase()}.` : driveLabel;
 };
 
+// Used share of the drive from 0 to 1, or null when its size is unknown.
+const driveUsedFraction = (info?: DriveInfo) => {
+  if (info?.total == null || info.free == null || info.total <= 0) return null;
+  return Math.min(1, Math.max(0, (info.total - info.free) / info.total));
+};
+
+// The usage fill moves from neutral to warning to danger as space runs out.
+const driveUsageLevel = (used: number) => (used >= 0.9 ? "full" : used >= 0.75 ? "filling" : "ok");
+
 const DriveStatusMarker = ({ state }: { state?: DriveMarkerState }) => {
   if (!state) return null;
   return <span className="drive-picker-status" data-state={state} aria-hidden="true" />;
@@ -64,6 +75,7 @@ export const DrivePicker = ({
   driveInfo,
   indexedSearchState,
   collapseOnBlur = false,
+  showDetails = true,
   onSelect,
   onSelectNewTab,
 }: DrivePickerProps) => {
@@ -216,6 +228,8 @@ export const DrivePicker = ({
                   const indexedState = getDriveIndexState(info, indexedSearchState);
                   const driveLabel = formatDriveLabel(drive);
                   const isActive = driveKey === activeKey;
+                  const volumeName = showDetails ? info?.label?.trim() || null : null;
+                  const used = showDetails ? driveUsedFraction(info) : null;
                   const tooltipText = buildDriveTooltip(driveLabel, info, indexedState === "checking" ? "Checking index" : undefined);
                   return (
                     <TooltipWrapper key={drive} text={tooltipText}>
@@ -223,6 +237,8 @@ export const DrivePicker = ({
                         type="button"
                         role="menuitem"
                         className={`drive-picker-item${isActive ? " is-active" : ""}`}
+                        data-usage={used == null ? undefined : driveUsageLevel(used)}
+                        style={used == null ? undefined : { "--drive-used": used } as CSSProperties}
                         data-location-path={drive}
                         aria-label={buildDriveAriaLabel(driveLabel, indexedState)}
                         pressOnPointerDown={false}
@@ -235,6 +251,7 @@ export const DrivePicker = ({
                         <span className="drive-picker-item-content">
                           <DriveStatusMarker state={indexedState} />
                           <span>{driveLabel}</span>
+                          {volumeName ? <span className="drive-picker-item-detail">{volumeName}</span> : null}
                         </span>
                       </PressButton>
                     </TooltipWrapper>

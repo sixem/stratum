@@ -79,6 +79,7 @@ mod tests {
             let attrs = Attrs {
                 mode: Some(mode),
                 size: None,
+                accessed: None,
                 modified: None,
             };
             let mut bytes = Vec::new();
@@ -92,6 +93,7 @@ mod tests {
             assert!(MoveMode::from_source(&Attrs {
                 mode,
                 size: None,
+                accessed: None,
                 modified: None
             })
             .is_err());

@@ -157,7 +157,7 @@ export const useFileListController = ({
   const showCreatePrompt = useCreateEntryPrompt();
   const emptyActions: EmptyActions = useMemo(() => {
     if (view.searchQuery.trim()) {
-      return undefined;
+      return view.onClearSearch ? [{ label: "Clear filter", onClick: view.onClearSearch }] : undefined;
     }
 
     const actions: NonNullable<EmptyActions> = [];
@@ -190,7 +190,7 @@ export const useFileListController = ({
         }),
     });
     return actions;
-  }, [creation, showCreatePrompt, view.canGoUp, view.currentPath, view.onGoUp, view.searchQuery]);
+  }, [creation, showCreatePrompt, view.canGoUp, view.currentPath, view.onGoUp, view.onClearSearch, view.searchQuery]);
 
   return {
     isDeletePending,

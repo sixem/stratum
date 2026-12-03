@@ -19,6 +19,9 @@ export type LoadDirOptions = ListDirOptions & {
   silent?: boolean;
   suppressError?: boolean;
   reuseNameSnapshot?: boolean;
+  // Watched entries that changed. When the displayed listing can absorb them,
+  // only these rows are read again instead of the whole folder.
+  changedPaths?: readonly string[];
   linked?: LinkedNavigation & { onCommit: () => void };
 };
 

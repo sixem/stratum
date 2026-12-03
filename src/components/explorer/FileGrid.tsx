@@ -4,6 +4,7 @@ import { shallow } from "zustand/shallow";
 import { useScrollToIndex } from "@/hooks";
 import { useDeferredRemovals, useRemovalViewport } from "./fileView/useDeferredRemovals";
 import { PendingRemoval } from "./fileView/PendingRemoval";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
 import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
 import { useSettingsStore } from "@/modules";
 import { DEFAULT_FILE_ICON_KEY } from "@/constants/fileIcons";
@@ -37,6 +38,10 @@ const FileGrid = ({
   dragDrop,
   creation,
 }: FileGridProps) => {
+  // The grid is where thumbnails and metadata are displayed, so it subscribes to
+  // their sources here instead of having the app shell re-render on each batch.
+  const thumbnails = useLookupSnapshot(thumbs.thumbnails);
+  const entryMeta = useLookupSnapshot(metadata.entryMeta);
   const isCut = useCutEntries(view.remoteProfileId);
   const usePaneSession = getPaneSessionStore(grid.pane);
   const defaultTabGridSize = useSettingsStore(getDefaultTabGridSize);
@@ -167,10 +172,10 @@ const FileGrid = ({
     viewKey: view.viewKey,
     visibleItems: liveVisible,
     isResizing,
-    entryMeta: metadata.entryMeta,
+    entryMeta,
     onRequestMeta: metadata.onRequestMeta,
     thumbnailsEnabled: thumbs.thumbnailsEnabled,
-    thumbnails: thumbs.thumbnails,
+    thumbnails,
     onRequestThumbs: requestThumbs,
     thumbResetKey: thumbs.thumbResetKey,
     thumbnailAppIcons: thumbs.thumbnailAppIcons,
@@ -186,7 +191,7 @@ const FileGrid = ({
   useGridTooltip({
     viewportRef,
     entryByPath: view.entryByPath,
-    entryMeta: metadata.entryMeta,
+    entryMeta,
     disabled: interactionActive,
   });
 

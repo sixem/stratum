@@ -59,11 +59,17 @@ impl Diagnostics {
 }
 pub(super) fn spawn(host: &str) -> Result<(Child, Wire, Diagnostics), String> {
     #[cfg(test)]
-    if host == "stratum-disposable" {
+    if matches!(
+        host,
+        "stratum-disposable" | "stratum-disposable-alias" | "stratum-disposable-no-setstat"
+    ) {
         if let Some(server) = std::env::var_os("STRATUM_SFTP_TEST_SUBSYSTEM") {
             // The fixture runs OpenSSH's actual subsystem on private pipes.
             // No listening port, SSH credentials, or external host is needed.
             let mut cmd = Command::new(server);
+            if host == "stratum-disposable-no-setstat" {
+                cmd.arg("-P").arg("setstat,fsetstat");
+            }
             cmd.arg("-d").arg(
                 std::env::var("STRATUM_SFTP_OPERATIONS_DIR")
                     .map_err(|_| "Missing test fixture.")?,
@@ -158,15 +164,35 @@ fn explain(message: &str, fallback: &str) -> String {
     if lower.contains("subsystem request failed") {
         return "The host does not provide the SFTP subsystem.".into();
     }
-    match message.lines().rev().find(|line| !line.trim().is_empty()) {
-        Some(line) => format!(
-            "{fallback} {}",
+    let last_line = message
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map(|line| {
             line.chars()
                 .filter(|c| !c.is_control())
                 .take(300)
                 .collect::<String>()
-        ),
-        None => fallback.to_owned(),
+        });
+    // Network failures replace the generic transport fallback with a next step,
+    // and keep OpenSSH's own line as the detail.
+    let network = if lower.contains("could not resolve hostname") {
+        Some("SSH could not find this host name. Check the destination or its Host entry in your SSH config.")
+    } else if lower.contains("connection refused") {
+        Some("The host refused the SSH connection. Check that SSH is running and the port in your SSH config.")
+    } else if lower.contains("timed out")
+        || lower.contains("network is unreachable")
+        || lower.contains("no route to host")
+    {
+        Some("SSH could not reach this host. Check the address and your network or VPN.")
+    } else {
+        None
+    };
+    match (network, last_line) {
+        (Some(hint), Some(line)) => format!("{hint} Details: {line}"),
+        (Some(hint), None) => hint.to_owned(),
+        (None, Some(line)) => format!("{fallback} {line}"),
+        (None, None) => fallback.to_owned(),
     }
 }
 
@@ -188,6 +214,15 @@ mod tests {
         )
         .contains("update the affected entry"));
         assert!(explain("Connection refused", "SFTP failed.").contains("Connection refused"));
+        let timeout = explain(
+            "ssh: connect to host 10.255.255.1 port 22: Connection timed out",
+            "The SSH connection closed.",
+        );
+        assert!(timeout.starts_with("SSH could not reach this host."));
+        assert!(timeout.ends_with("Connection timed out"));
+        assert!(explain("ssh: Could not resolve hostname nope: No such host is known.", "")
+            .contains("could not find this host name"));
+        assert!(explain("Connection reset by peer", "SFTP failed.").starts_with("SFTP failed."));
     }
 
     #[test]

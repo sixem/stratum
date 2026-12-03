@@ -306,3 +306,5 @@
   --scroll-area-thumb-width: 5px;
   --scroll-area-thumb-inset: 4px;
 }
+
+.map-tool-divider { align-self: center; width: 1px; height: 16px; background: var(--stroke); margin-inline: 2px; }

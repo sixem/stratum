@@ -61,8 +61,8 @@ fn thumbnail_reads_large_images_and_cancellation_preserves_the_session() {
                 .map_err(|error| error.message().to_owned())
                 .unwrap()
                 .unwrap();
-            let closes = wire.request_counts[wire::Request::Close as usize];
-            let reads = wire.request_counts[wire::Request::Read as usize];
+            let closes = wire.request_counts()[wire::Request::Close as usize];
+            let reads = wire.request_counts()[wire::Request::Read as usize];
             let mut checks = 0;
             let cancelled = thumbnail::read(&mut wire, &remote, &identity, &mut || {
                 checks += 1;
@@ -74,20 +74,20 @@ fn thumbnail_reads_large_images_and_cancellation_preserves_the_session() {
             })
             .await;
             assert!(cancelled.is_err());
-            assert!(wire.request_counts[wire::Request::Read as usize] > reads);
+            assert!(wire.request_counts()[wire::Request::Read as usize] > reads);
             assert_eq!(
-                wire.request_counts[wire::Request::Close as usize],
+                wire.request_counts()[wire::Request::Close as usize],
                 closes + 1
             );
 
-            let lstats = wire.request_counts[wire::Request::Lstat as usize];
+            let lstats = wire.request_counts()[wire::Request::Lstat as usize];
             let data = thumbnail::read(&mut wire, &remote, &identity, &mut || Ok(()))
                 .await
                 .map_err(|error| error.message().to_owned())
                 .unwrap()
                 .unwrap();
             assert_eq!(
-                wire.request_counts[wire::Request::Lstat as usize],
+                wire.request_counts()[wire::Request::Lstat as usize],
                 lstats + 1
             );
             assert_eq!(data, png);
@@ -126,9 +126,9 @@ fn cancelled_listing_closes_its_handle_and_preserves_the_session() {
             .unwrap();
         {
             let mut wire = session.wire.lock().await;
-            let old_opens = wire.request_counts[wire::Request::OpenDir as usize];
-            let old_closes = wire.request_counts[wire::Request::Close as usize];
-            let old_reads = wire.request_counts[wire::Request::ReadDir as usize];
+            let old_opens = wire.request_counts()[wire::Request::OpenDir as usize];
+            let old_closes = wire.request_counts()[wire::Request::Close as usize];
+            let old_reads = wire.request_counts()[wire::Request::ReadDir as usize];
             let mut checkpoints = 0;
             let result = session
                 .complete(
@@ -145,15 +145,15 @@ fn cancelled_listing_closes_its_handle_and_preserves_the_session() {
                 .await;
             assert!(result.is_err());
             assert_eq!(
-                wire.request_counts[wire::Request::OpenDir as usize],
+                wire.request_counts()[wire::Request::OpenDir as usize],
                 old_opens + 1
             );
             assert_eq!(
-                wire.request_counts[wire::Request::Close as usize],
+                wire.request_counts()[wire::Request::Close as usize],
                 old_closes + 1
             );
             assert_eq!(
-                wire.request_counts[wire::Request::ReadDir as usize],
+                wire.request_counts()[wire::Request::ReadDir as usize],
                 old_reads + 1
             );
         }

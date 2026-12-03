@@ -18,6 +18,8 @@ type UseLayoutMenuItemsOptions = {
   menuOpenPwsh: boolean;
   menuOpenWsl: boolean;
   onOpenShell: (kind: ShellKind, path: string) => void;
+  // "Show hidden items" for this folder's kind (local or remote), shown after sorting.
+  hiddenItems?: { shown: boolean; onToggle: () => void };
 };
 
 export const useLayoutMenuItems = ({
@@ -33,6 +35,7 @@ export const useLayoutMenuItems = ({
   menuOpenPwsh,
   menuOpenWsl,
   onOpenShell,
+  hiddenItems,
 }: UseLayoutMenuItemsOptions) => {
   const clipboard = useClipboardStore((state) => state.clipboard);
   const remoteClipboard = useClipboardStore((state) => state.remote);
@@ -123,11 +126,16 @@ export const useLayoutMenuItems = ({
       ...shellItems,
       { kind: "divider", id: "layout-divider-sort" },
       ...sortItems,
+      ...(hiddenItems ? [
+        { kind: "divider", id: "layout-divider-hidden" } as ContextMenuItem,
+        { id: "layout-show-hidden", label: "Show hidden items", active: hiddenItems.shown, onSelect: hiddenItems.onToggle },
+      ] : []),
     ];
   }, [
     clipboard,
     remoteClipboard,
     currentPath,
+    hiddenItems,
     openCreatePrompt,
     onCreateFile,
     onCreateFolder,

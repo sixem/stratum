@@ -2,7 +2,10 @@
 mod download;
 pub(super) use download::{download_to, ModifiedTime};
 
-use super::wire::{put_string, Attrs, Error, Fields, Reply, Request, Result, Wire};
+use super::wire::{
+    put_string, Attrs, Call, Error, Fields, Pipe, Reply, Request, Result, Wire, PIPELINE,
+};
+use std::collections::VecDeque;
 
 pub(crate) const MAX_READ: usize = 1024 * 1024;
 pub(super) const CHUNK: usize = 64 * 1024;
@@ -91,25 +94,95 @@ pub(super) async fn metadata(wire: &mut Wire, handle: &[u8]) -> Result<(u64, Opt
 }
 
 // Check the path and open handle in one round trip before a copy window.
-pub(super) async fn source_metadata(
-    wire: &mut Wire,
-    path: &str,
-    handle: &[u8],
-) -> Result<(Attrs, Attrs)> {
+pub(super) async fn source_metadata(pipe: &Pipe, path: &str, handle: &[u8]) -> Result<(Attrs, Attrs)> {
     let mut path_payload = Vec::new();
     put_string(&mut path_payload, path.as_bytes());
     let mut handle_payload = Vec::new();
     put_string(&mut handle_payload, handle);
-    let replies = wire
-        .window(
-            &[
-                (Request::Lstat, path_payload),
-                (Request::Fstat, handle_payload),
-            ],
-            Reply::Attrs,
-        )
-        .await?;
-    Ok((Fields(&replies[0]).attrs()?, Fields(&replies[1]).attrs()?))
+    let named = pipe.start(Request::Lstat, &path_payload, Reply::Attrs).await?;
+    let opened = pipe.start(Request::Fstat, &handle_payload, Reply::Attrs).await?;
+    let named = named.finish().await;
+    let opened = opened.finish().await;
+    if let Err(error @ Error::Transport(_)) = opened {
+        return Err(error);
+    }
+    let (named, opened) = (named?, opened?);
+    Ok((Fields(&named).attrs()?, Fields(&opened).attrs()?))
+}
+
+fn read_changed(error: Error) -> Error {
+    match error {
+        Error::Eof => Error::Request("The remote file changed during reading.".into()),
+        other => other,
+    }
+}
+
+// Sequential reads of one open handle with up to PIPELINE requests in flight.
+// Callers take bytes in order while later requests are still on the wire.
+pub(super) struct ReadStream<'a> {
+    pipe: &'a Pipe,
+    handle: &'a [u8],
+    next: u64,
+    end: u64,
+    queue: VecDeque<(u64, usize, Call)>,
+}
+
+impl<'a> ReadStream<'a> {
+    pub fn new(pipe: &'a Pipe, handle: &'a [u8], offset: u64, length: u64) -> Self {
+        Self {
+            pipe,
+            handle,
+            next: offset,
+            end: offset.saturating_add(length),
+            queue: VecDeque::with_capacity(PIPELINE),
+        }
+    }
+
+    async fn issue(&self, offset: u64, length: usize) -> Result<Call> {
+        let mut payload = Vec::with_capacity(self.handle.len() + 16);
+        put_string(&mut payload, self.handle);
+        payload.extend_from_slice(&offset.to_be_bytes());
+        payload.extend_from_slice(&(length as u32).to_be_bytes());
+        self.pipe.start(Request::Read, &payload, Reply::Data).await
+    }
+
+    async fn chunk(&mut self) -> Result<Vec<u8>> {
+        while self.queue.len() < PIPELINE && self.next < self.end {
+            let length = (self.end - self.next).min(CHUNK as u64) as usize;
+            let call = self.issue(self.next, length).await?;
+            self.queue.push_back((self.next, length, call));
+            self.next += length as u64;
+        }
+        let (start, length, call) = self
+            .queue
+            .pop_front()
+            .ok_or_else(|| Error::Request("Remote read exceeds the allowed range.".into()))?;
+        let reply = call.finish().await.map_err(read_changed)?;
+        let data = Fields(&reply).string()?;
+        if data.is_empty() || data.len() > length {
+            return Err(Error::Transport("Invalid SFTP file data.".into()));
+        }
+        // A server may return a short DATA packet. Reissue only the missing tail,
+        // ahead of the requests that are already in flight.
+        if data.len() < length {
+            let rest = start + data.len() as u64;
+            let call = self.issue(rest, length - data.len()).await?;
+            self.queue.push_front((rest, length - data.len(), call));
+        }
+        Ok(data.to_vec())
+    }
+
+    // Exactly `length` bytes. Blocks are CHUNK multiples, so chunks never straddle them.
+    pub async fn read(&mut self, length: usize) -> Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(length);
+        while bytes.len() < length {
+            bytes.extend(self.chunk().await?);
+        }
+        if bytes.len() != length {
+            return Err(Error::Transport("Invalid SFTP file data.".into()));
+        }
+        Ok(bytes)
+    }
 }
 
 pub(super) async fn read_window(

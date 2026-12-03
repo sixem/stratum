@@ -1,11 +1,15 @@
 // Entry metadata cache + batching for file size/modified lookups.
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+// Published snapshots go to a stable LookupStore rather than React state, so the
+// owner (the app shell or the bottom pane) does not re-render on every flush.
+// Views that show sizes and dates subscribe through useLookupSnapshot.
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import { statEntries } from "@/api";
 import { META_CACHE_LIMIT, META_FLUSH_INTERVAL_MS } from "@/constants";
+import { LookupStore } from "@/lib/lookupStore";
 import { PathSnapshot } from "@/lib/pathSnapshot";
 import { folderPathKey, getParentPath } from "@/lib/paths";
-import type { EntryMeta, FileEntry } from "@/types";
+import type { EntryMeta, EntryMetaSource, FileEntry } from "@/types";
 import { EntryMetaRefreshQueue } from "./entryMetaRefreshQueue";
 import { getInlineEntryMeta } from "./fileManager.query";
 import type { FileManagerDebug, MetaRequestOptions } from "./fileManager.types";
@@ -20,8 +24,7 @@ type UseEntryMetaCacheOptions = {
 };
 
 export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions) => {
-  const [entryMeta, setEntryMeta] = useState(() => new PathSnapshot<EntryMeta>());
-  const entryMetaRef = useRef(entryMeta);
+  const [entryMeta] = useState(() => new LookupStore(new PathSnapshot<EntryMeta>()));
   const pendingMetaRef = useRef(new Map<string, symbol>());
   const metaCacheRef = useRef<Map<string, EntryMeta>>(new Map());
   const metaUpdatesRef = useRef(new Map<string, EntryMeta>());
@@ -52,13 +55,11 @@ export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions)
     const updates = metaUpdatesRef.current;
     if (updates.size === 0) return;
     // Publish one immutable directory snapshot for all completed stat batches.
-    const next = entryMetaRef.current.withUpdates(updates);
+    // Subscribers apply it as a transition (see useLookupSnapshot).
+    const next = entryMeta.getSnapshot().withUpdates(updates);
     updates.clear();
-    entryMetaRef.current = next;
-    startTransition(() => {
-      setEntryMeta(next);
-    });
-  }, [clearMetaFlushTimer]);
+    entryMeta.set(next);
+  }, [clearMetaFlushTimer, entryMeta]);
 
   const scheduleMetaFlush = useCallback(() => {
     if (metaFlushTimerRef.current != null || metaUpdatesRef.current.size === 0) return;
@@ -71,11 +72,11 @@ export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions)
     cache.set(meta.path, meta);
     if (!publish) return;
     const pending = metaUpdatesRef.current;
-    const previous = pending.get(meta.path) ?? entryMetaRef.current.get(meta.path);
+    const previous = pending.get(meta.path) ?? entryMeta.getSnapshot().get(meta.path);
     if (!previous || previous.size !== meta.size || previous.modified !== meta.modified) {
       pending.set(meta.path, meta);
     }
-  }, []);
+  }, [entryMeta]);
 
   const scheduleWatchLookups = useCallback(() => {
     if (!watchQueue.ready || watchMetaTimerRef.current != null || watchLookupInFlightRef.current) return;
@@ -144,21 +145,17 @@ export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions)
         for (const meta of next.values()) storeEntryMeta(meta, false);
         trimMetaCache(cache);
       }
-      const snapshot = new PathSnapshot(next);
-      entryMetaRef.current = snapshot;
-      // Treat large metadata refreshes as non-urgent UI work.
-      startTransition(() => {
-        setEntryMeta(snapshot);
-      });
+      // Subscribers treat large metadata refreshes as non-urgent UI work.
+      entryMeta.set(new PathSnapshot(next));
     },
-    [clearMetaFlushTimer, storeEntryMeta, trimMetaCache, watchQueue],
+    [clearMetaFlushTimer, entryMeta, storeEntryMeta, trimMetaCache, watchQueue],
   );
 
   const requestEntryMeta = useCallback(
     async (paths: string[], options?: MetaRequestOptions): Promise<EntryMeta[]> => {
       if (paths.length === 0) return [];
       const unique = Array.from(new Set(paths.map((path) => path.trim()).filter(Boolean)));
-      const meta = entryMetaRef.current;
+      const meta = entryMeta.getSnapshot();
       const updates = metaUpdatesRef.current;
       const pending = pendingMetaRef.current;
       if (options?.force) {
@@ -217,7 +214,7 @@ export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions)
         }
       }
     },
-    [loadIdRef, perf, scheduleMetaFlush, scheduleWatchLookups, storeEntryMeta, trimMetaCache, watchQueue],
+    [entryMeta, loadIdRef, perf, scheduleMetaFlush, scheduleWatchLookups, storeEntryMeta, trimMetaCache, watchQueue],
   );
 
   useEffect(() => {
@@ -232,8 +229,9 @@ export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions)
     };
   }, [clearMetaFlushTimer, watchQueue]);
 
+  const entryMetaSource: EntryMetaSource = entryMeta;
   return {
-    entryMeta,
+    entryMeta: entryMetaSource,
     primeEntryMeta,
     setMetaListingPending,
     requestEntryMeta,

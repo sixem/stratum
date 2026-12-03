@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS indexed_recursive_directories (
     PRIMARY KEY (drive_path, relative_path)
 ) WITHOUT ROWID;
 
+-- Rows of an unpublished recursive build. They skip the catalog's search
+-- indexes until the build publishes and copies them in bulk.
+CREATE TABLE IF NOT EXISTS indexed_recursive_entries (
+    drive_path TEXT NOT NULL,
+    path TEXT NOT NULL,
+    normalized_name TEXT NOT NULL,
+    kind INTEGER NOT NULL,
+    size_bytes INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS indexed_recursive_entries_drive_idx
+    ON indexed_recursive_entries(drive_path);
+
 CREATE INDEX IF NOT EXISTS indexed_entries_normalized_name_idx
     ON indexed_entries(normalized_name);
 CREATE INDEX IF NOT EXISTS indexed_folder_parent_idx

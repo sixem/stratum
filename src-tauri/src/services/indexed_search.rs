@@ -5,6 +5,9 @@
 // and query-cache-backed reads.
 #[path = "indexed_search/catalog.rs"]
 mod catalog;
+#[cfg(windows)]
+#[path = "indexed_search/directory_crawl.rs"]
+mod directory_crawl;
 #[cfg(test)]
 #[path = "indexed_search/journal_batch.rs"]
 mod journal_batch;

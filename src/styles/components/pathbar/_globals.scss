@@ -30,6 +30,30 @@
   background: transparent;
 }
 
+// Confirms an action that removes data.
+.btn.danger {
+  color: #fff;
+  background: #c4413a;
+  border-color: #c4413a;
+}
+
+.btn.danger:hover {
+  background: #d24b43;
+  border-color: #d24b43;
+}
+
+// The main action of a dialog, such as OK or Apply.
+.btn.primary {
+  color: var(--surface-nav);
+  background: rgba(var(--accent-rgb), 0.82);
+  border-color: rgba(var(--accent-rgb), 0.82);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb), 0.92);
+  border-color: rgba(var(--accent-rgb), 0.92);
+}
+
 .btn-icon {
   width: 16px;
   height: 16px;

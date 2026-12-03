@@ -154,6 +154,9 @@
     dd { margin: 0; user-select: text; white-space: pre-wrap; }
     p { margin: 4px 0; }
     .recovery-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .recovery-bulk { align-items: center; padding: 6px 0 2px; font-size: var(--font-size-sm); }
+    .recovery-bulk > span { color: var(--muted); }
+    > p { font-size: var(--font-size-sm); }
   }
 
   .transfer-popover-clear {

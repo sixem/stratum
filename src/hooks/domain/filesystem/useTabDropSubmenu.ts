@@ -1,6 +1,7 @@
 // Manages delayed tab-hover submenu state for drag-drop destinations.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listDir } from "@/api";
+import { useSettingsStore } from "@/modules/settings.store";
 import { listRemoteTabFolders } from "@/modules/remoteTabFolders";
 import type { DropTarget, DropTargetSubmenuItem, TabDropSubmenuState } from "@/lib";
 import { folderPathKey, getParentPath, getPathName } from "@/lib";
@@ -171,6 +172,7 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
         const result = await listDir(path, {
           sort: { key: "name", dir: "asc" },
           fast: true,
+          showHidden: useSettingsStore.getState().showHiddenItems,
         }).catch(() => null);
         if (requestIdRef.current !== requestId) return;
         if (activeHostKeyRef.current !== hostKey) return;
@@ -230,7 +232,9 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
         return;
       }
 
-      if (target.kind !== "tab" && target.kind !== "remote-tab") {
+      // Tabs and sidebar folders (entries with a host id) open the menu.
+      const sidebarHost = target.kind === "entry" && Boolean(target.tabId);
+      if (target.kind !== "tab" && target.kind !== "remote-tab" && !sidebarHost) {
         closeSubmenu();
         return;
       }

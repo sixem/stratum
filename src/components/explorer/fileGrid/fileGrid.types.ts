@@ -8,7 +8,7 @@ import type {
 import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type { GridNameEllipsis, GridSize, ThumbnailFit } from "@/modules";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RenameCommitReason, RequestScopedThumbnails, SetVisibleThumbnails, SortState, ThumbnailLookup } from "@/types";
+import type { EntryMeta, EntryMetaSource, FileEntry, RenameCommitReason, RequestScopedThumbnails, SetVisibleThumbnails, SortState, ThumbnailSource } from "@/types";
 
 export type FileGridEntryContextTarget = {
   name: string;
@@ -35,6 +35,7 @@ export type FileGridViewProps = {
   smoothScroll: boolean;
   canGoUp?: boolean;
   onGoUp?: () => void;
+  onClearSearch?: () => void;
 };
 
 export type FileGridSelectionProps = {
@@ -61,8 +62,10 @@ export type FileGridRenameProps = {
   onRenameCancel: () => void;
 };
 
+// Metadata and thumbnails arrive as stable sources. FileGrid subscribes to them
+// so that loading updates re-render the grid without re-rendering its parents.
 export type FileGridMetadataProps = {
-  entryMeta: EntryMetaLookup;
+  entryMeta: EntryMetaSource;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
 };
 
@@ -70,7 +73,7 @@ export type FileGridThumbProps = {
   onVisibleEntries?: (entries: FileEntry[]) => void;
   externalPreview?: (entry: FileEntry) => string | undefined;
   thumbnailsEnabled: boolean;
-  thumbnails: ThumbnailLookup;
+  thumbnails: ThumbnailSource;
   onRequestThumbs: RequestScopedThumbnails;
   setVisibleThumbnails?: SetVisibleThumbnails;
   thumbnailFit: ThumbnailFit;

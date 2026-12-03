@@ -1,12 +1,16 @@
 // Manages thumbnail requests and caches by view settings.
+// Ready thumbnails are published to a stable LookupStore instead of React state,
+// so only the views that display thumbnails re-render as images arrive.
 import { listen } from "@tauri-apps/api/event";
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requestThumbnails, toThumbnailUrl } from "@/api";
 import { getExtension, getPathName, isSvgLikeExtension, makeDebug } from "@/lib";
 import { canThumbnailFile } from "@/lib/fileKind";
+import { LookupStore } from "@/lib/lookupStore";
 import { ThumbnailCache } from "./thumbnailCache";
 import type {
-  SetVisibleThumbnails, ThumbnailEvent, ThumbnailRequest, ThumbnailRequestOptions, ThumbnailScope,
+  SetVisibleThumbnails, ThumbnailEvent, ThumbnailLookup, ThumbnailRequest, ThumbnailRequestOptions,
+  ThumbnailScope, ThumbnailSource,
 } from "@/types";
 
 const buildOptionsKey = (options: ThumbnailRequestOptions, dark = options.darkSvgPreviews) => {
@@ -63,7 +67,7 @@ export const useThumbnails = (
   resetKey?: string,
 ) => {
   const [cache] = useState(() => new ThumbnailCache());
-  const [thumbnails, setThumbnails] = useState(() => cache.publish());
+  const [thumbnails] = useState(() => new LookupStore<ThumbnailLookup>(cache.publish()));
   // Both panes may need the same queued render. Deduplicate only within a visit
   // so each view can register its interest with the backend.
   const pending = useRef(new WeakMap<ThumbnailScope, Map<string, ThumbnailRequest>>());
@@ -77,10 +81,10 @@ export const useThumbnails = (
   const otherSvgThemeKeyRef = useRef(otherSvgThemeKey);
   const resetKeyRef = useRef(resetKey);
 
+  // Subscribers apply each new snapshot as a transition (see useLookupSnapshot).
   const publish = useCallback(() => {
-    const lookup = cache.publish();
-    startTransition(() => setThumbnails(lookup));
-  }, [cache]);
+    thumbnails.set(cache.publish());
+  }, [cache, thumbnails]);
 
   const setVisibleThumbnails = useCallback<SetVisibleThumbnails>((view, paths) => {
     if (cache.setVisible(view, paths)) publish();
@@ -107,8 +111,8 @@ export const useThumbnails = (
     otherSvgThemeKeyRef.current = otherSvgThemeKey;
     pending.current = new WeakMap();
     clearFlushTimer();
-    setThumbnails(cache.clear());
-  }, [cache, clearFlushTimer, optionsKey, otherSvgThemeKey]);
+    thumbnails.set(cache.clear());
+  }, [cache, clearFlushTimer, optionsKey, otherSvgThemeKey, thumbnails]);
 
   useEffect(() => {
     if (resetKey === undefined) return;
@@ -116,8 +120,8 @@ export const useThumbnails = (
     resetKeyRef.current = resetKey;
     pending.current = new WeakMap();
     clearFlushTimer();
-    setThumbnails(cache.clear());
-  }, [cache, clearFlushTimer, resetKey]);
+    thumbnails.set(cache.clear());
+  }, [cache, clearFlushTimer, resetKey, thumbnails]);
 
   useEffect(() => {
     return () => {
@@ -213,5 +217,6 @@ export const useThumbnails = (
     [cache, enabled, options, publish],
   );
 
-  return { thumbnails, requestThumbnails: request, setVisibleThumbnails, optionsKey };
+  const thumbnailSource: ThumbnailSource = thumbnails;
+  return { thumbnails: thumbnailSource, requestThumbnails: request, setVisibleThumbnails, optionsKey };
 };

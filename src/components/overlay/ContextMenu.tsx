@@ -44,6 +44,7 @@ import { useOverlayDismiss } from "./useOverlayDismiss";
 import { focusFirstMenuItem, handleContextMenuKey } from "./contextMenuKeyboard";
 import { TooltipWrapper } from "./Tooltip";
 import { PinShapeIcon } from "@/components/icons/PinShapeIcon";
+import { CheckmarkIcon } from "@/components/icons/uiIcons";
 import { useSettingsStore } from "@/modules";
 import type { PinShape } from "@/modules";
 
@@ -342,7 +343,7 @@ export const ContextMenu = ({
                 decoding="async"
                 onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
               />
-            ) : item.icon ? renderContextIcon(item.icon, pinShape) : checked ? "x" : ""}
+            ) : item.icon ? renderContextIcon(item.icon, pinShape) : checked ? <CheckmarkIcon className="context-check-mark" /> : ""}
           </span>
           {item.disabled && item.tooltip ? (
             <TooltipWrapper text={item.tooltip} withinContextMenu>{label}</TooltipWrapper>

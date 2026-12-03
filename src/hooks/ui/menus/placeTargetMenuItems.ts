@@ -65,9 +65,11 @@ export const buildPlaceTargetMenuItems = ({
 }: BuildPlaceTargetMenuItemsOptions): ContextMenuItem[] => {
   if (!target) return [];
   const path = target.path;
-  const items = [...tabActions];
+  const items = [...(target.actions ?? []), ...tabActions];
   if (!path) return items;
   if (items.length) items.push({ kind: "divider", id: "place-target-divider-tab" });
+  // The folder map supplies its own open commands, since opening a folder there redraws the map.
+  const inMap = target.source === "map";
   const existing = places.find(place => placeKey(place) === placeKey(target));
   const isPinned = existing?.pinned === true;
   const remote = target.hostId ? { hostId: target.hostId, path } : undefined;
@@ -84,12 +86,12 @@ export const buildPlaceTargetMenuItems = ({
       );
     }
   } else {
-    const hasFolderActions = isSidebarPlaceTarget(target) || target.source === "tab";
+    const hasFolderActions = isSidebarPlaceTarget(target) || target.source === "tab" || inMap;
     const parent = hasFolderActions ? getParentPath(path) : null;
     const hasParent = parent && folderPathKey(parent) !== folderPathKey(path);
     const folderName = getPathName(path);
     const { tabId } = target;
-    const open = tabId && onSelectTab ? () => onSelectTab(tabId) :
+    const open = inMap ? undefined : tabId && onSelectTab ? () => onSelectTab(tabId) :
       onOpenPath ? () => onOpenPath(path) : undefined;
     const navigationStart = items.length;
 
@@ -129,7 +131,7 @@ export const buildPlaceTargetMenuItems = ({
       });
     }
 
-    if (hasParent && onOpenPath) {
+    if (hasParent && onOpenPath && !inMap) {
       items.push({
         id: "place-target-open-parent",
         label: "Open parent folder",
@@ -166,7 +168,8 @@ export const buildPlaceTargetMenuItems = ({
           onSelect: () => onPasteIntoFolder(path),
         });
       }
-      if (hasParent && folderName) {
+      // The map adds its own rename, which also refreshes the map afterwards.
+      if (hasParent && folderName && !inMap) {
         items.push({
           id: "place-target-rename-folder",
           label: "Rename folder…",

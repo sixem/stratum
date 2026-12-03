@@ -1,6 +1,7 @@
 // Materialize an explicitly opened remote file without modifying the server.
 use super::{browse::check_path, file, manager, Remotes};
 mod local_copy;
+use crate::platform::windows::file_names::plain_component;
 use local_copy::{attachment_zone_hash, remove_unchanged_copy};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -135,38 +136,11 @@ fn local_name(path: &str) -> String {
         extension
     );
     let name = name.trim_end_matches([' ', '.']);
-    let stem = name.split('.').next().unwrap_or("");
     if name.eq_ignore_ascii_case("completed.json") || name.eq_ignore_ascii_case("download.partial")
     {
         return format!("_{name}");
     }
-    if name.is_empty()
-        || matches!(
-            stem.to_ascii_uppercase().as_str(),
-            "CON"
-                | "PRN"
-                | "AUX"
-                | "NUL"
-                | "COM1"
-                | "COM2"
-                | "COM3"
-                | "COM4"
-                | "COM5"
-                | "COM6"
-                | "COM7"
-                | "COM8"
-                | "COM9"
-                | "LPT1"
-                | "LPT2"
-                | "LPT3"
-                | "LPT4"
-                | "LPT5"
-                | "LPT6"
-                | "LPT7"
-                | "LPT8"
-                | "LPT9"
-        )
-    {
+    if !plain_component(name) {
         format!("_{name}")
     } else {
         name.to_owned()
@@ -608,7 +582,21 @@ mod tests {
         assert_eq!(local_name("/a/completed.json"), "_completed.json");
         assert_eq!(local_name("/a/download.partial"), "_download.partial");
         assert_eq!(local_name("/a/CON.txt"), "_CON.txt");
+        assert_eq!(local_name("/a/COM¹.txt"), "_COM¹.txt");
+        assert_eq!(local_name("/a/lpt².log"), "_lpt².log");
+        assert_eq!(local_name("/a/CONIN$"), "_CONIN$");
+        assert_eq!(local_name("/a/conout$.txt"), "_conout$.txt");
+        assert_eq!(local_name("/a/CON .txt"), "_CON .txt");
         assert_eq!(local_name("/a/bad:name.txt"), "bad_name.txt");
+        let directory =
+            std::env::temp_dir().join(format!("stratum-safe-names-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        for name in ["COM¹.txt", "lpt².log", "CONIN$", "conout$.txt", "CON .txt"] {
+            let path = directory.join(local_name(name));
+            fs::write(&path, b"download").unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"download");
+        }
+        fs::remove_dir_all(directory).unwrap();
         let long = local_name(&format!("/a/{}.txt", "a".repeat(220)));
         assert!(long.ends_with(".txt"));
         assert_eq!(long.encode_utf16().count(), 180);

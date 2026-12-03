@@ -1,7 +1,7 @@
 // Sidebar for ordered sections like places, recent jumps, and tips.
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { usePinnedPlaceDragDrop } from "@/hooks";
 import { useLocationDrag } from "@/hooks/ui/inputs/useLocationDrag";
 import { placeKey, type PlaceReference } from "@/lib/placeLocation";
@@ -13,18 +13,29 @@ import { folderPathKey, handleMiddleClick, tabLabel } from "@/lib";
 import type { PinShape, SidebarSectionId } from "@/modules";
 import { normalizeSidebarHiddenSections, normalizeSidebarSectionOrder, useSettingsStore } from "@/modules";
 import { PinShapeIcon } from "@/components/icons/PinShapeIcon";
+import { DropTargetSubmenu } from "@/components/overlay/DropTargetSubmenu";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton } from "@/components/primitives/PressButton";
 import { ScrollArea } from "@/components/primitives/ScrollArea";
 import { SidebarSection } from "./SidebarSection";
 import { SidebarTips, type SidebarTipsProps } from "./SidebarTips";
+import type { DropTarget, TabDropSubmenuState } from "@/lib";
 import type { Place, PlaceContextTarget } from "@/types";
+
+// The shared drag-drop menu state; it opens beside a sidebar folder held under a drag.
+export type SidebarDropMenu = {
+  state: TabDropSubmenuState;
+  dragPoint: { x: number; y: number } | null;
+  onHoverTargetChange: (target: DropTarget | null) => void;
+  onRequestClose: () => void;
+};
 
 type SidebarProps = {
   places: Place[];
   recentJumps: string[];
   activePath: string;
   dropTargetPath?: string | null;
+  dropMenu?: SidebarDropMenu;
   sectionOrder: SidebarSectionId[];
   hiddenSections: SidebarSectionId[];
   onSelect: (path: string) => void;
@@ -91,6 +102,8 @@ const SidebarItem = ({
   };
   const source: PlaceContextTarget["source"] = isRecent ? "sidebar-recent" : "sidebar-place";
   const menuTarget: PlaceContextTarget = { name: title, path, source, hostId };
+  // Unique per row, since a folder can be both a place and a recent jump.
+  const dropHostId = hostId ? undefined : `sidebar:${source}:${folderPathKey(path)}`;
   const canReorder = isPinned && !isRecent && Boolean(onReorderPointerDown);
 
   return (
@@ -106,6 +119,7 @@ const SidebarItem = ({
       data-remote-place-path={hostId ? path : undefined}
       data-is-dir={hostId ? undefined : "true"}
       data-path={hostId ? undefined : path}
+      data-drop-host-id={dropHostId}
       data-location-path={hostId || canReorder ? undefined : path}
       data-drop-target={isDropTarget ? "true" : "false"}
       data-pinned-drop={pinnedDropPosition ? "true" : "false"}
@@ -149,6 +163,7 @@ export const Sidebar = ({
   recentJumps,
   activePath,
   dropTargetPath,
+  dropMenu,
   sectionOrder,
   hiddenSections,
   onSelect,
@@ -165,6 +180,17 @@ export const Sidebar = ({
   const [placesOpen, setPlacesOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const placesListRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const [dropMenuAnchor, setDropMenuAnchor] = useState<HTMLElement | null>(null);
+  const dropMenuHost = dropMenu?.state.hostTabId ?? null;
+  // Find the hovered folder row; tab hosts live in the tab bars instead.
+  useLayoutEffect(() => {
+    const anchor = dropMenuHost?.startsWith("sidebar:")
+      ? Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-drop-host-id]") ?? [])
+        .find((row) => row.dataset.dropHostId === dropMenuHost) ?? null
+      : null;
+    setDropMenuAnchor((previous) => (previous === anchor ? previous : anchor));
+  }, [dropMenuHost, places, recentJumps]);
   const profiles = useRemoteHosts(state => state.profiles);
   const pane = useBottomPaneStore(state => state.active ? "bottom" : "main");
   const activeTab = getPaneSessionStore(pane)(state => state.tabs.find(tab => tab.id === state.activeTabId));
@@ -283,7 +309,7 @@ export const Sidebar = ({
   }, []);
 
   return (
-    <aside id="app-sidebar" className="sidebar" {...locationDrag}>
+    <aside id="app-sidebar" className="sidebar" ref={sidebarRef} {...locationDrag}>
       <ScrollArea
         className="sidebar-scroll"
         viewportClassName="sidebar-viewport"
@@ -296,6 +322,22 @@ export const Sidebar = ({
           renderedSections
         )}
       </ScrollArea>
+      {dropMenu ? (
+        <DropTargetSubmenu
+          open={Boolean(dropMenuAnchor && (dropMenu.state.loading || dropMenu.state.error || dropMenu.state.items.length > 0))}
+          anchorElement={dropMenuAnchor}
+          placement="right"
+          hostTabId={dropMenuHost}
+          hostPath={dropMenu.state.hostPath}
+          items={dropMenu.state.items}
+          loading={dropMenu.state.loading}
+          error={dropMenu.state.error}
+          activePath={dropTargetPath}
+          dragPoint={dropMenu.dragPoint}
+          onHoverTargetChange={dropMenu.onHoverTargetChange}
+          onRequestClose={dropMenu.onRequestClose}
+        />
+      ) : null}
     </aside>
   );
 };

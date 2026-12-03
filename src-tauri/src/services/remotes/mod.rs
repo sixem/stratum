@@ -36,6 +36,8 @@ struct Session {
     start_path: String,
     id: u32,
     home: OnceLock<String>,
+    // Bulk reads and writes share the stream without taking the wire lock.
+    pipe: wire::Pipe,
     wire: AsyncMutex<Wire>,
     diagnostics: Diagnostics,
     stop: watch::Sender<bool>,
@@ -43,6 +45,8 @@ struct Session {
     thumbnail_slot: Semaphore,
     listing_requests: Arc<cancellable_requests::CancellableRequests>,
     thumbnail_requests: Arc<cancellable_requests::CancellableRequests>,
+    // Set for app connections so upload stages are journalled; unset in tests.
+    journal: OnceLock<recovery::RecoveryJournal>,
 }
 // A cancelled future can leave an incomplete SFTP packet on the stream.
 struct RetireOnCancel {
@@ -140,6 +144,7 @@ impl Remotes {
         host: &str,
         start: &str,
         on_exit: OnExit,
+        journal: Option<recovery::RecoveryJournal>,
     ) -> Result<Arc<Session>, String> {
         if id.is_empty() || id.len() > 128 || !connection::valid_host(host) {
             return Err("Invalid SSH profile or destination.".into());
@@ -167,6 +172,7 @@ impl Remotes {
             start_path: start.into(),
             id: process_id,
             home: OnceLock::new(),
+            pipe: wire.pipe().clone(),
             wire: AsyncMutex::new(wire),
             diagnostics,
             stop,
@@ -174,6 +180,7 @@ impl Remotes {
             thumbnail_slot: Semaphore::new(1),
             listing_requests: Arc::default(),
             thumbnail_requests: Arc::default(),
+            journal: journal.map(OnceLock::from).unwrap_or_default(),
         });
         sessions.insert(id.into(), session.clone());
         let registry = Arc::downgrade(&self.0);
@@ -197,6 +204,7 @@ impl Remotes {
         });
         Ok(session)
     }
+    #[cfg(test)]
     async fn connect(
         &self,
         id: &str,
@@ -204,7 +212,18 @@ impl Remotes {
         start: &str,
         on_exit: OnExit,
     ) -> Result<Connected, String> {
-        let session = self.get_or_start(id, host, start, on_exit)?;
+        self.connect_journalled(id, host, start, on_exit, None)
+            .await
+    }
+    async fn connect_journalled(
+        &self,
+        id: &str,
+        host: &str,
+        start: &str,
+        on_exit: OnExit,
+        journal: Option<recovery::RecoveryJournal>,
+    ) -> Result<Connected, String> {
+        let session = self.get_or_start(id, host, start, on_exit, journal)?;
         let mut wire = session.wire.lock().await;
         let path = session
             .complete(
@@ -386,15 +405,17 @@ pub(crate) async fn remote_connect(
     start_path: String,
 ) -> Result<Connected, String> {
     let peers = manager(&webview)?;
+    let journal = recovery::RecoveryJournal::for_webview(&webview)?;
     let app = webview.app_handle().clone();
     peers
-        .connect(
+        .connect_journalled(
             &profile_id,
             &host,
             &start_path,
             Arc::new(move |event| {
                 let _ = app.emit_to("main", "remote-disconnected", event);
             }),
+            Some(journal),
         )
         .await
 }

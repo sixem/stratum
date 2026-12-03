@@ -67,7 +67,9 @@ export const buildEntryTooltip = (entry: FileEntry, meta?: EntryMeta) => {
 };
 
 export const buildDriveTooltip = (label: string, info?: DriveInfo, indexLabel?: string) => {
-  const heading = label.trim();
+  // Name the volume beside its letter, such as "C: (Windows)".
+  const volume = info?.label?.trim();
+  const heading = volume ? `${label.trim()} (${volume})` : label.trim();
 
   const details = [heading];
   if (info?.total != null && info.free != null) {
