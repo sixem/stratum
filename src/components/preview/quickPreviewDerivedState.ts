@@ -59,7 +59,7 @@ export const buildQuickPreviewDerivedState = ({
   const modifiedLabel = meta?.modified == null ? "-" : formatDate(meta.modified);
   const dimensionLabel = mediaSize
     ? `${formatCount(mediaSize.width)} x ${formatCount(mediaSize.height)}`
-    : "...";
+    : "…";
   const zoomLabel = `${Math.round(zoom * 100)}%`;
   const volumeLabel = `${Math.round(mediaVolume * 100)}%`;
   const titleText = name || kindLabel;

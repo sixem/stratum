@@ -162,6 +162,7 @@ export const SettingsGridSection = ({ sectionId }: SettingsGridSectionProps) => 
           <input
             type="range"
             className="ui-range"
+            aria-label={GRID_SETTINGS_ITEMS.gap.label}
             min={GRID_GAP_MIN}
             max={GRID_GAP_MAX}
             step={1}

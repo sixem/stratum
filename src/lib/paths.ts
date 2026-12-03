@@ -62,9 +62,11 @@ export const activeDrive = (path: string, drives: string[]) => {
 
 // Typed Windows paths ("c:/users/me", "//server/share") keep the native
 // spelling everywhere else in the app, so convert them before navigating.
+// A drive-relative "C:Windows" is read from the drive root, like "C:\Windows".
 export const normalizeTypedPath = (path: string) => {
-  if (!/^[a-zA-Z]:([\\/]|$)|^[\\/]{2}[^\\/]/.test(path)) return path;
-  const native = path.replace(/\//g, "\\").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  if (!/^[a-zA-Z]:|^[\\/]{2}[^\\/]/.test(path)) return path;
+  const native = path.replace(/\//g, "\\").replace(/^([a-zA-Z]:)(?=[^\\])/, "$1\\")
+    .replace(/^[a-z]:/, (drive) => drive.toUpperCase());
   // Collapse doubled separators after the UNC prefix and drop a trailing one, but keep "C:\".
   const tidy = native.replace(/(?<=.)\\{2,}/g, "\\");
   return /^[A-Z]:\\$/.test(tidy) ? tidy : tidy.replace(/(?<=[^\\:])\\+$/, "");

@@ -155,8 +155,8 @@ export const EntryRow = memo(({
   };
   const metadataLabels = (
     <>
-      {showSize && <MetadataLabel className="size" value={sizeLabel} placeholder="..." />}
-      {showModified && <MetadataLabel className="modified" value={modifiedLabel} placeholder="..." />}
+      {showSize && <MetadataLabel className="size" value={sizeLabel} placeholder="…" />}
+      {showModified && <MetadataLabel className="modified" value={modifiedLabel} placeholder="…" />}
     </>
   );
   if (isRenaming) {

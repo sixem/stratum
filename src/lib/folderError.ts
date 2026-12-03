@@ -3,7 +3,7 @@ export const describeFolderError = (message: string) => {
   const code = Number(/os error (\d+)/i.exec(message)?.[1]);
   const lower = message.toLowerCase();
   if (code === 2 || code === 3 || lower.includes("not found") || lower.includes("cannot find")) {
-    return "This folder doesn't exist anymore. It may have been moved, renamed or deleted.";
+    return "This folder doesn't exist. It may have been moved, renamed or deleted.";
   }
   if (code === 5 || lower.includes("denied")) return "You don't have permission to open this folder.";
   if (code === 267 || lower.includes("not a directory") || lower.includes("directory name is invalid")) {

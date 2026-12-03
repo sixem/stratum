@@ -49,6 +49,8 @@ export const useAppViewState = ({
   const handleGo = useCallback(() => {
     const trimmed = normalizeTypedPath(pathValue.trim());
     if (!trimmed) return;
+    // Hand the keyboard to the file view, like the bottom pane does.
+    mainRef.current?.focus({ preventScroll: true });
     jumpTo(trimmed);
   }, [jumpTo, pathValue]);
 

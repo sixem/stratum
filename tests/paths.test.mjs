@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getParentPath } from "../src/lib/paths.ts";
+import { getParentPath, normalizeTypedPath } from "../src/lib/paths.ts";
 
 test("Undo resolves drive-root children to an absolute destination", () => {
   for (const path of ["c:/Report.txt", "C:\\Folder\\", "C:\\"]) {
@@ -25,4 +25,13 @@ test("volume GUID paths keep the root separator for parent destinations", () => 
   assert.equal(getParentPath(root), root);
   assert.equal(getParentPath(root + "Folder"), root);
   assert.equal(getParentPath(root + "Folder\\Child"), root + "Folder");
+});
+
+test("typed drive paths use native separators and read drive-relative paths from the root", () => {
+  assert.equal(normalizeTypedPath("c:/Users/me/"), "C:\\Users\\me");
+  assert.equal(normalizeTypedPath("C:Windows"), "C:\\Windows");
+  assert.equal(normalizeTypedPath("c:windows/system32"), "C:\\windows\\system32");
+  assert.equal(normalizeTypedPath("C:"), "C:");
+  assert.equal(normalizeTypedPath("C:\\"), "C:\\");
+  assert.equal(normalizeTypedPath("Documents"), "Documents");
 });

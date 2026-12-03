@@ -107,6 +107,7 @@ export const SettingsCacheSection = ({
           <input
             type="range"
             className="ui-range"
+            aria-label={CACHE_SETTINGS_ITEMS.sizeLimit.label}
             min={CACHE_MIN}
             max={CACHE_MAX}
             step={CACHE_STEP}

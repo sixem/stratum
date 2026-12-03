@@ -204,7 +204,7 @@ export const EntryCard = memo(({
               <MetadataLabel
                 className="thumb-info-size tnum"
                 value={resolvedSizeLabel}
-                placeholder="..."
+                placeholder="…"
               />
             ) : null}
             {extensionLabel ? (

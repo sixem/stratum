@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
 import { FileFilterHint } from "@/components/primitives/FileFilterHint";
 import { PressButton } from "@/components/primitives/PressButton";
-import { FilterIcon, LibraryIcon, RefreshIcon } from "@/components/icons";
+import { FilterIcon, LibraryIcon, RefreshIcon, TabCloseIcon } from "@/components/icons";
 import type { useFilterResultSelection } from "@/hooks/ui/selection/useFilterResultSelection";
 import { useIndexedSearchUiStore } from "@/modules";
 
@@ -99,6 +99,21 @@ export const PathInputsBar = ({
           spellCheck={false}
           autoComplete="off"
         />
+        {search ? (
+          // Clear the filter and keep typing in the same field.
+          <PressButton
+            type="button"
+            className="inputbar-filter-clear"
+            pressOnPointerDown={false}
+            onClick={() => {
+              onSearchChange("");
+              searchInputRef?.current?.focus();
+            }}
+            aria-label="Clear search"
+          >
+            <TabCloseIcon />
+          </PressButton>
+        ) : null}
         {indexedSearchEnabled ? (
           <PressButton
             type="button"

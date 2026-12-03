@@ -119,6 +119,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
           <input
             type="range"
             className="ui-range"
+            aria-label={THUMBS_SETTINGS_ITEMS.size.label}
             min={SIZE_MIN}
             max={SIZE_MAX}
             step={SIZE_STEP}
@@ -155,6 +156,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
           <input
             type="range"
             className="ui-range"
+            aria-label={THUMBS_SETTINGS_ITEMS.quality.label}
             min={QUALITY_MIN}
             max={QUALITY_MAX}
             step={QUALITY_STEP}
