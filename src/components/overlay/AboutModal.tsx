@@ -135,11 +135,11 @@ function AboutDialog({
               <ExternalLink href={APP_ISSUES_URL}>
                 Report an issue <OpenExternalIcon />
               </ExternalLink>
-              <button type="button" onClick={openLogFolder}>
-                Open log folder <ContextOpenFolderIcon />
-              </button>
               <button type="button" ref={noticesButtonRef} onClick={() => setShowNotices(true)}>
                 Third-party notices <NavArrowIcon />
+              </button>
+              <button type="button" onClick={openLogFolder}>
+                Open log folder <ContextOpenFolderIcon />
               </button>
             </nav>
 
