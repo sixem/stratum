@@ -14,6 +14,7 @@ import { useRemoteHosts } from "@/modules/remoteHosts";
 import { useSettingsStore } from "@/modules/settings.store";
 import type { FileEntry } from "@/types";
 import { staticLookupSource } from "@/lib/lookupStore";
+import { ROOT_BATCH } from "@/components/explorer/folderMap/model";
 import "@/styles/app.scss";
 
 type Pane = "main" | "bottom";
@@ -23,9 +24,11 @@ const noThumbnails = staticLookupSource(new Map<string, string>());
 const preview = { registerSource: () => noop, onPress: () => false, open: noop };
 const local = "C:\\work", remote = "/srv";
 const requests: string[] = [];
+// One more folder than the first map page holds, so "I" starts hidden behind "+1 more".
+const fillers = Array.from({ length: ROOT_BATCH - 8 }, (_, i) => "H" + String(i + 1).padStart(2, "0"));
 function listing(path: string): FileEntry[] {
   const names = path === local || path === remote
-    ? ["A", "B", "C", "D", "E", "F", "G", "H", "I", "photo.png"]
+    ? ["A", "B", "C", "D", "E", "F", "G", "H", ...fillers, "I", "photo.png"]
     : path.endsWith("A") ? ["child", "photo.png"] : ["file.txt"];
   return names.map(name => ({ name, path: path + (path.startsWith("/") ? "/" : "\\") + name,
     isDir: !name.includes("."), modified: null, size: null }));
@@ -99,9 +102,10 @@ async function run(localPane: Pane) {
     check(paneReads().length === before, "Map rescanned its root or prefetched descendants: " + paneReads().slice(before));
     check(!byLabel("Explore photo.png") && !byLabel("Explore I"), "Map included files or exceeded its page");
     const rootName = pane === localPane ? "work" : "srv";
-    flushSync(() => byLabel("Next folders in " + rootName)!.click());
-    check(byLabel("Explore I"), "later folders are unreachable");
-    flushSync(() => byLabel("Previous folders in " + rootName)!.click());
+    const more = el.querySelector<HTMLButtonElement>(`button[aria-label^="Show more folders in ${rootName} "]`);
+    check(more, "hidden folders have no +N more");
+    flushSync(() => more.click());
+    await until(() => byLabel("Explore I"), "later folders are unreachable");
     flushSync(() => byLabel("Expand A")!.click());
     const child = await until(() => byLabel("Explore child"), "missing expanded child");
     check(paneReads().length === before + 1, "unexpected expansion reads: " + paneReads().slice(before));
