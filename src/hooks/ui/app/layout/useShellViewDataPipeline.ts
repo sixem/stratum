@@ -63,7 +63,6 @@ export const useShellViewDataPipeline = ({
     () => ({
       size: settings.thumbnailSize,
       quality: settings.thumbnailQuality,
-      format: settings.thumbnailFormat,
       allowVideos: settings.thumbnailVideos,
       allowSvgs: settings.thumbnailSvgs,
       darkSvgPreviews,
@@ -72,7 +71,6 @@ export const useShellViewDataPipeline = ({
     [
       darkSvgPreviews,
       settings.thumbnailCacheMb,
-      settings.thumbnailFormat,
       settings.thumbnailQuality,
       settings.thumbnailSize,
       settings.thumbnailSvgs,

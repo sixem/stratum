@@ -226,4 +226,5 @@
   }
 }
 
-.pane-loading { margin: auto; color: var(--muted); }
+// Same size as the remote folder's own loading states that follow it.
+.pane-loading { margin: auto; color: var(--muted); font-size: var(--font-size-sm); }

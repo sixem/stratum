@@ -90,7 +90,6 @@ export type {
   RequestScopedThumbnails,
   SetVisibleThumbnails,
   ThumbnailEvent,
-  ThumbnailFormat,
   ThumbnailHit,
   ThumbnailLookup,
   ThumbnailRequest,

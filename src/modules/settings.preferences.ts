@@ -219,7 +219,6 @@ const preferences = {
   thumbnailsEnabled: flag(true),
   thumbnailSize: bounded(224, 96, 320),
   thumbnailQuality: bounded(80, 50, 95),
-  thumbnailFormat: choice("webp", "jpeg"),
   thumbnailFolders: flag(true),
   thumbnailVideos: flag(true),
   thumbnailSvgs: flag(false),

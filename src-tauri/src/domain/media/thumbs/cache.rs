@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use tauri::{AppHandle, Manager};
 
+use crate::domain::media::thumbnail_encoding::ThumbnailEncoding;
+
 use super::{
     CacheTrimState, ThumbnailState, TRIM_SCAN_INTERVAL_SECS, TRIM_SCAN_THRESHOLD_PERCENT,
     TRIM_UNKNOWN_SCAN_GROWTH_BYTES,
@@ -31,6 +33,15 @@ pub(super) fn has_thumbnail(path: &Path) -> bool {
     // Look up the final path, so interrupted writes and evicted files are cache misses.
     path.metadata()
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
+
+// Find a cached thumbnail in any encoding. The encoding depends on the image's
+// transparency, which is only known after it has been decoded.
+pub(super) fn cached_thumbnail(stem: &Path) -> Option<PathBuf> {
+    ThumbnailEncoding::ALL
+        .into_iter()
+        .map(|encoding| stem.with_extension(encoding.extension()))
+        .find(|path| has_thumbnail(path))
 }
 
 pub(super) fn maybe_trim_cache(state: &ThumbnailState, limit_mb: u32, added_bytes: u64) {

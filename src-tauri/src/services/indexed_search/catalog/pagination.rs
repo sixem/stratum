@@ -13,6 +13,7 @@ use crate::domain::{
 };
 
 use super::{
+    parent_match::ParentMatchPlan,
     query::{
         build_folder_path_sql, build_hits_sql, build_ordered_substring_probe_sql, build_query_plan,
         exclusive_prefix_end, register_file_type_filter, FolderPathPlan, NameSeek, PrefixFilter,
@@ -28,6 +29,8 @@ enum PageTier {
     Prefix,
     Substring,
     Path,
+    // Name matches the last word, parent folders match the earlier words.
+    Parents,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -51,6 +54,8 @@ struct PageHit {
 struct PageFilters<'a> {
     verified_volumes: &'a [(String, String)],
     folder_scope: Option<&'a IndexedFolderScope>,
+    // Add the parent-folder check registered by ParentMatchPlan.
+    parent_match: Option<&'a ParentMatchPlan>,
 }
 
 impl IndexedCatalogStore {
@@ -190,18 +195,25 @@ fn read_filtered_page(
     };
     let prefix_end = exclusive_prefix_end(&plan.normalized_query);
     let prefix = plan.prefix_filter(prefix_end.as_deref());
+    let parents = ParentMatchPlan::from_plan(&plan);
     let cursor = read_cursor(
         query.cursor,
         &plan.normalized_query,
         folder_scope,
         plan.filters.as_ref(),
-        |tier| tier == PageTier::Substring || (tier == PageTier::Prefix && prefix.is_some()),
+        |tier| match tier {
+            PageTier::Prefix => prefix.is_some(),
+            PageTier::Substring => true,
+            PageTier::Parents => parents.is_some(),
+            PageTier::Path => false,
+        },
     )?;
     register_file_type_filter(connection, &plan)?;
 
     let filters = PageFilters {
         verified_volumes,
         folder_scope,
+        parent_match: None,
     };
     let cursor = cursor.as_ref();
     // One lookahead row is enough to know whether continuation exists.
@@ -219,7 +231,8 @@ fn read_filtered_page(
         )?;
     }
     let remaining = fetch_limit - hits.len();
-    if remaining > 0 {
+    let past_name_tiers = cursor.is_some_and(|key| key.tier == PageTier::Parents);
+    if remaining > 0 && !past_name_tiers {
         let outside_prefix = prefix.map(|prefix| PrefixFilter {
             include: false,
             ..prefix
@@ -253,6 +266,25 @@ fn read_filtered_page(
             )?;
         }
         hits.extend(substring_hits);
+    }
+    // Parent-folder matches only start once every name match has been listed.
+    let remaining = fetch_limit - hits.len();
+    if let Some(parents) = parents.as_ref().filter(|_| remaining > 0) {
+        parents.register(connection)?;
+        let filters = PageFilters {
+            parent_match: Some(parents),
+            ..filters
+        };
+        let after = cursor.filter(|key| key.tier == PageTier::Parents);
+        hits.extend(fetch_page_tier(
+            connection,
+            &parents.name_plan,
+            &filters,
+            None,
+            PageTier::Parents,
+            after,
+            remaining,
+        )?);
     }
     finish_page(
         hits,
@@ -350,19 +382,22 @@ fn fetch_page_tier(
     limit: usize,
 ) -> Result<Vec<PageHit>, String> {
     let fetch = |seek, limit: usize| {
-        let (sql, params) = build_hits_sql(
+        let (mut sql, mut params) = build_hits_sql(
             plan,
             filters.verified_volumes,
             prefix,
             seek,
             filters.folder_scope,
         );
+        if let Some(parents) = filters.parent_match {
+            parents.append_filter(&mut sql, &mut params);
+        }
         read_hits(connection, sql, params, tier, limit)
     };
     let Some(after) = after else {
         return fetch(None, limit);
     };
-    if tier == PageTier::Substring && plan.match_expression.is_some() {
+    if tier != PageTier::Prefix && plan.match_expression.is_some() {
         // The trigram index already narrows the scan. Avoid fetching the FTS
         // candidates twice when the cursor reaches the next distinct name.
         return fetch(Some(NameSeek::AfterKey(&after.name, after.id)), limit);

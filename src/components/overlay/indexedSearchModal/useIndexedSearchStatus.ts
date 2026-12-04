@@ -1,8 +1,8 @@
 // Share index status while refreshing drive capacity independently.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { listDriveInfo, nudgeIndexedSearch, rebuildIndexedDrive } from "@/api";
-import { toMessage } from "@/lib";
+import { getDrives, loadDriveInfo, nudgeIndexedSearch, rebuildIndexedDrive } from "@/api";
+import { mergeDriveInfo, toMessage } from "@/lib";
 import { refreshIndexedSearchStatusAfterChange, useIndexedSearchStatusStore, watchIndexedSearchStatus } from "@/modules/indexedSearchStatus";
 import type { DriveInfo } from "@/types";
 import { INDEXED_SEARCH_DRIVE_INFO_REFRESH_MS } from "./indexedSearchModalConfig";
@@ -35,7 +35,6 @@ export const useIndexedSearchStatus = (open: boolean) => {
   const [visibleDriveInfo, setVisibleDriveInfo] = useState<DriveInfo[] | null>(null);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
   const [rebuildingDrivePath, setRebuildingDrivePath] = useState<string | null>(null);
-  const pendingDriveInfo = useRef<Promise<DriveInfo[]> | null>(null);
 
   // A mount change also changes the drive state or the start of that state.
   const driveMounts = driveStatuses
@@ -67,15 +66,16 @@ export const useIndexedSearchStatus = (open: boolean) => {
 
     // Volume labels and free space are independent of the catalog revision.
     // Refresh them on reopen and mount changes without delaying catalog polls.
+    // Each drive's details replace its previous ones as it answers, so a slow
+    // drive keeps its last details instead of holding back the rest.
     return startPolling(INDEXED_SEARCH_DRIVE_INFO_REFRESH_MS, async (signal) => {
-      const request = (pendingDriveInfo.current ??= Promise.resolve().then(listDriveInfo));
       try {
-        const info = await request;
-        if (!signal.aborted) setVisibleDriveInfo(info);
+        const paths = await getDrives();
+        await loadDriveInfo(paths, (info) => {
+          if (!signal.aborted) setVisibleDriveInfo((current) => mergeDriveInfo(current, info));
+        });
       } catch {
-        // Keep the last drive details while a volume is temporarily unavailable.
-      } finally {
-        if (pendingDriveInfo.current === request) pendingDriveInfo.current = null;
+        // Keep the last drive details while the drive list is unavailable.
       }
     });
   }, [driveMounts, open]);

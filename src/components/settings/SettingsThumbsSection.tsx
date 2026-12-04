@@ -17,14 +17,10 @@ export const THUMBS_SETTINGS_ITEMS = {
     label: "Thumbnail size",
     description: "Max edge size for generated previews.",
   },
-  imageFormat: {
-    label: "Thumbnail format",
-    description: "Choose the image format used to store thumbnails.",
-    keywords: "image format WebP JPEG cache",
-  },
   quality: {
-    label: "Quality (JPEG)",
-    description: "Balance size against visual detail.",
+    label: "Thumbnail quality",
+    description: "Balance size against visual detail. Transparent images are always stored losslessly.",
+    keywords: "JPEG WebP format cache",
   },
   folderPreviews: {
     label: "Folder previews",
@@ -64,7 +60,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
     thumbnailsEnabled,
     thumbnailSize,
     thumbnailQuality,
-    thumbnailFormat,
     thumbnailFolders,
     thumbnailVideos,
     thumbnailSvgs,
@@ -76,7 +71,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       thumbnailsEnabled: state.thumbnailsEnabled,
       thumbnailSize: state.thumbnailSize,
       thumbnailQuality: state.thumbnailQuality,
-      thumbnailFormat: state.thumbnailFormat,
       thumbnailFolders: state.thumbnailFolders,
       thumbnailVideos: state.thumbnailVideos,
       thumbnailSvgs: state.thumbnailSvgs,
@@ -87,7 +81,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
     shallow,
   );
   const isThumbsDisabled = !thumbnailsEnabled;
-  const canAdjustQuality = !isThumbsDisabled && thumbnailFormat === "jpeg";
   const sizeRange = useDeferredRange({
     value: thumbnailSize,
     onCommit: (value) => updateSettings({ thumbnailSize: value }),
@@ -96,8 +89,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
     value: thumbnailQuality,
     onCommit: (value) => updateSettings({ thumbnailQuality: value }),
   });
-  const qualityLabel =
-    thumbnailFormat === "jpeg" ? `${qualityRange.draft}%` : "Lossless";
 
   return (
     <SettingsGroup id={sectionId} title="Thumbnails" items={Object.values(THUMBS_SETTINGS_ITEMS)}>
@@ -130,25 +121,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
         </div>
       </SettingsItem>
       <SettingsItem
-        item={THUMBS_SETTINGS_ITEMS.imageFormat}
-        className={isThumbsDisabled ? "is-disabled" : undefined}
-      >
-        <SettingsPills aria-label={THUMBS_SETTINGS_ITEMS.imageFormat.label}>
-          {(["webp", "jpeg"] as const).map((format) => (
-            <PressButton
-              key={format}
-              type="button"
-              aria-pressed={thumbnailFormat === format}
-              className={`settings-pill${thumbnailFormat === format ? " is-active" : ""}`}
-              disabled={isThumbsDisabled}
-              onClick={() => updateSettings({ thumbnailFormat: format })}
-            >
-              {format === "webp" ? "WebP" : "JPEG"}
-            </PressButton>
-          ))}
-        </SettingsPills>
-      </SettingsItem>
-      <SettingsItem
         item={THUMBS_SETTINGS_ITEMS.quality}
         className={isThumbsDisabled ? "is-disabled" : undefined}
       >
@@ -160,10 +132,10 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
             min={QUALITY_MIN}
             max={QUALITY_MAX}
             step={QUALITY_STEP}
-            disabled={!canAdjustQuality}
+            disabled={isThumbsDisabled}
             {...qualityRange.bind}
           />
-          <span className="settings-value">{qualityLabel}</span>
+          <span className="settings-value">{qualityRange.draft}%</span>
         </div>
       </SettingsItem>
       <SettingsItem

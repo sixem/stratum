@@ -150,7 +150,7 @@ pub fn run() {
             app::commands::create_tracked_folder,
             app::commands::remove_created_folder_if_empty,
             app::commands::create_file,
-            app::commands::list_drive_info,
+            app::commands::drive_info,
             app::commands::list_dir,
             app::commands::list_dir_with_parent,
             app::commands::stat_entries,

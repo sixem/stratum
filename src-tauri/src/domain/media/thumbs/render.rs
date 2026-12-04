@@ -5,37 +5,33 @@ use std::path::Path;
 
 use image::io::Reader as ImageReader;
 
-use super::{cache, ThumbFormat, ThumbJob, ThumbKind, ThumbRenderOutput, MAX_THUMB_SIZE};
+use super::{cache, ThumbJob, ThumbKind, ThumbRenderOutput, MAX_THUMB_SIZE};
+use crate::domain::media::thumbnail_encoding::{encode_thumbnail, ThumbnailEncoding};
 
 mod svg;
 
 pub(super) fn render_thumbnail(job: &ThumbJob) -> Result<ThumbRenderOutput, String> {
-    if cache::has_thumbnail(&job.thumb_path) {
+    if let Some(path) = cache::cached_thumbnail(&job.cache_stem) {
         return Ok(ThumbRenderOutput {
-            path: job.thumb_path.clone(),
+            path,
             added_bytes: 0,
         });
     }
     let parent = job
-        .thumb_path
+        .cache_stem
         .parent()
         .ok_or_else(|| "invalid thumbnail path".to_string())?;
     fs::create_dir_all(parent).map_err(|err| err.to_string())?;
 
     let target_size = clamp_thumb_size(job.options.size);
     let resized = load_thumbnail(job, target_size)?;
-    let format = match job.options.format_for(job.kind) {
-        ThumbFormat::Webp => image::ImageOutputFormat::WebP,
-        ThumbFormat::Jpeg => image::ImageOutputFormat::Jpeg(job.options.quality),
-    };
-    let added_bytes = publish_thumbnail(&job.thumb_path, |file| {
-        resized.write_to(file, format).map_err(io::Error::other)
+    let encoding = ThumbnailEncoding::for_image(&resized);
+    let path = job.cache_stem.with_extension(encoding.extension());
+    let added_bytes = publish_thumbnail(&path, |file| {
+        encode_thumbnail(&resized, encoding, job.options.quality, file)
     })
     .map_err(|err| err.to_string())?;
-    Ok(ThumbRenderOutput {
-        path: job.thumb_path.clone(),
-        added_bytes,
-    })
+    Ok(ThumbRenderOutput { path, added_bytes })
 }
 
 pub(super) fn publish_thumbnail(
@@ -155,11 +151,10 @@ mod tests {
             let job = ThumbJob {
                 id: String::new(),
                 path: source.clone(),
-                thumb_path: dir.join(format!("preview-{dark_svg_previews}.webp")),
+                cache_stem: dir.join(format!("preview-{dark_svg_previews}")),
                 options: super::super::ThumbOptions {
                     size: 4,
                     quality: 80,
-                    format: ThumbFormat::Jpeg,
                     allow_videos: false,
                     allow_svgs: true,
                     dark_svg_previews,
@@ -168,6 +163,8 @@ mod tests {
                 kind: ThumbKind::Svg,
             };
             let cached = render_thumbnail(&job).unwrap();
+            // Transparent thumbnails stay lossless WebP.
+            assert_eq!(cached.path.extension().unwrap(), "webp");
             let pixels = image::open(cached.path).unwrap().into_rgba8();
             assert_eq!(pixels.get_pixel(0, 0).0, [255, 0, 0, 128]);
             assert_eq!(pixels.get_pixel(1, 0).0, [0, 255, 255, 64]);
@@ -185,13 +182,12 @@ mod tests {
             .save(&source)
             .unwrap();
         let job = ThumbJob {
-            id: "generated.webp".into(),
+            id: "generated".into(),
             path: source,
-            thumb_path: dir.join("cache").join("generated.webp"),
+            cache_stem: dir.join("cache").join("generated"),
             options: super::super::ThumbOptions {
                 size: 4,
                 quality: 80,
-                format: ThumbFormat::Webp,
                 allow_videos: false,
                 allow_svgs: false,
                 dark_svg_previews: false,
@@ -199,14 +195,19 @@ mod tests {
             },
             kind: ThumbKind::Image,
         };
+        // An opaque image is cached as JPEG.
+        let thumb_path = job.cache_stem.with_extension("jpg");
         assert!(render_thumbnail(&job).unwrap().added_bytes > 0);
-        assert!(cache::has_thumbnail(&job.thumb_path));
+        assert_eq!(
+            image::guess_format(&fs::read(&thumb_path).unwrap()).unwrap(),
+            image::ImageFormat::Jpeg
+        );
         assert_eq!(render_thumbnail(&job).unwrap().added_bytes, 0);
 
-        fs::remove_file(&job.thumb_path).unwrap();
-        assert!(!cache::has_thumbnail(&job.thumb_path));
+        fs::remove_file(&thumb_path).unwrap();
+        assert!(cache::cached_thumbnail(&job.cache_stem).is_none());
         assert!(render_thumbnail(&job).unwrap().added_bytes > 0);
-        assert!(cache::has_thumbnail(&job.thumb_path));
+        assert!(cache::has_thumbnail(&thumb_path));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

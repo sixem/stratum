@@ -30,7 +30,7 @@ export {
   listTransferJobs,
   listDir,
   listDirWithParent,
-  listDriveInfo,
+  loadDriveInfo,
   listFolderThumbSamplesBatch,
   parentDir,
   pauseTransferJob,

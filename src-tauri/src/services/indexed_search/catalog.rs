@@ -5,6 +5,8 @@
 // in focused modules under catalog/.
 #[path = "catalog/pagination.rs"]
 mod pagination;
+#[path = "catalog/parent_match.rs"]
+mod parent_match;
 #[path = "catalog/query.rs"]
 mod query;
 #[path = "catalog/ranking.rs"]
@@ -120,6 +122,8 @@ pub(super) struct QueryPlan {
     limit: usize,
     fetch_limit: usize,
     has_wildcards: bool,
+    // Every typed word, lowercased, in order.
+    tokens: Vec<String>,
 }
 
 impl IndexedCatalogStore {

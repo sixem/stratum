@@ -148,14 +148,37 @@ mod tests {
     }
 
     fn test_directory() -> TestDirectory {
+        test_directory_under(&std::env::temp_dir())
+    }
+
+    fn test_directory_under(base: &std::path::Path) -> TestDirectory {
         let unique = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("stratum-recycle-{}-{unique}", std::process::id()));
+        let root = base.join(format!("stratum-recycle-{}-{unique}", std::process::id()));
         fs::create_dir(&root).unwrap();
         TestDirectory(root)
+    }
+
+    // Recycle Bin tests run in the temp folder unless STRATUM_RECYCLE_TEST_DIR
+    // names a folder on another drive. Whether Windows can recycle a path past
+    // MAX_PATH differs between volumes, so this lets those tests reach both cases.
+    fn recycle_test_directory() -> TestDirectory {
+        match std::env::var_os("STRATUM_RECYCLE_TEST_DIR").filter(|base| !base.is_empty()) {
+            Some(base) => test_directory_under(std::path::Path::new(&base)),
+            None => test_directory(),
+        }
+    }
+
+    // A folder whose only file has a path past MAX_PATH, beside a short one.
+    fn folder_with_a_long_path(folder: &std::path::Path) -> PathBuf {
+        let nested = folder.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("short.txt"), b"short path").unwrap();
+        let long_child = nested.join(format!("{}.txt", "a".repeat(230)));
+        fs::write(&long_child, b"long path").unwrap();
+        long_child
     }
 
     fn fixture(root: &std::path::Path) -> (RecycleEntry, PathBuf) {
@@ -390,5 +413,97 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"Stratum recycle smoke test");
         let replay = restore_recycle_items(receipt).unwrap();
         assert!(!replay.can_retry && replay.restored_paths.is_empty());
+    }
+
+    #[test]
+    #[ignore = "uses the current Windows user's Recycle Bin for a disposable folder"]
+    fn recycle_never_partly_deletes_a_folder_with_a_path_past_max_path() {
+        // Some volumes cannot recycle a folder holding a path past MAX_PATH, and the
+        // Shell then starts deleting its contents permanently. Either outcome below
+        // is safe: the whole folder is recycled, or it is kept with a reason.
+        let root = recycle_test_directory();
+        let folder = root.0.join("long-child");
+        let long_child = folder_with_a_long_path(&folder);
+        let original = normalize_recycle_path(folder.to_str().unwrap()).unwrap();
+        let paths = vec![original.clone()];
+        let identities = capture_recycle_identities(&paths);
+        let trashed = trash_entries(paths, identities, None, None, None).unwrap();
+        assert!(!trashed.cancelled);
+        if trashed.deleted == 1 {
+            // Put the folder back so the Recycle Bin is left as it was.
+            let receipt = trashed
+                .recycle_undo_receipt
+                .expect("Windows should expose the recycled folder");
+            let restored = restore_recycle_items(receipt).unwrap();
+            assert_eq!(
+                restored.restored_paths,
+                vec![original],
+                "{:?}",
+                restored.failures
+            );
+        } else {
+            assert_eq!(trashed.failed_paths, vec![original.clone()]);
+            assert!(trashed.fallback_identities.contains_key(&original));
+            assert!(
+                trashed
+                    .failures
+                    .iter()
+                    .any(|message| message.contains("Recycle Bin")),
+                "{:?}",
+                trashed.failures
+            );
+        }
+        assert_eq!(
+            fs::read(folder.join("nested").join("short.txt")).unwrap(),
+            b"short path"
+        );
+        assert_eq!(fs::read(&long_child).unwrap(), b"long path");
+    }
+
+    #[test]
+    #[ignore = "uses the current Windows user's Recycle Bin for disposable files"]
+    fn recycle_continues_past_a_root_the_recycle_bin_refuses() {
+        // The middle root may be refused. The roots on either side must still be
+        // recycled, and only a refused root may be offered for a permanent delete.
+        let root = recycle_test_directory();
+        let first = root.0.join("first.txt");
+        let folder = root.0.join("long-child");
+        let last = root.0.join("last.txt");
+        fs::write(&first, b"first").unwrap();
+        let long_child = folder_with_a_long_path(&folder);
+        fs::write(&last, b"last").unwrap();
+        let [first_path, folder_path, last_path] = [&first, &folder, &last]
+            .map(|path| normalize_recycle_path(path.to_str().unwrap()).unwrap());
+        let paths = vec![first_path.clone(), folder_path.clone(), last_path.clone()];
+        let identities = capture_recycle_identities(&paths);
+        let trashed = trash_entries(paths, identities, None, None, None).unwrap();
+        assert!(!trashed.cancelled);
+        assert!(!first.exists() && !last.exists(), "{:?}", trashed.failures);
+        let refused = trashed.deleted == 2;
+        if refused {
+            assert_eq!(trashed.failed_paths, vec![folder_path.clone()]);
+            assert!(trashed.fallback_identities.contains_key(&folder_path));
+            assert_eq!(trashed.failures.len(), 1, "{:?}", trashed.failures);
+            assert!(trashed.failures[0].contains("Recycle Bin"));
+        } else {
+            assert_eq!(trashed.deleted, 3, "{:?}", trashed.failures);
+        }
+        // Put everything back so the Recycle Bin is left as it was.
+        let receipt = trashed
+            .recycle_undo_receipt
+            .expect("Windows should expose the recycled items");
+        let restored = restore_recycle_items(receipt).unwrap();
+        assert!(restored.failures.is_empty(), "{:?}", restored.failures);
+        let mut expected = vec![first_path, last_path];
+        if !refused {
+            expected.push(folder_path);
+        }
+        let mut actual = restored.restored_paths;
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert_eq!(fs::read(&first).unwrap(), b"first");
+        assert_eq!(fs::read(&last).unwrap(), b"last");
+        assert_eq!(fs::read(&long_child).unwrap(), b"long path");
     }
 }

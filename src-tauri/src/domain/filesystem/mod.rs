@@ -20,7 +20,7 @@ pub use entry_mutations::{create_file, create_folder, ensure_dir};
 pub use file_identity::EntryIdentity;
 pub(crate) use fs_delete::delete_entries;
 pub use fs_list::{
-    get_home, get_places, list_dir, list_dir_with_parent, list_drive_info, list_drives,
+    drive_info, get_home, get_places, list_dir, list_dir_with_parent, list_drives,
     list_folder_thumb_samples_batch, parent_dir, stat_dir_children, stat_entries,
 };
 pub use fs_trash::restore_recycle_items;

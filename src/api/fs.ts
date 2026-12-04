@@ -40,7 +40,15 @@ export const removeCreatedFolderIfEmpty = (folder: CreatedFolder) =>
 
 export const createFile = (path: string) => invoke<void>("create_file", { path });
 
-export const listDriveInfo = () => invoke<DriveInfo[]>("list_drive_info");
+export const getDriveInfo = (path: string) => invoke<DriveInfo>("drive_info", { path });
+
+// Ask every drive at once and pass on each answer as it arrives, so a slow drive
+// (often a network share) can't hold back the others. A drive that fails reports no details.
+export const loadDriveInfo = (paths: string[], onInfo: (info: DriveInfo) => void) =>
+  Promise.all(paths.map((path) => getDriveInfo(path).then(
+    onInfo,
+    () => onInfo({ path, free: null, total: null }),
+  )));
 
 export const listDir = (path: string, options?: ListDirOptions) =>
   invoke<ListDirResult>("list_dir", { path, options });

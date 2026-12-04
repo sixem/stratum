@@ -170,10 +170,10 @@ pub async fn list_drives() -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn list_drive_info() -> Vec<fs::DriveInfo> {
-    tauri::async_runtime::spawn_blocking(fs::list_drive_info)
+pub async fn drive_info(path: String) -> Result<fs::DriveInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || fs::drive_info(path))
         .await
-        .unwrap_or_default()
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

@@ -20,9 +20,7 @@ use tauri::{AppHandle, Emitter};
 use crate::platform::windows::com::StaComGuard;
 
 use queue::ThumbQueue;
-pub use types::{
-    ThumbFormat, ThumbHit, ThumbOptions, ThumbReady, ThumbRequest, ThumbScope, ThumbView,
-};
+pub use types::{ThumbHit, ThumbOptions, ThumbReady, ThumbRequest, ThumbScope, ThumbView};
 
 #[derive(Clone, Copy)]
 enum ThumbKind {
@@ -34,7 +32,8 @@ enum ThumbKind {
 struct ThumbJob {
     id: String,
     path: PathBuf,
-    thumb_path: PathBuf,
+    // Cache path without its extension, which depends on the encoding chosen.
+    cache_stem: PathBuf,
     options: ThumbOptions,
     kind: ThumbKind,
 }

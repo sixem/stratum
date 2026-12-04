@@ -21,6 +21,7 @@ use windows::Win32::Foundation::{E_ABORT, E_FAIL, S_OK};
 use windows::Win32::UI::Shell::{
     IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
     COPYENGINE_S_DONT_PROCESS_CHILDREN, COPYENGINE_S_NOT_HANDLED, COPYENGINE_S_PENDING_DELETE,
+    TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows_core::{Result as WinResult, HRESULT};
 
@@ -51,6 +52,22 @@ pub(super) struct DeleteOperationState {
     pub identity_failure: Option<String>,
     pub recycled_items: Vec<RecycledItem>,
     pub aborted: bool,
+    // Set when a recycle was stopped because the Shell would delete permanently.
+    pub recycle_refused: bool,
+}
+
+// The Shell spells items past MAX_PATH with a verbatim prefix ("\\?\E:\..." or
+// "\\?\UNC\host\..."), even inside a root it reports without one. Key and look
+// up selected roots by the plain spelling so those descendants still match.
+pub(super) fn root_key(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
 }
 
 pub(super) struct RecycledItem {
@@ -68,7 +85,7 @@ impl DeleteOperationState {
         let path = Path::new(path.ok_or("The Shell could not identify the item to recycle.")?);
         let (root_path, root) = path
             .ancestors()
-            .find_map(|p| self.roots.get(p).map(|root| (p, root)))
+            .find_map(|p| self.roots.get(&root_key(p)).map(|root| (p, root)))
             .ok_or("The Shell item could not be matched to the selection.")?;
         let actual = recycle_source_identity(root_path)
             .map_err(|err| format!("{}: Could not verify the original item: {err}", root.path))?;
@@ -136,7 +153,7 @@ impl DeleteOperationState {
             .as_ref()
             .and_then(|path| {
                 self.roots
-                    .get_mut(Path::new(path))
+                    .get_mut(&root_key(Path::new(path)))
                     .filter(|root| !root.processed)
             })
             .map(|root| {
@@ -166,8 +183,19 @@ impl DeleteOperationState {
     fn root_for_path(&self, path: &str) -> Option<String> {
         Path::new(path)
             .ancestors()
-            .find_map(|parent| self.roots.get(parent))
+            .find_map(|parent| self.roots.get(&root_key(parent)))
             .map(|root| root.path.clone())
+    }
+
+    // Report the selected root, which stays in place, as unable to be recycled.
+    fn refuse_permanent_delete(&mut self, path: Option<&str>) {
+        self.recycle_refused = true;
+        let Some(root_path) = path.and_then(|path| self.root_for_path(path)) else {
+            return;
+        };
+        self.root_failures.entry(root_path.clone()).or_insert_with(|| {
+            format!("{root_path}: Windows can't move this to the Recycle Bin. A path inside it may be too long.")
+        });
     }
 
     fn record_failure(&mut self, path: Option<&str>, hrdelete: HRESULT) {
@@ -281,15 +309,23 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
 
     fn PreDeleteItem(
         &self,
-        _dwflags: u32,
+        dwflags: u32,
         psiitem: windows::core::Ref<'_, IShellItem>,
     ) -> WinResult<()> {
         let mut state = self.state.lock().expect("delete progress lock");
         state.check_control()?;
         let path = ShellDeleteProgressSink::shell_item_path(psiitem);
+        // When an item cannot go to the Recycle Bin (for example, a path inside it
+        // would be too long there), the Shell drops this flag and starts deleting
+        // the contents permanently. Stop first so the person can choose instead.
+        let recycles = dwflags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 != 0;
+        if state.recycle_source_ids.is_some() && !recycles {
+            state.refuse_permanent_delete(path.as_deref());
+            return Err(WinError::from_hresult(E_FAIL));
+        }
         if let Some(path) = path.as_deref() {
             let path = Path::new(path);
-            if let Some(root) = state.roots.get_mut(path) {
+            if let Some(root) = state.roots.get_mut(&root_key(path)) {
                 root.kind = inspect_path(path)
                     .ok()
                     .map(|item| entry_kind_for_transfer_kind(item.kind));
@@ -342,7 +378,7 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
         ) || (hrdelete == COPYENGINE_S_NOT_HANDLED
             && path
                 .as_ref()
-                .and_then(|p| state.roots.get(Path::new(p)))
+                .and_then(|p| state.roots.get(&root_key(Path::new(p))))
                 .and_then(|r| r.kind)
                 == Some(EntryKind::Directory));
         state.mark_processed(path, hrdelete.is_ok(), confirmed.then_some(recycled));
@@ -386,5 +422,63 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
 
     fn ResumeTimer(&self) -> WinResult<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_key_drops_verbatim_prefixes() {
+        assert_eq!(
+            root_key(Path::new(r"\\?\E:\Downloads\files")),
+            PathBuf::from(r"E:\Downloads\files")
+        );
+        assert_eq!(
+            root_key(Path::new(r"\\?\UNC\host\share\dir")),
+            PathBuf::from(r"\\host\share\dir")
+        );
+        assert_eq!(
+            root_key(Path::new(r"E:\Downloads\files")),
+            PathBuf::from(r"E:\Downloads\files")
+        );
+        // Volume GUID paths have no plain spelling and stay as they are.
+        let volume = r"\\?\Volume{8fd2b351-7262-4799-907c-17334e096365}\dir";
+        assert_eq!(root_key(Path::new(volume)), PathBuf::from(volume));
+    }
+
+    #[test]
+    fn long_descendants_reported_verbatim_match_their_root() {
+        let mut roots = HashMap::new();
+        roots.insert(
+            root_key(Path::new(r"E:\Downloads\files")),
+            SelectedRoot {
+                path: r"E:\Downloads\files".into(),
+                kind: None,
+                processed: false,
+                recycle_identity: None,
+            },
+        );
+        let state = DeleteOperationState {
+            total_items: 1,
+            processed_items: 0,
+            current_path: None,
+            on_progress: None,
+            on_control: None,
+            roots,
+            successful_posts: Vec::new(),
+            root_failures: HashMap::new(),
+            recycle_source_ids: None,
+            identity_failure: None,
+            recycled_items: Vec::new(),
+            aborted: false,
+            recycle_refused: false,
+        };
+        let child = format!(r"\\?\E:\Downloads\files\weapons\{}.jpg", "a".repeat(240));
+        assert_eq!(
+            state.root_for_path(&child).as_deref(),
+            Some(r"E:\Downloads\files")
+        );
     }
 }

@@ -30,7 +30,7 @@ async function run() {
   mockIPC(command => {
     if (command === "get_places") return [];
     if (command === "list_drives") return ["C:\\"];
-    if (command === "list_drive_info") return [{ path: "C:\\", total: 100, free: 50 }];
+    if (command === "drive_info") return { path: "C:\\", total: 100, free: 50 };
     if (command === "get_indexed_search_status") return { state: "idle", startedAt: 0, lastUpdatedAt: 0,
       driveCount: 1, indexableDriveCount: 1, catalogRevision: 1 };
     if (command === "list_indexed_drive_statuses") {

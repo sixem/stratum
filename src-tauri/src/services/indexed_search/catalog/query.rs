@@ -577,6 +577,7 @@ pub(super) fn build_query_plan(
     let mut like_patterns = Vec::new();
     let mut candidate_tokens = BTreeSet::new();
     let mut has_wildcards = false;
+    let mut tokens = Vec::new();
     // SQLite's LIKE treats NUL specially, so keep its behavior for NUL queries
     // by skipping FTS as well as for short and wildcard-only terms.
     let can_use_fts = fts_ready && !trimmed.contains('\0');
@@ -595,6 +596,7 @@ pub(super) fn build_query_plan(
         if can_use_fts && candidate_tokens.len() < MAX_FTS_TERMS {
             collect_candidate_tokens(&normalized, &mut candidate_tokens);
         }
+        tokens.push(normalized);
     }
 
     let limit = query.effective_limit();
@@ -609,6 +611,7 @@ pub(super) fn build_query_plan(
         limit,
         fetch_limit,
         has_wildcards,
+        tokens,
     })
 }
 
@@ -649,7 +652,7 @@ pub(super) fn register_file_type_filter(
         .map_err(|error| format!("Failed to prepare indexed-search file type filter: {error}"))
 }
 
-fn build_like_pattern(token: &str) -> String {
+pub(super) fn build_like_pattern(token: &str) -> String {
     let mut pattern = String::new();
 
     for character in token.chars() {
@@ -674,7 +677,7 @@ fn build_like_pattern(token: &str) -> String {
     format!("%{pattern}%")
 }
 
-fn collect_candidate_tokens(pattern: &str, tokens: &mut BTreeSet<String>) {
+pub(super) fn collect_candidate_tokens(pattern: &str, tokens: &mut BTreeSet<String>) {
     // Detail-free FTS accepts single trigrams. A bounded subset is sufficient
     // to filter candidates because LIKE still checks the whole pattern.
     for segment in pattern.split(['*', '?']) {
@@ -693,7 +696,7 @@ fn collect_candidate_tokens(pattern: &str, tokens: &mut BTreeSet<String>) {
     }
 }
 
-fn build_match_expression(tokens: BTreeSet<String>) -> Option<String> {
+pub(super) fn build_match_expression(tokens: BTreeSet<String>) -> Option<String> {
     if tokens.is_empty() {
         return None;
     }

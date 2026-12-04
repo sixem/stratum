@@ -1,6 +1,7 @@
 // Never pass remote image bytes directly to the webview. Bound the input,
 // decoded dimensions and output, then re-encode only a small raster preview.
 use super::wire::{Error, Fields, Reply, Request, Result, Wire};
+use crate::domain::media::thumbnail_encoding::{encode_thumbnail, ThumbnailEncoding};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{
     io::{Limits, Reader},
@@ -12,6 +13,7 @@ const MAX_INPUT: u64 = 8 * 1024 * 1024;
 const MAX_DIMENSION: usize = 8192;
 const MAX_PIXELS: usize = 24_000_000;
 const MAX_ALLOC: u64 = 128 * 1024 * 1024;
+const PREVIEW_QUALITY: u8 = 80;
 
 fn dimensions_allowed(w: usize, h: usize) -> bool {
     w > 0 && h > 0 && w <= MAX_DIMENSION && h <= MAX_DIMENSION && w.saturating_mul(h) <= MAX_PIXELS
@@ -117,10 +119,12 @@ pub(super) fn decode(bytes: Vec<u8>) -> Option<String> {
         reader.limits(limits);
         reader.decode().ok()?.thumbnail(128, 128)
     };
+    let encoding = ThumbnailEncoding::for_image(&img);
     let mut result = Cursor::new(Vec::new());
-    img.write_to(&mut result, ImageFormat::WebP).ok()?;
+    encode_thumbnail(&img, encoding, PREVIEW_QUALITY, &mut result).ok()?;
     Some(format!(
-        "data:image/webp;base64,{}",
+        "data:{};base64,{}",
+        encoding.mime_type(),
         STANDARD.encode(result.into_inner())
     ))
 }
@@ -149,7 +153,7 @@ mod tests {
             bytes.into_inner()
         };
         let preview = decode(jpeg(769, 513)).unwrap();
-        let encoded = preview.strip_prefix("data:image/webp;base64,").unwrap();
+        let encoded = preview.strip_prefix("data:image/jpeg;base64,").unwrap();
         let dimensions = imagesize::blob_size(&STANDARD.decode(encoded).unwrap()).unwrap();
         assert_eq!((dimensions.width, dimensions.height), (128, 85));
         assert!(decode(jpeg(MAX_DIMENSION as u32 + 1, 1)).is_none());

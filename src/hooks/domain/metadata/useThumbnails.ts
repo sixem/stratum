@@ -14,10 +14,9 @@ import type {
 } from "@/types";
 
 const buildOptionsKey = (options: ThumbnailRequestOptions, dark = options.darkSvgPreviews) => {
-  const quality = options.format === "jpeg" ? options.quality : "lossless";
   const videoFlag = options.allowVideos ? "video" : "no-video";
   const svgFlag = !options.allowSvgs ? "no-svg" : dark ? "svg-dark" : "svg";
-  return [options.size, options.format, quality, videoFlag, svgFlag].join(":");
+  return [options.size, options.quality, videoFlag, svgFlag].join(":");
 };
 
 // Include metadata so edits invalidate cache even when the path stays the same.

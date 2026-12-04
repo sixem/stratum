@@ -1,5 +1,4 @@
 // Shared thumbnail request/response types.
-export type ThumbnailFormat = "webp" | "jpeg";
 
 export type ThumbnailRequest = {
   path: string;
@@ -29,7 +28,6 @@ export type RequestScopedThumbnails = (
 export type ThumbnailRequestOptions = {
   size: number;
   quality: number;
-  format: ThumbnailFormat;
   allowVideos: boolean;
   allowSvgs: boolean;
   darkSvgPreviews: boolean;

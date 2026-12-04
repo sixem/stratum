@@ -15,6 +15,7 @@ export {
   formatIndexedSearchServiceState,
   isCheckingIndexedDrive,
   isVisibleDriveInfo,
+  mergeDriveInfo,
   isIndexedDriveActiveState,
 } from "./indexedSearch";
 export { handleMiddleClick } from "./mouse";

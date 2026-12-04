@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::{ThumbJob, ThumbQueue, ThumbView};
-use crate::domain::media::thumbs::{ThumbFormat, ThumbKind, ThumbOptions};
+use crate::domain::media::thumbs::{ThumbKind, ThumbOptions};
 
 fn request(scope: super::ThumbScope, signature: &str) -> super::Requester {
     super::Requester {
@@ -16,11 +16,10 @@ fn job(id: &str) -> ThumbJob {
     ThumbJob {
         id: id.into(),
         path: PathBuf::new(),
-        thumb_path: PathBuf::new(),
+        cache_stem: PathBuf::new(),
         options: ThumbOptions {
             size: 64,
             quality: 80,
-            format: ThumbFormat::Webp,
             allow_videos: false,
             allow_svgs: false,
             dark_svg_previews: false,

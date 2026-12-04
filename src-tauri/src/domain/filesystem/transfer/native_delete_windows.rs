@@ -15,10 +15,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 mod file_operation;
 mod progress_sink;
+mod retry;
 mod shell_items;
 
 use self::file_operation::{create_file_operation, file_operation_flags};
-use self::progress_sink::{create_progress_sink, DeleteOperationState, SelectedRoot};
+use self::progress_sink::{create_progress_sink, root_key, DeleteOperationState, SelectedRoot};
 use self::shell_items::{read_shell_item_path, shell_item_from_path};
 use windows::Win32::Foundation::{E_ABORT, HWND};
 use windows::Win32::UI::Shell::{IFileOperationProgressSink, IShellItem};
@@ -38,6 +39,8 @@ pub(crate) struct ShellDeleteReport {
     pub cancelled: bool,
     pub failures: Vec<String>,
     pub stopped_for_identity: bool,
+    // Roots a refused recycle stopped the Shell from reaching. Never reported as failed.
+    pub retry_paths: Vec<String>,
 }
 
 fn prepare_root(
@@ -69,6 +72,27 @@ fn prepare_root(
 }
 
 pub(crate) fn shell_delete_entries(
+    discovery: Option<&DeleteDiscoveryPlan>,
+    paths: Vec<String>,
+    mode: ShellDeleteMode<'_>,
+    on_progress: &mut Option<&mut TransferProgressCallback>,
+    on_control: &mut Option<&mut TransferControlCallback>,
+) -> Result<ShellDeleteReport, String> {
+    let mut report = shell_delete_pass(discovery, paths, mode, on_progress, on_control)?;
+    // A root the Recycle Bin refuses stops the whole Shell batch. Recycle the roots
+    // it never reached in another pass, so only refused roots need a permanent delete.
+    while !report.retry_paths.is_empty() && !report.cancelled && !report.stopped_for_identity {
+        let paths = std::mem::take(&mut report.retry_paths);
+        let plan = discovery.map(|plan| retry::discovery_for(plan, &paths));
+        let pass = shell_delete_pass(plan.as_ref(), paths.clone(), mode, on_progress, on_control)?;
+        retry::merge_pass(&mut report, pass, &paths);
+    }
+    retry::give_up_on_retries(&mut report);
+    Ok(report)
+}
+
+// Queue the roots in one IFileOperation and report what each root ended as.
+fn shell_delete_pass(
     discovery: Option<&DeleteDiscoveryPlan>,
     paths: Vec<String>,
     mode: ShellDeleteMode<'_>,
@@ -108,7 +132,7 @@ pub(crate) fn shell_delete_entries(
             .iter()
             .map(|root| {
                 (
-                    (&root.path).into(),
+                    root_key(Path::new(&root.path)),
                     SelectedRoot {
                         path: root.path.clone(),
                         kind: None,
@@ -124,6 +148,7 @@ pub(crate) fn shell_delete_entries(
         identity_failure: None,
         recycled_items: Vec::new(),
         aborted: false,
+        recycle_refused: false,
     }));
     let sink: IFileOperationProgressSink = create_progress_sink(Arc::clone(&sink_state));
     let cookie = unsafe { file_operation.Advise(&sink) }.map_err(|err| err.to_string())?;
@@ -162,9 +187,11 @@ pub(crate) fn shell_delete_entries(
         {
             // Shell callbacks can expand an 8.3 path supplied by the caller.
             let mut state = sink_state.lock().expect("delete progress lock");
-            if let Some(mut selected) = state.roots.remove(Path::new(&root.path)) {
+            if let Some(mut selected) = state.roots.remove(&root_key(Path::new(&root.path))) {
                 selected.recycle_identity = identity;
-                state.roots.insert(shell_path.into(), selected);
+                state
+                    .roots
+                    .insert(root_key(Path::new(&shell_path)), selected);
             }
         }
         if let Err(error) =
@@ -191,7 +218,11 @@ pub(crate) fn shell_delete_entries(
         .lock()
         .map_err(|_| "delete progress lock".to_string())?;
     report.stopped_for_identity = sink_state.identity_failure.is_some();
+    // A refused recycle stops the Shell on purpose. Its roots report their own reason
+    // and stay available for a permanent delete the person confirms.
+    let recycle_refused = sink_state.recycle_refused;
     report.cancelled = !report.stopped_for_identity
+        && !recycle_refused
         && (any_aborted
             || sink_state.aborted
             || perform_error
@@ -202,7 +233,7 @@ pub(crate) fn shell_delete_entries(
     if let Some(message) = sink_state.identity_failure.take() {
         report.failures.push(message);
     } else if let Some(error) = perform_error.as_ref() {
-        if error.code() != E_ABORT {
+        if error.code() != E_ABORT && !recycle_refused {
             report.failures.push(error.to_string());
         }
     }
@@ -247,15 +278,21 @@ pub(crate) fn shell_delete_entries(
                     .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
         {
             report.completed_paths.push(root);
+        } else if let Some(message) = sink_state.root_failures.remove(&root) {
+            report.remaining_paths.push(root);
+            report.failures.push(message);
         } else {
-            report.remaining_paths.push(root.clone());
-            if let Some(message) = sink_state.root_failures.remove(&root) {
-                report.failures.push(message);
-            } else if !report
+            let reported = report
                 .failures
                 .iter()
-                .any(|message| message.starts_with(&format!("{root}:")))
-            {
+                .any(|message| message.starts_with(&format!("{root}:")));
+            if recycle_refused && !reported {
+                // The Shell stopped at another root before it reached this one.
+                report.retry_paths.push(root);
+                continue;
+            }
+            report.remaining_paths.push(root.clone());
+            if !reported {
                 report
                     .failures
                     .push(format!("{root}: Delete did not complete"));

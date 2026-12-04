@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::cache;
-use super::{ThumbFormat, ThumbHit, ThumbOptions, ThumbRequest, ThumbScope};
+use super::{ThumbHit, ThumbOptions, ThumbRequest, ThumbScope};
 use super::{ThumbJob, ThumbKind, ThumbMeta, ThumbnailState};
 
 pub(super) fn request_thumbnails(
@@ -51,7 +51,7 @@ pub(super) fn request_thumbnails(
         };
         let signature = resolve_request_signature(trimmed, &request, &key);
 
-        let (thumb_path, thumb_id) = build_thumb_path(
+        let (cache_stem, thumb_id) = build_cache_stem(
             &state.cache_dir,
             &input_path,
             &meta,
@@ -59,7 +59,7 @@ pub(super) fn request_thumbnails(
             &options,
             &kind,
         );
-        if cache::has_thumbnail(&thumb_path) {
+        if let Some(thumb_path) = cache::cached_thumbnail(&cache_stem) {
             hits.push(ThumbHit {
                 path: trimmed.to_string(),
                 thumb_path: thumb_path.to_string_lossy().to_string(),
@@ -80,7 +80,7 @@ pub(super) fn request_thumbnails(
             ThumbJob {
                 id: thumb_id,
                 path: input_path,
-                thumb_path,
+                cache_stem,
                 options: options.clone(),
                 kind,
             },
@@ -134,7 +134,8 @@ fn resolve_request_signature(path: &str, request: &ThumbRequest, key: &str) -> S
     format!("{key}:{path}:{size}:{modified}")
 }
 
-fn build_thumb_path(
+// The cache file for one source and set of options, before its extension is known.
+fn build_cache_stem(
     cache_dir: &Path,
     input_path: &Path,
     meta: &ThumbMeta,
@@ -161,20 +162,14 @@ fn build_thumb_path(
     }
     let hash = hasher.finish();
     let shard = format!("{:02x}", hash & 0xff);
-    let extension = match options.format_for(*kind) {
-        ThumbFormat::Webp => "webp",
-        ThumbFormat::Jpeg => "jpg",
-    };
-    let file_name = format!("{:x}.{}", hash, extension);
-    (cache_dir.join(shard).join(&file_name), file_name)
+    let file_stem = format!("{hash:x}");
+    (cache_dir.join(shard).join(&file_stem), file_stem)
 }
 
 fn build_render_cache_key(options: &ThumbOptions) -> String {
-    // Keep existing cache paths and append the theme only when hashing SVGs.
-    let encoding = match options.format {
-        ThumbFormat::Webp => "webp:lossless".to_owned(),
-        ThumbFormat::Jpeg => format!("jpeg:{}", options.quality),
-    };
+    // Matches the key of the former JPEG setting, so those cached thumbnails stay
+    // valid. The theme is appended only when hashing SVGs.
+    let encoding = format!("jpeg:{}", options.quality);
     let video = if options.allow_videos {
         "video"
     } else {

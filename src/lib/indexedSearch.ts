@@ -11,6 +11,12 @@ const ACTIVE_DRIVE_STATES = new Set<IndexedDriveState>(["queued", "scanning"]);
 
 export const isVisibleDriveInfo = (info: DriveInfo) => info.total != null && info.free != null;
 
+// Replace one drive's details and keep the rest, as drives answer one at a time.
+export const mergeDriveInfo = (current: DriveInfo[] | null, info: DriveInfo) => [
+  ...(current ?? []).filter((item) => normalizePath(item.path) !== normalizePath(info.path)),
+  info,
+];
+
 export const filterVisibleIndexedDriveStatuses = (
   driveInfo: DriveInfo[],
   driveStatuses: IndexedDriveStatus[],

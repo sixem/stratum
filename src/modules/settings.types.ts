@@ -5,7 +5,6 @@ import type { KeybindMap } from "./keybinds";
 import type { TerminalThemeId } from "./terminalThemes";
 import type { TerminalCursorStyle, TerminalFontWeight, TerminalScrollback } from "./terminalPreferences";
 
-export type ThumbnailFormat = "webp" | "jpeg";
 export type ThumbnailFit = "cover" | "contain";
 export type FixedGridSize = "small" | "normal" | "large";
 export type GridSize = FixedGridSize | "auto";
@@ -107,7 +106,6 @@ export type Settings = {
   thumbnailsEnabled: boolean;
   thumbnailSize: number;
   thumbnailQuality: number;
-  thumbnailFormat: ThumbnailFormat;
   thumbnailFolders: boolean;
   thumbnailVideos: boolean;
   thumbnailSvgs: boolean;
