@@ -33,7 +33,7 @@ export function usePaneTransferCommand(pane: "main" | "bottom", folder: Transfer
             finally { if (matchesPaneDirectory(other, path)) await getPaneDirectory(other)?.refresh?.(); }
           }),
         }).catch(error => usePromptStore.getState().showPrompt({
-          title: "Pane transfer failed", content: toMessage(error, "Could not transfer the selected items."),
+          title: "Pane transfer failed", content: toMessage(error, "Couldn't transfer the selected items."),
           confirmLabel: "OK", cancelLabel: null,
         }));
         return true;

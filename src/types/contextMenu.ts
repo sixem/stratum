@@ -58,6 +58,7 @@ export type ContextMenuIcon =
   | "quick-convert"
   | "cut"
   | "copy"
+  | "copy-text"
   | "delete"
   | "rename"
   | "select-same-extension"

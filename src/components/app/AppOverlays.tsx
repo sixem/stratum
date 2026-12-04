@@ -99,7 +99,7 @@ function usePrewarmedGallery(open: boolean, close: () => void) {
         setLoadFailed(true);
         if (!open) return;
         close();
-        usePromptStore.getState().showPrompt({ title: "Gallery unavailable", content: "Could not load the gallery." });
+        usePromptStore.getState().showPrompt({ title: "Gallery unavailable", content: "Couldn't load the gallery." });
       },
     );
     return () => { active = false; };

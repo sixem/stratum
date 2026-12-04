@@ -42,9 +42,9 @@ export const useCountLabel = ({
     const free = currentDriveInfo?.free ?? null;
     const total = currentDriveInfo?.total ?? null;
     if (free == null) return base;
+    // The percentage is the free share of the drive, so it sits next to "free".
     const percent = total != null ? formatPercent(free, total) : null;
-    const freeLabel = `${formatBytes(free)} free${percent ? `, ${percent}` : ""}`;
-    return `${base} (${freeLabel})`;
+    return `${base} · ${formatBytes(free)} free${percent ? ` (${percent})` : ""}`;
   }, [currentDriveInfo, isFiltered, totalCount, unsupportedNameCount, visibleCount]);
 
 export const useSelectionLabel = (selected: Set<string>, entryMeta: EntryMetaLookup) =>
@@ -67,9 +67,9 @@ export const useSelectionLabel = (selected: Set<string>, entryMeta: EntryMetaLoo
     if (hasUnknown) {
       return countText;
     }
-    const bytesLabel = totalBytes.toLocaleString();
-    const suffix = totalBytes === 1 ? "byte" : "bytes";
-    return `${countText}: ${formatBytes(totalBytes)} (${bytesLabel} ${suffix})`;
+    // Sizes under 1 KB are already exact, so the byte count would only repeat them.
+    if (totalBytes < 1024) return `${countText}: ${formatBytes(totalBytes)}`;
+    return `${countText}: ${formatBytes(totalBytes)} (${totalBytes.toLocaleString()} bytes)`;
   }, [entryMeta, selected]);
 
 const NO_SELECTION: Set<string> = new Set();

@@ -14,7 +14,7 @@ export function WebhookFailures() {
     setBusy(id ?? -1);
     setFeedback("");
     try { await invoke(command, { id }); }
-    catch (cause) { setFeedback(toMessage(cause, "Could not update the delivery.")); }
+    catch (cause) { setFeedback(toMessage(cause, "Couldn't update the delivery.")); }
     finally { await refreshWebhookWork(); setBusy(null); }
   }
   // Bulk actions cover every failure, including rows beyond the displayed page.
@@ -25,7 +25,7 @@ export function WebhookFailures() {
     try {
       const retried = await invoke<number | null>(command);
       if (command === "webhook_retry_all" && retried === 0) setFeedback("No failures can be retried. Check each webhook's destination and enabled status.");
-    } catch (cause) { setFeedback(toMessage(cause, "Could not update the deliveries.")); }
+    } catch (cause) { setFeedback(toMessage(cause, "Couldn't update the deliveries.")); }
     finally { await refreshWebhookWork(); setBusy(null); }
   }
 

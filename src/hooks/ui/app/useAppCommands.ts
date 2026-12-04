@@ -61,7 +61,7 @@ export const useAppCommands = ({
       const message =
         error instanceof Error && error.message
           ? error.message
-          : "Unable to open the shell here.";
+          : "Couldn't open the shell here.";
       usePromptStore.getState().showPrompt({
         title: "Couldn't open shell",
         content: message,

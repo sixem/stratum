@@ -21,7 +21,7 @@ function RecoveryItem({ item }: { item: RecoveryDetail }) {
       if (action === "connect") { if (profile) await connectRemote(profile); }
       else if (action === "acknowledge") await acknowledgeRecovery(item);
       else if (session) await checkInterruptedOperations(session.profileId, session.sessionId, item.host, { fromWork: true });
-    } catch (cause) { setError(toMessage(cause, "Could not update recovery.")); }
+    } catch (cause) { setError(toMessage(cause, "Couldn't update recovery.")); }
     finally { setBusy(null); }
   };
   return <article className="recovery-item">

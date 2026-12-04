@@ -127,7 +127,7 @@ export const TransferStatusItemActions = ({
                 void runAction(
                   "pause",
                   pauseTransferJob,
-                  "Unable to pause the active operation.",
+                  "Couldn't pause the active operation.",
                 )
               }
               disabled={disableActions}
@@ -148,7 +148,7 @@ export const TransferStatusItemActions = ({
                 void runAction(
                   "resume",
                   resumeTransferJob,
-                  "Unable to resume the active operation.",
+                  "Couldn't resume the active operation.",
                 )
               }
               disabled={disableActions}
@@ -169,7 +169,7 @@ export const TransferStatusItemActions = ({
                 void runAction(
                   "cancel",
                   job.cancelPreflight ?? cancelTransferJob,
-                  "Unable to cancel the selected operation.",
+                  "Couldn't cancel the selected operation.",
                 )
               }
               disabled={disableActions}

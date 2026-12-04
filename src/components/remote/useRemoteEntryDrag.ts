@@ -6,6 +6,7 @@ import { dispatchTransfer } from "@/modules/remoteTransfer";
 import { createTransferCheck } from "@/lib/transferCommand";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { usePromptStore } from "@/modules/promptStore";
+import { showRemoteError } from "./remoteErrors";
 import type { LinkedPane } from "@/lib/paneLink";
 import { remoteParent, type RemoteEntry } from "./remoteDirectory";
 import { useRemoteHosts } from "@/modules/remoteHosts";
@@ -84,9 +85,7 @@ export function useRemoteEntryDrag(pane: LinkedPane, profileId: string, sessionI
           await dispatchTransfer(source, drop.destination, drop.mode);
         }
       };
-      void submit().catch(error => usePromptStore.getState().showPrompt({
-        title: "Transfer failed", content: String(error), confirmLabel: "OK", cancelLabel: null,
-      }));
+      void submit().catch(error => showRemoteError("Transfer failed", error, "Couldn't transfer the selected items."));
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); clear(); }

@@ -22,7 +22,7 @@ export async function moveRemoteEntries(entries: readonly RemoteEntry[], profile
     if (transferId) useTransferStore.getState().finishPreflight(transferId, cancelled ? "cancelled" : "failed");
     if (!cancelled) {
       usePromptStore.getState().showPrompt({ title: "Move failed",
-        content: getTransferErrorMessage(error, "Could not move the selected items."), confirmLabel: "OK", cancelLabel: null });
+        content: getTransferErrorMessage(error, "Couldn't move the selected items."), confirmLabel: "OK", cancelLabel: null });
     }
     return [];
   } finally {

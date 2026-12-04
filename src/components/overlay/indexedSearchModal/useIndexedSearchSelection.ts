@@ -139,7 +139,7 @@ export const useIndexedSearchSelection = ({
       .catch((error) => {
         if (!active) return;
         setSelectionError(
-          error instanceof Error ? error.message : "Unable to load file details.",
+          error instanceof Error ? error.message : "Couldn't load file details.",
         );
       });
 
@@ -158,7 +158,7 @@ export const useIndexedSearchSelection = ({
       await openPath(result.path);
     } catch (error) {
       setSelectionError(
-        error instanceof Error ? error.message : "Unable to open the selected path.",
+        error instanceof Error ? error.message : "Couldn't open the selected path.",
       );
     }
   }, [onOpenFolder]);

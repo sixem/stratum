@@ -45,7 +45,7 @@ type Validation = {
 
 const validateRequests = async (requests: BatchRenameRequest[]) => {
   const errors = await validateBatchRename(requests);
-  if (errors.length !== requests.length) throw new Error("Could not check each proposed name.");
+  if (errors.length !== requests.length) throw new Error("Couldn't check each proposed name.");
   const byPath = new Map<string, string>();
   requests.forEach(({ path }, index) => {
     const error = errors[index];
@@ -103,7 +103,7 @@ export const BatchRenameDialog = ({ items, onClose, onApply, remote = false, onV
         (error: unknown) => {
           if (active) setValidation({
             requests,
-            message: errorMessage(error, "Could not check the names."),
+            message: errorMessage(error, "Couldn't check the names."),
           });
         },
       );
@@ -139,7 +139,7 @@ export const BatchRenameDialog = ({ items, onClose, onApply, remote = false, onV
       await onApply(requests);
       onClose();
     } catch (error) {
-      setValidation({ requests, message: errorMessage(error, "Could not rename the items.") });
+      setValidation({ requests, message: errorMessage(error, "Couldn't rename the items.") });
     } finally {
       applyingRef.current = false;
       setApplying(false);

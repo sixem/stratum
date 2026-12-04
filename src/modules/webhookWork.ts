@@ -15,7 +15,7 @@ export async function refreshWebhookWork() {
     const work = await invoke<Work>("webhook_work");
     if (request === version) useWebhookWork.setState(work);
   } catch (error) {
-    if (request === version) useWebhookWork.setState({ error: toMessage(error, "Could not read webhook deliveries.") });
+    if (request === version) useWebhookWork.setState({ error: toMessage(error, "Couldn't read webhook deliveries.") });
   }
 }
 
@@ -28,7 +28,7 @@ export function watchWebhookWork() {
     timer = setTimeout(() => { timer = undefined; void refreshWebhookWork(); }, 100);
   });
   void stop.then(() => { if (!closed) void refreshWebhookWork(); }).catch(() => {
-    if (!closed) useWebhookWork.setState({ error: "Could not subscribe to webhook delivery updates." });
+    if (!closed) useWebhookWork.setState({ error: "Couldn't subscribe to webhook delivery updates." });
   });
   return () => { closed = true; clearTimeout(timer); void stop.then(unlisten => unlisten()).catch(() => {}); };
 }

@@ -24,7 +24,7 @@ export async function refreshOverwrites() {
     const notices = await invoke<OverwriteNotice[]>("local_overwrite_recovery");
     if (current === request) useOverwriteRecovery.setState({ notices, error: "" });
   } catch (error) {
-    if (current === request) useOverwriteRecovery.setState({ error: toMessage(error, "Could not read local overwrite recovery.") });
+    if (current === request) useOverwriteRecovery.setState({ error: toMessage(error, "Couldn't read local overwrite recovery.") });
   }
 }
 
@@ -33,6 +33,6 @@ export async function acknowledgeOverwrite(id: string) {
     await invoke("acknowledge_local_overwrite", { id });
     await refreshOverwrites();
   } catch (error) {
-    useOverwriteRecovery.setState({ error: toMessage(error, "Could not close this notice.") });
+    useOverwriteRecovery.setState({ error: toMessage(error, "Couldn't close this notice.") });
   }
 }

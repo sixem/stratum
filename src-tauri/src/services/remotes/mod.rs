@@ -593,11 +593,9 @@ pub(crate) async fn remote_thumbnail(
         .await
         {
             thumbnail_checkpoint(&request)?;
-            use base64::{engine::general_purpose::STANDARD, Engine};
-            return Ok(Some(format!(
-                "data:image/webp;base64,{}",
-                STANDARD.encode(bytes)
-            )));
+            if let Some(url) = thumbnail::data_url(&bytes) {
+                return Ok(Some(url));
+            }
         }
     }
     let data = {
@@ -632,11 +630,7 @@ pub(crate) async fn remote_thumbnail(
     thumbnail_checkpoint(&request)?;
     let Some(image) = image else { return Ok(None) };
     if let Some(key) = identity.cache_key {
-        use base64::{engine::general_purpose::STANDARD, Engine};
-        if let Some(bytes) = image
-            .strip_prefix("data:image/webp;base64,")
-            .and_then(|value| STANDARD.decode(value).ok())
-        {
+        if let Some(bytes) = thumbnail::data_url_bytes(&image) {
             let _ = tokio::task::spawn_blocking(move || {
                 crate::domain::media::thumbs::store_remote(
                     &state, &key, &bytes, cache_mb, generation,
@@ -739,10 +733,7 @@ pub(crate) async fn store_remote_gallery_thumbnail(
         let Some(image) = thumbnail::decode(bytes) else {
             return false;
         };
-        let Some(encoded) = image.strip_prefix("data:image/webp;base64,") else {
-            return false;
-        };
-        let Ok(bytes) = STANDARD.decode(encoded) else {
+        let Some(bytes) = thumbnail::data_url_bytes(&image) else {
             return false;
         };
         crate::domain::media::thumbs::store_remote(
@@ -772,7 +763,6 @@ pub(crate) async fn prepare_remote_video_thumbnail(
     session_id: u32,
     path: String,
 ) -> Result<VideoThumbnailRequest, String> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
     check_path(&path, false).map_err(|e| e.message().to_owned())?;
     let is_video = crate::services::preview_protocol::content_types::content_type_for_path(
         std::path::Path::new(&path),
@@ -811,10 +801,12 @@ pub(crate) async fn prepare_remote_video_thumbnail(
     })
     .await
     {
-        return Ok(VideoThumbnailRequest {
-            token: None,
-            cached: Some(format!("data:image/webp;base64,{}", STANDARD.encode(bytes))),
-        });
+        if let Some(url) = thumbnail::data_url(&bytes) {
+            return Ok(VideoThumbnailRequest {
+                token: None,
+                cached: Some(url),
+            });
+        }
     }
     let token = grants.create_remote(
         request,
@@ -877,9 +869,7 @@ pub(crate) async fn store_remote_video_thumbnail(
     let thumb = remote.thumbnail.ok_or("Thumbnail has expired.")?;
     tokio::task::spawn_blocking(move || {
         let image = thumbnail::decode(bytes)?;
-        let bytes = STANDARD
-            .decode(image.strip_prefix("data:image/webp;base64,")?)
-            .ok()?;
+        let bytes = thumbnail::data_url_bytes(&image)?;
         crate::domain::media::thumbs::store_remote(
             &state,
             &thumb.identity,

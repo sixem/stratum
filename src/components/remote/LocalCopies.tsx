@@ -22,7 +22,7 @@ function LocalCopies({ source }: { source?: Source }) {
     let active = true;
     void invoke<Copy[]>("remote_local_copies").then(result => {
       if (active) setCopies(source ? result.filter(copy => copy.source?.profileId === source.profileId && copy.source.host === source.host && copy.source.path === source.path) : result);
-    }).catch(cause => { if (active) setError(toMessage(cause, "Could not load local copies.")); });
+    }).catch(cause => { if (active) setError(toMessage(cause, "Couldn't load local copies.")); });
     return () => { active = false; };
   }, [source]);
 
@@ -41,7 +41,7 @@ function LocalCopies({ source }: { source?: Source }) {
         </div>
         <button type="button" className="btn ghost" onClick={() => {
           setError("");
-          void revealItemInDir(copy.localPath).catch(cause => setError(toMessage(cause, "Could not show local copy.")));
+          void revealItemInDir(copy.localPath).catch(cause => setError(toMessage(cause, "Couldn't show local copy.")));
         }}>Show in folder</button>
       </li>)}
     </ul>}

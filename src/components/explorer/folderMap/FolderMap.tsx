@@ -72,7 +72,7 @@ function BranchRequest({ path, branch, read, receive, revision }: {
     readMapBranch(signal, () => read(path, branch, signal)).then(page => {
       if (!signal.aborted) receive(path, { branch, page });
     }, cause => {
-      if (!signal.aborted) receive(path, { branch, error: toMessage(cause, "Could not read folder.") });
+      if (!signal.aborted) receive(path, { branch, error: toMessage(cause, "Couldn't read folder.") });
     });
     return () => controller.abort();
   }, [path, branch, read, receive, revision]);

@@ -140,7 +140,7 @@ export const useEntryMenuItems = ({
       void openPathProperties(paths).catch((error) => {
         showPrompt({
           title: "Couldn't open properties",
-          content: resolveActionError(error, "Unable to open the properties dialog."),
+          content: resolveActionError(error, "Couldn't open the properties dialog."),
           confirmLabel: "OK",
           cancelLabel: null,
         });
@@ -153,7 +153,7 @@ export const useEntryMenuItems = ({
           title: "Couldn't open with this app",
           content: resolveActionError(
             error,
-            "Unable to open this file with the selected app.",
+            "Couldn't open this file with the selected app.",
           ),
           confirmLabel: "OK",
           cancelLabel: null,
@@ -167,7 +167,7 @@ export const useEntryMenuItems = ({
           title: "Couldn't open Open With",
           content: resolveActionError(
             error,
-            "Unable to open the system Open With dialog.",
+            "Couldn't open the system Open With dialog.",
           ),
           confirmLabel: "OK",
           cancelLabel: null,

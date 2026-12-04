@@ -34,7 +34,7 @@ export function RemoteHostEditor({ profile, onClose }: Props) {
       await verifyRemote(draft, controller.signal);
       if (mounted.current) setVerified(signature);
     } catch (failure) {
-      if (mounted.current && !controller.signal.aborted) setError(toMessage(failure, "Could not verify the host."));
+      if (mounted.current && !controller.signal.aborted) setError(toMessage(failure, "Couldn't verify the host."));
     } finally {
       if (verification.current === controller) verification.current = null;
       if (mounted.current) setTesting(null);
@@ -57,7 +57,7 @@ export function RemoteHostEditor({ profile, onClose }: Props) {
       await saveRemote(draft);
       if (mounted.current) onClose();
     } catch (failure) {
-      if (mounted.current) setError(toMessage(failure, "Could not save the host."));
+      if (mounted.current) setError(toMessage(failure, "Couldn't save the host."));
     } finally {
       if (mounted.current) setTesting(null);
     }

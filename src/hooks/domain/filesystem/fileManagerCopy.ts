@@ -106,7 +106,7 @@ export const useFileManagerCopy = ({
         }
         const message = getTransferErrorMessage(
           error,
-          `Failed to ${operationLabel.toLowerCase()} selected items.`,
+          `Couldn't ${operationLabel.toLowerCase()} the selected items.`,
         );
         promptStore.showPrompt({
           title: `${operationLabel} failed`,
@@ -179,7 +179,7 @@ export const useFileManagerCopy = ({
     } catch (error) {
       usePromptStore.getState().showPrompt({
         title: "Move failed",
-        content: getTransferErrorMessage(error, "Failed to move selected items."),
+        content: getTransferErrorMessage(error, "Couldn't move the selected items."),
         confirmLabel: "OK",
         cancelLabel: null,
       });

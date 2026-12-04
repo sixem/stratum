@@ -162,7 +162,7 @@ export const usePreviewMediaLifecycle = ({
     try {
       await openPath(path);
     } catch {
-      setExternalActionError("Unable to open this file with the system default app.");
+      setExternalActionError("Couldn't open this file with the system default app.");
     }
   }, [canUseExternalActions, path]);
 
@@ -172,7 +172,7 @@ export const usePreviewMediaLifecycle = ({
     try {
       await revealItemInDir(path);
     } catch {
-      setExternalActionError("Unable to reveal this file in your system file explorer.");
+      setExternalActionError("Couldn't reveal this file in your system file explorer.");
     }
   }, [canUseExternalActions, path]);
 

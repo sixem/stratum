@@ -468,7 +468,7 @@ export const useAppContextMenus = ({
       void openPathProperties(path).catch((error) => {
         usePromptStore.getState().showPrompt({
           title: "Couldn't open properties",
-          content: toMessage(error, "Unable to open the properties dialog."),
+          content: toMessage(error, "Couldn't open the properties dialog."),
           confirmLabel: "OK",
           cancelLabel: null,
         });

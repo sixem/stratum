@@ -22,7 +22,7 @@ let promptTail: Promise<unknown> = Promise.resolve();
 // The native queue owns terminal reporting after the transfer command is submitted.
 export function reportRemotePreflightEnd(transferId: string, cancelled: boolean) {
   void invoke("remote_transfer_preflight_ended", { transferId, cancelled })
-    .catch(error => console.error("Could not report the remote transfer preflight outcome", error));
+    .catch(error => console.error("Couldn't report the remote transfer preflight outcome", error));
 }
 
 // Conflict and completion prompts from separate drops must not replace each other.
@@ -131,7 +131,7 @@ async function runRemoteBatch(
     if (!submitted) reportRemotePreflightEnd(registration.id, cancelled);
     if (transferId) store.finishPreflight(transferId, cancelled ? "cancelled" : "failed");
     if (!cancelled) {
-      const message = getTransferErrorMessage(error, moving ? "Could not move the items." : "Could not copy the items.");
+      const message = getTransferErrorMessage(error, moving ? "Couldn't move the items." : "Couldn't copy the items.");
       queueTransferNotice({ title: moving ? "Move failed" : "Copy failed", content: message });
     }
     return [];

@@ -21,7 +21,7 @@ export async function refreshRecovery() {
     const details = await invoke<RecoveryDetail[]>("remote_recovery_details");
     if (request === generation) useRecovery.setState({ details, error: "" });
   } catch (error) {
-    if (request === generation) useRecovery.setState({ error: toMessage(error, "Could not read the recovery journal.") });
+    if (request === generation) useRecovery.setState({ error: toMessage(error, "Couldn't read the recovery journal.") });
   }
 }
 

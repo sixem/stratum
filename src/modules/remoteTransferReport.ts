@@ -38,11 +38,11 @@ export function readRemoteTransferReport(paths: readonly string[], report: Remot
     }
   }
   const sections: string[] = [];
-  if (failures.length) sections.push(`Could not ${action.toLowerCase()}:\n${failures.join("\n")}`);
+  if (failures.length) sections.push(`Couldn't ${action.toLowerCase()}:\n${failures.join("\n")}`);
   if (backups.length) sections.push(`Original items were kept at:\n${backups.join("\n")}`);
   if (warnings.length) sections.push(warnings.join("\n"));
   if (!sections.length && report.status === "failed") {
-    sections.push(`Could not ${action.toLowerCase()} all selected items.`);
+    sections.push(`Couldn't ${action.toLowerCase()} all selected items.`);
   }
 
   let notice: RemoteTransferNotice | undefined;

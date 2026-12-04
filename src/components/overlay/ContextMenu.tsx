@@ -15,6 +15,7 @@ import {
 } from "@/components/icons";
 import {
   AnchorIcon,
+  ContextCopyTextIcon,
   ContextCutIcon,
   ContextGalleryIcon,
   ContextInvertSelectionIcon,
@@ -91,6 +92,7 @@ const contextIcons = {
   "quick-convert": QuickConvertIcon,
   cut: ContextCutIcon,
   copy: CopyActionIcon,
+  "copy-text": ContextCopyTextIcon,
   delete: DeleteActionIcon,
   rename: ContextRenameIcon,
   "select-same-extension": ContextSelectSameExtensionIcon,

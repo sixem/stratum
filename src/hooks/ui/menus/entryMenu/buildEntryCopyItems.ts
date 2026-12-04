@@ -63,7 +63,7 @@ export const buildEntryCopyItems = ({
       kind: "submenu",
       id: "entry-copy-as-text",
       label: "Copy as text",
-      icon: "copy",
+      icon: "copy-text",
       disabled: !hasTargets,
       items: [
         { id: "entry-copy-full-paths", label: "Full paths", icon: "copy", onSelect: () => copyText("path") },

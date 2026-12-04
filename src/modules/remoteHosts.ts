@@ -99,10 +99,10 @@ function connectShared(profile: RemoteProfile): Promise<string> {
     }
     publish(id, { status: "connected", epoch, ...result });
     void checkInterruptedOperations(id, result.sessionId, destination)
-      .catch(error => usePromptStore.getState().showPrompt({ title: `Interrupted operations on ${destination}`, content: toMessage(error, "Could not check interrupted transfers."), confirmLabel: "OK", cancelLabel: null, queued: true }));
+      .catch(error => usePromptStore.getState().showPrompt({ title: `Interrupted operations on ${destination}`, content: toMessage(error, "Couldn't check interrupted transfers."), confirmLabel: "OK", cancelLabel: null, queued: true }));
     return result.path;
   }).catch(error => {
-    reportRemoteDisconnect(id, epoch, toMessage(error, "Could not connect to this host."));
+    reportRemoteDisconnect(id, epoch, toMessage(error, "Couldn't connect to this host."));
     throw error;
   }).finally(() => {
     connecting.delete(id);

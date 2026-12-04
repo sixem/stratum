@@ -29,7 +29,7 @@ import { useRemoteThumbnails } from "./useRemoteThumbnails";
 import { useRemoteEntryDrag } from "./useRemoteEntryDrag";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { resolveRemoteLink, useRemoteLinks } from "./useRemoteLinks";
-import { usePromptStore } from "@/modules/promptStore";
+import { showRemoteError } from "./remoteErrors";
 import { useCreateEntryPrompt } from "@/hooks/ui/app/useCreateEntryPrompt";
 import { useLayoutMenuItems } from "@/hooks/ui/menus/useLayoutMenuItems";
 import { buildEntryOpenItems } from "@/hooks/ui/menus/entryMenu/buildEntryOpenItems";
@@ -110,7 +110,7 @@ export function RemoteEntries(props: Props) {
   }, [entryByPath, hostId, props.directoryPath]);
   const paste = useCallback((destination = props.directoryPath) => {
     void pasteIntoRemote({ profileId: hostId, sessionId, path: destination }).catch(error =>
-      usePromptStore.getState().showPrompt({ title: "Paste failed", content: String(error), confirmLabel: "OK", cancelLabel: null }));
+      showRemoteError("Paste failed", error, "Couldn't paste the items."));
   }, [hostId, sessionId, props.directoryPath]);
   const ops = useRemoteOperations(hostId, sessionId, props.directoryPath, selection.clearSelection, props.pane);
   const quickMove = useCallback((items: RemoteEntry[]) => openRemoteQuickMove({
@@ -231,7 +231,7 @@ export function RemoteEntries(props: Props) {
       void resolveRemoteLink(hostId, sessionId, target).then(result => {
         if (result.kind === "directory") props.onNavigate(target);
         else openRemoteFile(hostId, sessionId, result.path);
-      }).catch(error => usePromptStore.getState().showPrompt({ title: "Could not open symbolic link", content: String(error) }));
+      }).catch(error => showRemoteError("Couldn't open symbolic link", error));
       return;
     }
     const canPreview = isPreviewableEntry(entry, settings.galleryAudio);
@@ -322,7 +322,7 @@ export function RemoteEntries(props: Props) {
         if (!menuEntry.isSymlink) { showLocalCopies({ profileId: hostId, host, path: menuEntry.path }); return; }
         void resolveRemoteLink(hostId, sessionId, menuEntry.path).then(result => {
           if (result.kind === "file") showLocalCopies({ profileId: hostId, host, path: result.path });
-        }).catch(error => usePromptStore.getState().showPrompt({ title: "Could not resolve symbolic link", content: String(error) }));
+        }).catch(error => showRemoteError("Couldn't resolve symbolic link", error));
       } }] : []),
     ...(menuEntry.isDir && menuPaths.length === 1 ? [pinItem] : []),
     ...(menuEntry.isDir && !menuEntry.isSymlink && menuPaths.length === 1 ? [
@@ -332,7 +332,7 @@ export function RemoteEntries(props: Props) {
     { id: "entry-cut", icon: "cut", label: "Cut", onSelect: () => copySelection(menuPaths, "move") },
     { id: "copy", icon: "copy", label: "Copy", onSelect: () => copySelection(menuPaths) },
     // Same submenu ID as local entries so the menu visibility settings apply to both.
-    { kind: "submenu", id: "entry-copy-as-text", label: "Copy as text", icon: "copy", items: [
+    { kind: "submenu", id: "entry-copy-as-text", label: "Copy as text", icon: "copy-text", items: [
       { id: "entry-copy-full-paths", label: menuEntries.length === 1 ? "Full path" : "Full paths", icon: "copy",
         onSelect: () => { void writeTextClipboard(menuEntries.map(entry => entry.path).join("\r\n")); } },
       { id: "entry-copy-file-names", label: menuEntries.length === 1 ? "File name" : "File names", icon: "copy",

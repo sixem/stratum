@@ -37,7 +37,7 @@ function RemoteProperties({ item, host }: { item: RemoteItem; host: string }) {
     let active = true;
     invoke<Properties>("remote_properties", item).then(result => {
       if (active) setData(result);
-    }, cause => { if (active) setError(toMessage(cause, "Could not read remote properties.")); });
+    }, cause => { if (active) setError(toMessage(cause, "Couldn't read remote properties.")); });
     return () => { active = false; };
   }, [item]);
   return <>

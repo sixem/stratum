@@ -243,6 +243,8 @@ pub(crate) fn store_remote(
     }
 }
 
+// The name keeps its original extension so existing caches stay valid, but the file
+// may hold JPEG or WebP. Readers detect the format from the bytes.
 fn remote_cache_path(state: &ThumbnailState, identity: &str) -> PathBuf {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};

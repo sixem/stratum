@@ -38,6 +38,17 @@ impl ThumbnailEncoding {
             Self::Webp => "image/webp",
         }
     }
+
+    // Recognise encoded thumbnail bytes, such as a cached file of unknown format.
+    pub(crate) fn detect(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            Some(Self::Jpeg)
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
 }
 
 // Write `image` in an encoding chosen by `ThumbnailEncoding::for_image`.
@@ -85,6 +96,20 @@ mod tests {
             encode(DynamicImage::new_luma16(4, 4)),
             (ThumbnailEncoding::Jpeg, image::ImageFormat::Jpeg)
         );
+    }
+
+    #[test]
+    fn encoded_thumbnails_are_recognised_from_their_bytes() {
+        for image in [
+            DynamicImage::new_rgb8(4, 4),
+            DynamicImage::ImageRgba8(RgbaImage::new(4, 4)),
+        ] {
+            let encoding = ThumbnailEncoding::for_image(&image);
+            let mut bytes = Cursor::new(Vec::new());
+            encode_thumbnail(&image, encoding, 80, &mut bytes).unwrap();
+            assert_eq!(ThumbnailEncoding::detect(bytes.get_ref()), Some(encoding));
+        }
+        assert_eq!(ThumbnailEncoding::detect(b"GIF89a"), None);
     }
 
     #[test]

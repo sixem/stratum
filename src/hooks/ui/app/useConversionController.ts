@@ -133,7 +133,7 @@ export const useConversionController = ({
         if (preparation?.signal.aborted) return;
       } catch (error) {
         if (preparation?.signal.aborted) return;
-        const message = toMessage(error, "Failed to prepare conversion.");
+        const message = toMessage(error, "Couldn't prepare conversion.");
         if (feedbackMode === "modal") {
           setModalFailure(request, draft, message);
         } else {
@@ -189,7 +189,7 @@ export const useConversionController = ({
           recordTransferJobOutcome(job.id, { failures: 1 });
           showPrompt(
             "Conversion failed",
-            getManagedJobErrorMessage(error, "Failed to convert selected items."),
+            getManagedJobErrorMessage(error, "Couldn't convert the selected items."),
           );
         }
       })();

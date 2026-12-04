@@ -36,7 +36,7 @@ export const runNativeRecycleDelete = async ({
     showDeleteError(
       context.promptStore,
       error,
-      "Failed to delete selected items.",
+      "Couldn't delete the selected items.",
     );
     return null;
   }
@@ -106,7 +106,7 @@ export const runNativeRecycleDelete = async ({
           showDeleteError(
             context.promptStore,
             error,
-            "Failed to delete selected items.",
+            "Couldn't delete the selected items.",
           );
           return buildDeleteReport(
             report.deleted,

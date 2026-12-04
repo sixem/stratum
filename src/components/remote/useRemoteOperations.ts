@@ -12,10 +12,7 @@ import type { RenameCommitReason } from "@/types";
 import type { RemoteEntry } from "./remoteDirectory";
 import { remoteDirectoryChanged } from "./remoteChanges";
 import { getTransferErrorMessage, isTransferCancelledError } from "@/hooks/domain/filesystem/transferJobErrors";
-
-function showError(title: string, error: unknown) {
-  usePromptStore.getState().showPrompt({ title, content: String(error), confirmLabel: "OK", cancelLabel: null });
-}
+import { showRemoteError } from "./remoteErrors";
 
 export function useRemoteOperations(profileId: string, sessionId: number, parent: string, onDeleted: () => void, pane: LinkedPane) {
   const [target, setTarget] = useState<RemoteEntry | null>(null);
@@ -26,12 +23,12 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
       await invoke("remote_create_entry", { profileId, sessionId, parent: folder, name, directory });
       changed(folder);
       return true;
-    } catch (error) { showError("Could not create item", error); return false; }
+    } catch (error) { showRemoteError("Couldn't create item", error); return false; }
   }, [profileId, sessionId, changed]);
   const startRename = useCallback((entry: RemoteEntry) => { setTarget(entry); setValue(entry.name); }, []);
   const startBatchRename = useCallback((entries: RemoteEntry[]) => {
     if (entries.length < 2 || entries.length > 256) {
-      if (entries.length > 256) showError("Too many items", "Rename up to 256 remote items at a time.");
+      if (entries.length > 256) showRemoteError("Too many items", "Rename up to 256 remote items at a time.");
       return;
     }
     const byPath = new Map(entries.map(entry => [entry.path, entry]));
@@ -69,7 +66,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
             done++;
           }
         } catch (error) {
-          throw new Error(`${done} of ${requests.length} items renamed. ${String(error)}`);
+          throw new Error(`${done} of ${requests.length} items renamed. ${getTransferErrorMessage(error, "The rest couldn't be renamed.")}`);
         } finally {
           if (done) changed(parent);
         }
@@ -83,7 +80,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
     if (!entry || !name || name === entry.name) return;
     void invoke("remote_rename_entry", { profileId, sessionId, parent, entry, name })
       .then(() => changed(parent))
-      .catch(error => showError("Could not rename item", error));
+      .catch(error => showRemoteError("Couldn't rename item", error));
   }, [target, value, profileId, sessionId, parent, changed]);
   const deleteEntries = useCallback((entries: RemoteEntry[]) => {
     if (!entries.length) return;
@@ -101,11 +98,11 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
           });
           work.recordJobOutcome(job.id, { failures: report.failures.length });
           if (report.deleted) onDeleted();
-          if (report.failures.length) showError("Some items could not be deleted", report.failures.join("\n"));
+          if (report.failures.length) showRemoteError("Some items couldn't be deleted", report.failures.join("\n"));
         } catch (error) {
           if (!isTransferCancelledError(error)) {
             work.recordJobOutcome(job.id, { failures: 1 });
-            showError("Could not delete items", getTransferErrorMessage(error, "Could not delete the selected items."));
+            showRemoteError("Couldn't delete items", error, "Couldn't delete the selected items.");
           }
         } finally {
           changed(parent);

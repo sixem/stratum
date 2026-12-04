@@ -74,7 +74,7 @@ export function useGalleryContextMenu({ items, remote, origin, closePreview }: O
         } }] : []),
       { kind: "divider", id: "gallery-divider-copy" },
       { id: "entry-copy", label: "Copy", icon: "copy", onSelect: copy },
-      { kind: "submenu", id: "entry-copy-as-text", label: "Copy as text", icon: "copy", items: [
+      { kind: "submenu", id: "entry-copy-as-text", label: "Copy as text", icon: "copy-text", items: [
         { id: "entry-copy-full-paths", label: "Full path", icon: "copy", onSelect: () => { void writeTextClipboard(entry.path, true); } },
         { id: "entry-copy-file-names", label: "File name", icon: "copy", onSelect: () => { void writeTextClipboard(entry.name, true); } },
       ] },

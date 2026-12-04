@@ -81,7 +81,7 @@ export const buildPlaceTargetMenuItems = ({
       items.push(
         { id: "place-target-open", label: "Open", icon: "open-folder", onSelect: () => openRemotePlace(remote, pane) },
         { id: "place-target-open-new-tab", label: "Open in new tab", icon: "open-new-tab", onSelect: () => openRemotePlace(remote, pane, true) },
-        { id: "place-target-copy-path", label: "Copy path", icon: "copy", onSelect: () => { void writeTextClipboard(path); } },
+        { id: "place-target-copy-path", label: "Copy path", icon: "copy-text", onSelect: () => { void writeTextClipboard(path); } },
         { kind: "divider", id: "place-target-divider-open" },
       );
     }
@@ -155,7 +155,7 @@ export const buildPlaceTargetMenuItems = ({
         {
           id: "place-target-copy-path",
           label: "Copy path",
-          icon: "copy",
+          icon: "copy-text",
           onSelect: () => { void writeTextClipboard(path); },
         },
       );

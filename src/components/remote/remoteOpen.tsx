@@ -12,7 +12,7 @@ type Progress = { id: string; state: "downloading" | "opening" | "done" | "faile
 function ProgressContent({ progress }: { progress: { subscribe: (listener: (value: Progress) => void) => () => void } }) {
   const [value, setValue] = useState<Progress>();
   useEffect(() => progress.subscribe(setValue), [progress]);
-  if (value?.state === "failed") return <span role="alert">{value.error || "Could not open the file."}</span>;
+  if (value?.state === "failed") return <span role="alert">{value.error || "Couldn't open the file."}</span>;
   const label = !value ? "Preparing download…" : value.state === "opening" ? "Opening in default app…" : "Downloading";
   const percent = value && (value.total ? Math.min(100, Math.round(100 * value.done / value.total)) : 100);
   const size = value && `${formatBytes(value.done)} / ${formatBytes(value.total)}`;

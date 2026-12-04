@@ -141,7 +141,7 @@ export const useFileMutations = ({
             failures.push({
               path: item.path,
               nextName: item.nextName,
-              message: toMessage(error, "Failed to rename item."),
+              message: toMessage(error, "Couldn't rename the item."),
             });
           }
         }

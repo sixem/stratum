@@ -28,7 +28,7 @@ export const useShellAvailability = ({ enabled, ffmpegPath, settingsOpen }: UseS
       .catch(() => {
         if (mounted) setAvailability({
           pwsh: false, wsl: false, ffmpeg: false, ffmpegPath: null,
-          ffmpegMessage: "Could not check FFmpeg on this computer.",
+          ffmpegMessage: "Couldn't check FFmpeg on this computer.",
         });
       });
     return () => {

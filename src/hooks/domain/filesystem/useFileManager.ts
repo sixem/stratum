@@ -61,7 +61,7 @@ export function useFileManager() {
       } catch (error) {
         reportError(
           "Couldn't open item",
-          `Failed to open ${path}: ${toMessage(error, "unknown error")}`,
+          `Couldn't open ${path}: ${toMessage(error, "unknown error")}`,
         );
       } finally {
         finish();

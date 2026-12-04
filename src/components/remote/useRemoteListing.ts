@@ -40,7 +40,7 @@ export function useRemoteListing(hostId: string, path: string, refreshVersion = 
         setResult({ location, request, data });
       }
     }, cause => {
-      if (current) { listings.delete(location); setResult({ location, request, error: toMessage(cause, "Could not read the remote folder.") }); }
+      if (current) { listings.delete(location); setResult({ location, request, error: toMessage(cause, "Couldn't read the remote folder.") }); }
     });
     return () => { current = false; controller.abort(); };
   }, [hostId, path, location, request, sessionId]);

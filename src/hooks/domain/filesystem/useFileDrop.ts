@@ -228,7 +228,7 @@ export const useFileDrop = ({
       await dispatchTransfer({ kind: "local", paths: plan.items.map(item => item.candidate.path) },
         plan.destination, mode, { localTransfer: transfer });
     } catch (error) {
-      await queueDropError(toMessage(error, "Unable to prepare the dropped files."));
+      await queueDropError(toMessage(error, "Couldn't prepare the dropped files."));
     }
   }, [beginFileActivity, dropQueue, executeDrop, promptStore, queueDropError]);
 
@@ -258,7 +258,7 @@ export const useFileDrop = ({
             }
             await dispatchTransfer(source, { ...remote, path: target.path }, intent, { dropStage: stage });
           }
-        } catch (error) { await queueDropError(toMessage(error, "Could not upload the dropped files.")); }
+        } catch (error) { await queueDropError(toMessage(error, "Couldn't upload the dropped files.")); }
         return;
       }
       await performDrop(paths, target.path, mode, stage, workspace);

@@ -41,7 +41,7 @@ export const useFileManagerCreate = ({
         onDirectoryChildrenChanged?.([parent]);
         return targetPath;
       } catch (error) {
-        const message = toMessage(error, `Failed to create ${kind}.`);
+        const message = toMessage(error, `Couldn't create the ${kind}.`);
         usePromptStore.getState().showPrompt({
           title: kind === "folder" ? "Create folder failed" : "Create file failed",
           content: message,

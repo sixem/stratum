@@ -67,7 +67,7 @@ export const useFsBootstrap = ({
 
     void getPlaces().then(
       (items) => { if (active) setPlaces(items); },
-      (error) => { if (active) reportError("Couldn't start", `Failed to load places: ${toMessage(error, "unknown error")}`); },
+      (error) => { if (active) reportError("Couldn't start", `Couldn't load places: ${toMessage(error, "unknown error")}`); },
     ).finally(() => { if (active) setPlacesLoaded(true); });
     let waitTimer: number | undefined;
     const settle = () => {

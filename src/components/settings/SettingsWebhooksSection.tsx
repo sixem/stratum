@@ -31,7 +31,7 @@ export function SettingsWebhooksSection() {
   useEffect(() => {
     let closed = false;
     load().then(data => { if (!closed) setConfig(data); })
-      .catch(cause => { if (!closed) setError(toMessage(cause, "Could not load webhooks.")); });
+      .catch(cause => { if (!closed) setError(toMessage(cause, "Couldn't load webhooks.")); });
     const stop = listen<{ hook: string; ok: boolean }>("webhook-test-finished", ({ payload }) => {
       if (!closed) setTests(prev => ({ ...prev, [payload.hook]: payload.ok ? "Delivered" : "Delivery failed · Retry in Work" }));
     });
@@ -43,7 +43,7 @@ export function SettingsWebhooksSection() {
     setBusy(true);
     setError("");
     try { await fn(); }
-    catch (cause) { setError(toMessage(cause, "Could not update the webhook.")); }
+    catch (cause) { setError(toMessage(cause, "Couldn't update the webhook.")); }
     finally { setBusy(false); }
   }
 

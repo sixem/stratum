@@ -122,11 +122,28 @@ pub(super) fn decode(bytes: Vec<u8>) -> Option<String> {
     let encoding = ThumbnailEncoding::for_image(&img);
     let mut result = Cursor::new(Vec::new());
     encode_thumbnail(&img, encoding, PREVIEW_QUALITY, &mut result).ok()?;
+    data_url(&result.into_inner())
+}
+
+// Previews travel to the webview as data URLs and are cached as the plain image bytes.
+// Older caches hold WebP and newer ones mostly JPEG, so the type is read from the bytes.
+pub(super) fn data_url(bytes: &[u8]) -> Option<String> {
+    let encoding = ThumbnailEncoding::detect(bytes)?;
     Some(format!(
         "data:{};base64,{}",
         encoding.mime_type(),
-        STANDARD.encode(result.into_inner())
+        STANDARD.encode(bytes)
     ))
+}
+
+// The image bytes of a preview made by `decode`, for the thumbnail cache.
+pub(super) fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
+    let encoded = ThumbnailEncoding::ALL.iter().find_map(|encoding| {
+        url.strip_prefix("data:")?
+            .strip_prefix(encoding.mime_type())?
+            .strip_prefix(";base64,")
+    })?;
+    STANDARD.decode(encoded).ok()
 }
 
 #[cfg(test)]
@@ -153,6 +170,8 @@ mod tests {
             bytes.into_inner()
         };
         let preview = decode(jpeg(769, 513)).unwrap();
+        let bytes = data_url_bytes(&preview).unwrap();
+        assert_eq!(data_url(&bytes).as_deref(), Some(preview.as_str()));
         let encoded = preview.strip_prefix("data:image/jpeg;base64,").unwrap();
         let dimensions = imagesize::blob_size(&STANDARD.decode(encoded).unwrap()).unwrap();
         assert_eq!((dimensions.width, dimensions.height), (128, 85));

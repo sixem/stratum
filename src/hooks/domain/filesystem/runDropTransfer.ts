@@ -151,7 +151,7 @@ export const runDropTransfer = async ({
 
     promptStore.showPrompt({
       title: "Transfer failed",
-      content: getTransferErrorMessage(error, "Failed to transfer selected items."),
+      content: getTransferErrorMessage(error, "Couldn't transfer the selected items."),
       confirmLabel: "OK",
       cancelLabel: null,
     });

@@ -51,7 +51,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
       // Manual downloads open in the browser. A successful installer closes Stratum.
       set({ status: "available", dialogOpen: false });
     } catch (error) {
-      const message = toMessage(error, "Could not apply this update.");
+      const message = toMessage(error, "Couldn't apply this update.");
       if (message === "terminal-confirmation-required") {
         set({ status: "confirmTerminals" });
       } else {
@@ -98,6 +98,6 @@ export async function checkForUpdates() {
     // Background failures stay silent. Settings can always retry immediately.
     const nextCheck = Date.now() + UPDATE_DAY_MS;
     saveDeadline(nextCheck);
-    set({ status: "error", message: toMessage(error, "Could not check for updates."), nextCheck });
+    set({ status: "error", message: toMessage(error, "Couldn't check for updates."), nextCheck });
   }
 }
