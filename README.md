@@ -1,6 +1,6 @@
 <p align="center">
   <picture>
-    <img width="128" height="128" alt="Stratum logo" src="https://github.com/user-attachments/assets/9661b546-0474-4661-b2f7-1e0031b0342e" />
+    <img width="128" height="128" alt="Stratum logo" src="docs/images/stratum-logo.webp" />
   </picture>
 </p>
 
@@ -10,7 +10,7 @@
 
 <p align="center">
   <picture>
-    <img style="border-radius:10px;" alt="Stratum file manager" src="https://github.com/user-attachments/assets/b5ec720c-0aec-4f93-9aee-3c6e5c5c34be" />
+    <img style="border-radius:10px;" alt="Stratum file manager" src="docs/images/main-window.webp" />
   </picture>
 </p>
 
@@ -24,7 +24,7 @@
 - Themes, accents, configurable shortcuts, and webhooks.
 
 <picture>
-  <img style="border-radius:10px;" alt="Stratum interface" src="https://github.com/user-attachments/assets/b9dc8f16-353e-4477-b9fe-89defe77b28f" />
+  <img style="border-radius:10px;" alt="Stratum settings" src="docs/images/settings.webp" />
 </picture>
 
 ## Status
