@@ -46,7 +46,7 @@ pub fn get_file_icons(
 ) -> Result<Vec<FileIconHit>, String> {
     let cache_dir = resolve_cache_dir(app_handle);
     if let Err(err) = fs::create_dir_all(&cache_dir) {
-        eprintln!("icon cache init failed: {err}");
+        crate::app_log!("icon cache init failed: {err}");
     }
 
     let mut hits = Vec::new();
@@ -75,12 +75,12 @@ pub fn get_file_icons(
                 Ok(image) => {
                     if let Some(parent) = icon_path.parent() {
                         if let Err(err) = fs::create_dir_all(parent) {
-                            eprintln!("icon cache dir failed: {err}");
+                            crate::app_log!("icon cache dir failed: {err}");
                             continue;
                         }
                     }
                     if let Err(err) = write_icon_file(&icon_path, image) {
-                        eprintln!("icon cache write failed: {err}");
+                        crate::app_log!("icon cache write failed: {err}");
                         continue;
                     }
                     hits.push(FileIconHit {
@@ -89,7 +89,7 @@ pub fn get_file_icons(
                     });
                 }
                 Err(err) => {
-                    eprintln!("icon render failed: {err}");
+                    crate::app_log!("icon render failed: {err}");
                 }
             }
         }
@@ -143,7 +143,11 @@ fn render_extension_icon(extension: &str) -> Result<image::DynamicImage, String>
     use windows::Win32::UI::Shell::{
         SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES,
     };
-    let name = format!("placeholder.{}", extension);
+    let name = if extension == "__stratum_default_file__" {
+        "placeholder".to_owned()
+    } else {
+        format!("placeholder.{extension}")
+    };
     let wide: Vec<u16> = OsStr::new(&name).encode_wide().chain(once(0)).collect();
     let mut info = SHFILEINFOW::default();
     let flags = SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | SHGFI_LARGEICON;

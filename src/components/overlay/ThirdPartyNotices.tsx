@@ -70,7 +70,7 @@ export function ThirdPartyNotices({ titleId, viewportRef, onBack, onClose }: Thi
 
   return (
     <>
-      <header className="notices-header">
+      <header className="notices-header window-drag-region" data-tauri-drag-region="deep">
         <h2 id={titleId}>Third-party notices</h2>
         <DialogCloseButton label="Close notices" onClose={onClose} />
       </header>

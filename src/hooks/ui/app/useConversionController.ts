@@ -133,7 +133,7 @@ export const useConversionController = ({
         if (preparation?.signal.aborted) return;
       } catch (error) {
         if (preparation?.signal.aborted) return;
-        const message = toMessage(error, "Failed to prepare conversion.");
+        const message = toMessage(error, "Couldn't prepare conversion.");
         if (feedbackMode === "modal") {
           setModalFailure(request, draft, message);
         } else {
@@ -189,7 +189,7 @@ export const useConversionController = ({
           recordTransferJobOutcome(job.id, { failures: 1 });
           showPrompt(
             "Conversion failed",
-            getManagedJobErrorMessage(error, "Failed to convert selected items."),
+            getManagedJobErrorMessage(error, "Couldn't convert the selected items."),
           );
         }
       })();
@@ -218,13 +218,7 @@ export const useConversionController = ({
         quickTargetFormat: targetFormat,
         quickTargetKind: "image",
       };
-      const quickDraft = buildConversionModalDraft(quickRequest);
-      quickDraft.outputMode = "replace";
-      quickDraft.imageOptions.quality = 100;
-      quickDraft.rules = quickDraft.rules.map((rule) =>
-        rule.kind === "image" ? { ...rule, targetFormat } : rule,
-      );
-      void queueConversionJob(quickRequest, quickDraft, "prompt");
+      void queueConversionJob(quickRequest, buildConversionModalDraft(quickRequest), "prompt");
     },
     [queueConversionJob],
   );

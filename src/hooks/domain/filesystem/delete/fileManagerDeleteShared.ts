@@ -78,6 +78,7 @@ export const promptPermanentDeleteFallback = <T>({
       title,
       content: `${reasons.join("\n\n")}\n\nDelete ${buildCountLabel(remainingPaths.length)} permanently instead? This cannot be undone.`,
       confirmLabel: "Delete permanently",
+      confirmTone: "danger",
       cancelLabel: "Cancel",
       onConfirm: async () => {
         resolve(await onConfirm());

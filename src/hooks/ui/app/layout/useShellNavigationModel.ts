@@ -4,6 +4,7 @@
 import { useCallback } from "react";
 import { APP_NAME } from "@/constants";
 import { setBottomPaneActive } from "@/modules/bottomPaneStore";
+import type { PlaceReference } from "@/lib/placeLocation";
 import type { Place, TransferDestination } from "@/types";
 import type { useFileDrop, useFileManager } from "@/hooks/domain/filesystem";
 import type { useSettings, useTabSession } from "@/hooks/domain/session";
@@ -36,7 +37,7 @@ type UseShellNavigationModelOptions = {
   navigationController: NavigationControllerModel;
   shellView: ShellViewModel;
   places: Place[];
-  reorderPinnedPlace: (fromPath: string, toPath: string, position: "before" | "after") => void;
+  reorderPinnedPlace: (fromPath: PlaceReference, toPath: PlaceReference, position: "before" | "after") => void;
 };
 
 export const useShellNavigationModel = ({
@@ -83,6 +84,7 @@ export const useShellNavigationModel = ({
       indexedSearchEnabled: settings.indexedSearchEnabled,
       onPathChange: viewState.setPathValue,
       onSearchChange: tabSession.setSearch,
+      filterSelectionKeys: shellView.navigationContext.filterSelectionKeys,
       onSubmit: viewState.handleGo,
       onRefresh: shellView.navigationContext.handleManualRefresh,
       loading: fileManager.loading,
@@ -98,6 +100,7 @@ export const useShellNavigationModel = ({
       onSelect: navigationController.handleSelectTab,
       onClose: navigationController.handleCloseTab,
       onNew: navigationController.handleNewTab,
+      onReopenClosed: navigationController.handleReopenClosedTab,
       onNewPowerShell: () => {
         navigationController.stashActiveScroll();
         setBottomPaneActive(false);
@@ -147,6 +150,7 @@ export const useShellNavigationModel = ({
       driveInfo: fileManager.driveInfo,
       indexedSearchState: fileManager.indexedSearchStatus?.state,
       collapseOnBlur: settings.collapseDrivePickerOnBlur,
+      showDetails: settings.showDriveDetails,
       onSelect: navigationController.handleSelectDrive,
       onSelectNewTab: navigationController.handleOpenInNewTab,
     } : undefined,
@@ -169,6 +173,12 @@ export const useShellNavigationModel = ({
       recentJumps: tabSession.recentJumps,
       activePath: resolvedView.viewPath,
       dropTargetPath: fileDrop.dropTargetPath,
+      dropMenu: {
+        state: fileDrop.tabDropSubmenu,
+        dragPoint: fileDrop.dragPoint,
+        onHoverTargetChange: fileDrop.setDropTarget,
+        onRequestClose: fileDrop.clearDragState,
+      },
       sectionOrder: settings.sidebarSectionOrder,
       hiddenSections: settings.sidebarHiddenSections,
       onSelect: navigationController.handleSelectPlace,

@@ -61,8 +61,7 @@ export const useAppEffects = ({
     loadDir,
     requestEntryMeta,
     clearDir,
-    setRenameTarget,
-    setRenameValue,
+    handleRenameCancel,
     setTabScrollTop,
     stashActiveScroll,
     onPresenceToggle,
@@ -119,8 +118,7 @@ export const useAppEffects = ({
     contextMenuOpen,
     loading,
     clearDir,
-    setRenameTarget,
-    setRenameValue,
+    handleRenameCancel,
     viewLog,
   });
 

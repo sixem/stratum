@@ -23,7 +23,7 @@ pub(super) fn open(path: PathBuf) -> Result<IndexedCatalogStore, String> {
         Ok(true) => {
             if let Err(error) = retire_legacy_catalog(directory) {
                 // Leave locked catalogs alone and retry on the next launch.
-                eprintln!("[indexed-search] Could not retire the old catalog: {error}");
+                crate::app_log!("[indexed-search] Could not retire the old catalog: {error}");
             }
         }
         Ok(false) => {}

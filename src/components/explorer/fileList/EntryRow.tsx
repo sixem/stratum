@@ -13,8 +13,10 @@ import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { MetadataLabel } from "@/components/primitives/MetadataLabel";
 import { RenameField } from "@/components/primitives/RenameField";
 import { useOverflowEllipsis } from "../fileView/nameEllipsis";
+import { SymlinkIcon } from "@/components/icons/SymlinkIcon";
 
 type EntryRowProps = {
+  remote?: boolean;
   entry: FileEntry;
   index: number;
   tooltipText: string;
@@ -46,6 +48,7 @@ type EntryRowProps = {
 };
 
 export const EntryRow = memo(({
+  remote,
   entry,
   index,
   tooltipText,
@@ -152,8 +155,8 @@ export const EntryRow = memo(({
   };
   const metadataLabels = (
     <>
-      {showSize && <MetadataLabel className="size" value={sizeLabel} placeholder="..." />}
-      {showModified && <MetadataLabel className="modified" value={modifiedLabel} placeholder="..." />}
+      {showSize && <MetadataLabel className="size" value={sizeLabel} placeholder="…" />}
+      {showModified && <MetadataLabel className="modified" value={modifiedLabel} placeholder="…" />}
     </>
   );
   if (isRenaming) {
@@ -165,7 +168,9 @@ export const EntryRow = memo(({
           isTransferring ? " is-transferring" : ""
         }`}
         data-selectable={isSelectable ? "true" : "false"}
-        data-path={entry.path}
+        data-path={remote ? undefined : entry.path}
+        data-remote-path={remote ? entry.path : undefined}
+        data-remote-symlink={remote && entry.isSymlink ? "true" : undefined}
         data-cut={isCut || undefined}
         data-name={entry.name}
         data-index={index}
@@ -179,7 +184,7 @@ export const EntryRow = memo(({
         aria-hidden={isRemoved ? "true" : "false"}
       >
         <span className="name">
-          <span className="name-marker" aria-hidden="true" />
+          {entry.isSymlink ? <SymlinkIcon directory={entry.isDir} className="name-symlink" /> : <span className="name-marker" aria-hidden="true" />}
           <RenameField
             value={renameValue}
             isDir={entry.isDir}
@@ -202,7 +207,9 @@ export const EntryRow = memo(({
           isRemoved ? " is-removed" : ""
         }${isDeleting ? " is-deleting" : ""}${isTransferring ? " is-transferring" : ""}`}
         data-selectable={isSelectable ? "true" : "false"}
-        data-path={entry.path}
+        data-path={remote ? undefined : entry.path}
+        data-remote-path={remote ? entry.path : undefined}
+        data-remote-symlink={remote && entry.isSymlink ? "true" : undefined}
         data-cut={isCut || undefined}
         data-name={entry.name}
         data-index={index}
@@ -224,7 +231,7 @@ export const EntryRow = memo(({
         onContextMenu={(event) => event.preventDefault()}
       >
         <span className="name">
-          <span className="name-marker" aria-hidden="true" />
+          {entry.isSymlink ? <SymlinkIcon directory={entry.isDir} className="name-symlink" /> : <span className="name-marker" aria-hidden="true" />}
           <span className="name-label" data-ellipsis={nameEllipsisMode} ref={nameRef}>
             {nameNodes}
             {nameEllipsis === "middle" ? (

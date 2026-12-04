@@ -1,8 +1,7 @@
 // Capture and apply the portable profile using the same stores as regular workspace changes.
-import { SETTINGS_STORAGE_VERSION, PREVIEW_STRIP_OPEN_KEY, PREVIEW_VOLUME_KEY, AUDIO_PREVIEW_VOLUME_KEY } from "@/constants/settings";
-import { DEFAULT_PREVIEW_VOLUME, readPreviewVolume } from "@/lib/previewVolume";
+import { SETTINGS_STORAGE_VERSION, PREVIEW_STRIP_OPEN_KEY, PREVIEW_VOLUME_KEY, AUDIO_PREVIEW_VOLUME_KEY, PREVIEW_MUTED_KEY } from "@/constants/settings";
+import { DEFAULT_PREVIEW_VOLUME, readPreviewMuted, readPreviewVolume } from "@/lib/previewVolume";
 import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
-import { folderPathKey } from "@/lib/paths";
 import { serializeBatchRenamePresets, useBatchRenamePresetStore } from "../batchRenamePresetStore";
 import type { BatchRenamePreset } from "../batchRenamePresetStore";
 import { DEFAULT_BOTTOM_PANE_LAYOUT, serializeBottomPane, useBottomPaneStore } from "../bottomPaneStore";
@@ -14,9 +13,10 @@ import {
   putQuickMoveWorkspacePreferences,
   serializeQuickMovePreferences,
 } from "../quickMoveStore";
-import { getRecentMoveHistory, publishRecentMoveHistory, serializeRecentMoveHistory } from "../recentMoveStore";
+import { getRecentMoveHistory, keepRecentMoves, publishRecentMoveHistory, serializeRecentMoveHistory } from "../recentMoveStore";
 import { getPaneSessionStore, serializePaneSession } from "../sessionStore";
 import { DEFAULT_SETTINGS } from "../settings.defaults";
+import { portableSettings, restorePortableSettings } from "../settings.preferences";
 import { coerceSettings } from "../settings.normalize";
 import { serializeSettings, useSettingsStore } from "../settings.store";
 import { fillTabGridSizes, getDefaultTabGridSize, getTabGridSizeOnEnable } from "../tabGridSize";
@@ -25,6 +25,10 @@ import type { Workspace, WorkspaceSession } from "../workspaceStore";
 import { makeImportedName, planBackupWorkspaceNames } from "./mergeWorkspaces";
 import type { BackupConflictPolicy } from "./mergeWorkspaces";
 import { writeBackupRecords } from "./persistence";
+import { planBackupRemoteHosts, selectBackupRemoteHosts } from "./remoteHosts";
+import type { BackupHostMappings } from "./remoteHosts";
+import { serializeRemoteProfiles } from "../remoteProfiles";
+import { useRemoteHosts } from "../remoteHosts";
 import type { BackupStorageRecord } from "./persistence";
 import { BACKUP_FORMAT, BACKUP_VERSION } from "./types";
 import type { StratumBackup } from "./types";
@@ -33,6 +37,7 @@ export type BackupImportOptions = {
   conflicts: BackupConflictPolicy;
   restorePreferences: boolean;
   openSession: boolean;
+  remoteHostMappings?: BackupHostMappings;
 };
 
 const readPreviewPreferences = () => {
@@ -40,14 +45,15 @@ const readPreviewPreferences = () => {
     return {
       volume: readPreviewVolume(PREVIEW_VOLUME_KEY),
       audioVolume: readPreviewVolume(AUDIO_PREVIEW_VOLUME_KEY),
+      muted: readPreviewMuted(PREVIEW_MUTED_KEY),
       stripOpen: globalThis.localStorage.getItem(PREVIEW_STRIP_OPEN_KEY) !== "false",
     };
   } catch {
-    return { volume: DEFAULT_PREVIEW_VOLUME, audioVolume: DEFAULT_PREVIEW_VOLUME, stripOpen: true };
+    return { volume: DEFAULT_PREVIEW_VOLUME, audioVolume: DEFAULT_PREVIEW_VOLUME, muted: false, stripOpen: true };
   }
 };
 
-export const captureStratumBackup = (scope: StratumBackup["scope"], selected: ReadonlySet<string>): StratumBackup => {
+export const captureStratumBackup = (scope: StratumBackup["scope"], selected: ReadonlySet<string>, includeRemoteHosts = true): StratumBackup => {
   const state = useWorkspaceStore.getState();
   const live = captureWorkspaceLayout();
   const drafts = new Map(getWorkspaceChanges(live).map(({ id, layout }) => [id, layout]));
@@ -62,12 +68,13 @@ export const captureStratumBackup = (scope: StratumBackup["scope"], selected: Re
   const header = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: new Date().toISOString(), workspaces } as const;
   if (scope === "workspaces") {
     if (!workspaces.length) throw new Error("Select a workspace to export.");
-    return { ...header, scope };
+    const backup: StratumBackup = { ...header, scope };
+    return includeRemoteHosts ? { ...backup, remoteHosts: selectBackupRemoteHosts(backup, useRemoteHosts.getState().profiles) } : backup;
   }
   const { showBreadcrumbs } = useBottomPaneStore.getState();
   const previous = state.previous;
-  const { ffmpegPath: _toolPath, ...settings } = coerceSettings(useSettingsStore.getState());
-  return {
+  const settings = portableSettings(coerceSettings(useSettingsStore.getState()));
+  const backup: StratumBackup = {
     ...header,
     scope,
     profile: {
@@ -85,19 +92,21 @@ export const captureStratumBackup = (scope: StratumBackup["scope"], selected: Re
       previewPreferences: readPreviewPreferences(),
     },
   };
+  return includeRemoteHosts ? { ...backup, remoteHosts: selectBackupRemoteHosts(backup, useRemoteHosts.getState().profiles) } : backup;
 };
 
 export const isUnusedBackupProfile = () => {
   const live = captureWorkspaceLayout();
   const { workspaces, previous } = useWorkspaceStore.getState();
   const { showBreadcrumbs } = useBottomPaneStore.getState();
-  const { volume, audioVolume, stripOpen } = readPreviewPreferences();
+  const { volume, audioVolume, muted, stripOpen } = readPreviewPreferences();
   return !workspaces.length && !previous && !useBatchRenamePresetStore.getState().presets.length
+    && !useRemoteHosts.getState().profiles.length
     && !getRecentMoveHistory().size && !getQuickMoveWorkspacePreferences().size
-    && ![...live.main.tabs, ...live.bottom.tabs].some(tab => tab.path || tab.terminal)
+    && ![...live.main.tabs, ...live.bottom.tabs].some(tab => tab.kind !== "folder" || tab.path)
     && !live.main.recentJumps.length && !live.bottom.recentJumps.length && !hasCustomWorkspacePlaces(live.places)
     && !live.pane.open && live.pane.height === DEFAULT_BOTTOM_PANE_LAYOUT.height
-    && !showBreadcrumbs && volume === DEFAULT_PREVIEW_VOLUME && audioVolume === DEFAULT_PREVIEW_VOLUME && stripOpen
+    && !showBreadcrumbs && volume === DEFAULT_PREVIEW_VOLUME && audioVolume === DEFAULT_PREVIEW_VOLUME && !muted && stripOpen
     && JSON.stringify(coerceSettings(useSettingsStore.getState())) === JSON.stringify(coerceSettings(DEFAULT_SETTINGS));
 };
 
@@ -117,24 +126,17 @@ const mergeRenamePresets = (incoming: BatchRenamePreset[]) => {
   })];
 };
 
-const keepRecentMoves = (paths: readonly string[], limit: number) => {
-  const seen = new Set<string>();
-  return paths.filter((path) => {
-    const key = folderPathKey(path);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).slice(0, limit);
-};
-
 export const applyStratumBackup = (backup: StratumBackup, options: BackupImportOptions) => {
+  const currentHosts = useRemoteHosts.getState().profiles;
+  const hostPlan = planBackupRemoteHosts(backup, currentHosts, options.remoteHostMappings);
+  backup = hostPlan.backup;
   const state = useWorkspaceStore.getState();
   const live = captureWorkspaceLayout();
   const profile = backup.scope === "full" ? backup.profile : undefined;
   const preferences = options.restorePreferences ? profile : undefined;
   const currentSettings = useSettingsStore.getState();
   // Availability checks run the configured tool. Its executable is chosen on this PC.
-  const settings = preferences && { ...preferences.settings, ffmpegPath: currentSettings.ffmpegPath };
+  const settings = preferences && restorePortableSettings(preferences.settings, currentSettings);
   const gridSizeOnEnable = settings ? getTabGridSizeOnEnable(settings, currentSettings) : undefined;
   const limit = settings?.recentMoveLimit ?? currentSettings.recentMoveLimit;
   const presets = preferences && mergeRenamePresets(preferences.renamePresets);
@@ -195,6 +197,7 @@ export const applyStratumBackup = (backup: StratumBackup, options: BackupImportO
   const records: BackupStorageRecord[] = [
     serializeWorkspaceState(next), serializeRecentMoveHistory(recent), serializeQuickMovePreferences(quickMove),
   ];
+  if (hostPlan.profiles.length !== currentHosts.length) records.push(serializeRemoteProfiles(hostPlan.profiles));
   if (prepared) {
     records.push(serializePaneSession("main", prepared.main), serializePaneSession("bottom", prepared.bottom), serializePlaces(prepared.places));
   } else if (gridSizeOnEnable !== undefined) {
@@ -211,6 +214,7 @@ export const applyStratumBackup = (backup: StratumBackup, options: BackupImportO
     records.push(
       serializeSettings(settings), serializeBatchRenamePresets(presets),
       [PREVIEW_VOLUME_KEY, String(preferences.previewPreferences.volume)],
+      [PREVIEW_MUTED_KEY, String(preferences.previewPreferences.muted === true)],
       [PREVIEW_STRIP_OPEN_KEY, String(preferences.previewPreferences.stripOpen)],
     );
     if (preferences.previewPreferences.audioVolume !== undefined) {
@@ -219,6 +223,7 @@ export const applyStratumBackup = (backup: StratumBackup, options: BackupImportO
   }
   writeBackupRecords(records);
 
+  if (hostPlan.profiles.length !== currentHosts.length) useRemoteHosts.setState({ profiles: hostPlan.profiles });
   if (restored && previous?.layout === live) parkPreviousWorkspace(next);
   useWorkspaceStore.setState(next);
   publishRecentMoveHistory(recent);

@@ -1,4 +1,4 @@
-// Debounce typing and keep one running search plus the latest queued refresh.
+// Debounce typing and cancel searches superseded by newer requests.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { queryIndexedPathPage } from "@/api";
@@ -52,7 +52,7 @@ export const useIndexedSearchResults = ({
   const resultsViewportRef = useRef<HTMLDivElement | null>(null);
   const latestRequestRef = useRef<SearchRequest | null>(null);
   const lastResultRef = useRef<SearchResult | null>(null);
-  const runningRef = useRef(false);
+  const activeControllerRef = useRef<AbortController | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [lastResult, setLastResult] = useState<SearchResult | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -75,89 +75,91 @@ export const useIndexedSearchResults = ({
     return () => {
       window.clearTimeout(timeoutId);
       latestRequestRef.current = null;
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
     };
   }, [open, trimmedQuery]);
 
   const runLatest = useCallback(async () => {
-    if (runningRef.current) return;
-
-    runningRef.current = true;
+    const request = latestRequestRef.current;
+    if (!request) return;
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
     try {
-      while (latestRequestRef.current) {
-        const request = latestRequestRef.current;
-        const { query, catalogRevision } = request;
-        const previousPage = request.kind === "next" ? request.previous : null;
-        let result: SearchResult;
+      const { query, catalogRevision } = request;
+      const previousPage = request.kind === "next" ? request.previous : null;
+      let result: SearchResult;
 
-        try {
-          let cursor = previousPage?.nextCursor ?? null;
-          const added: IndexedPathMatch[] = [];
-          const addedIndexes = new Map<string, number>();
-          const visitedCursors = new Set<string>();
-          let anchor = request.kind === "refresh" ? request.anchor : null;
-          do {
-            if (cursor) visitedCursors.add(cursor);
-            const page = await queryIndexedPathPage({ query, limit: INDEXED_SEARCH_PAGE_SIZE, cursor });
-            if (latestRequestRef.current !== request) break;
-            for (const match of page.matches) {
-              if (previousPage?.indexes.has(match.path) || addedIndexes.has(match.path)) continue;
-              addedIndexes.set(match.path, added.length);
-              added.push(match);
-            }
-            cursor = page.nextCursor && !visitedCursors.has(page.nextCursor) ? page.nextCursor : null;
-            if (request.kind === "refresh") {
-              // The user can continue scrolling the old list during a refresh.
-              const viewport = resultsViewportRef.current;
-              if (viewport?.clientHeight && (
-                !anchor || viewport.scrollTop !== anchor.scrollTop || viewport.clientHeight !== anchor.viewportHeight
-              )) {
-                anchor = captureIndexedSearchAnchor(request.previous.matches, viewport, request.selectedIndex);
-              }
-              if (canFinishIndexedSearchRefresh(addedIndexes, anchor)) break;
-            } else if (added.length) break;
-            // A cursor can traverse a page whose paths are already in the list.
-          } while (cursor !== null);
-
-          if (latestRequestRef.current !== request) continue;
-          // Stage additions until the request succeeds. Cancelled pages and
-          // retries must never reserve a path in the published result set.
-          const indexes = previousPage?.indexes ?? addedIndexes;
-          if (previousPage) {
-            for (const [path, offset] of addedIndexes) indexes.set(path, previousPage.matches.length + offset);
+      try {
+        let cursor = previousPage?.nextCursor ?? null;
+        const added: IndexedPathMatch[] = [];
+        const addedIndexes = new Map<string, number>();
+        const visitedCursors = new Set<string>();
+        let anchor = request.kind === "refresh" ? request.anchor : null;
+        do {
+          if (cursor) visitedCursors.add(cursor);
+          const page = await queryIndexedPathPage({ query, limit: INDEXED_SEARCH_PAGE_SIZE, cursor }, controller.signal);
+          if (latestRequestRef.current !== request) break;
+          for (const match of page.matches) {
+            if (previousPage?.indexes.has(match.path) || addedIndexes.has(match.path)) continue;
+            addedIndexes.set(match.path, added.length);
+            added.push(match);
           }
-          result = {
-            query, catalogRevision, indexes, matches: previousPage ? previousPage.matches.concat(added) : added,
-            nextCursor: cursor, paged: request.kind !== "head",
-            error: null, pageError: null,
-            scrollRestore: request.kind === "refresh"
-              ? restoreIndexedSearchAnchor(added, addedIndexes, anchor)
-              : previousPage?.scrollRestore,
-          };
-        } catch (error) {
+          cursor = page.nextCursor && !visitedCursors.has(page.nextCursor) ? page.nextCursor : null;
           if (request.kind === "refresh") {
-            result = { ...request.previous, refreshError: toMessage(error, "Couldn't refresh results.") };
-          } else if (previousPage) {
-            result = { ...previousPage, pageError: toMessage(error, "Couldn't load more results.") };
-          } else {
-            result = {
-              query, catalogRevision, matches: EMPTY_RESULTS, indexes: EMPTY_INDEXES, nextCursor: null, paged: false,
-              error: toMessage(error, "Search is currently unavailable."), pageError: null,
-            };
-          }
-        }
+            // The user can continue scrolling the old list during a refresh.
+            const viewport = resultsViewportRef.current;
+            if (viewport?.clientHeight && (
+              !anchor || viewport.scrollTop !== anchor.scrollTop || viewport.clientHeight !== anchor.viewportHeight
+            )) {
+              anchor = captureIndexedSearchAnchor(request.previous.matches, viewport, request.selectedIndex);
+            }
+            if (canFinishIndexedSearchRefresh(addedIndexes, anchor)) break;
+          } else if (added.length) break;
+          // A cursor can traverse a page whose paths are already in the list.
+        } while (cursor !== null);
 
-        // A new query or catalog revision can replace the pending request
-        // during the invoke. Only publish the last requested result.
-        if (latestRequestRef.current === request) {
-          latestRequestRef.current = null;
-          lastResultRef.current = result;
-          setLastResult(result);
-          setLoadingMore(false);
-          setRefreshing(false);
+        if (latestRequestRef.current !== request) return;
+        // Stage additions until the request succeeds. Cancelled pages and
+        // retries must never reserve a path in the published result set.
+        const indexes = previousPage?.indexes ?? addedIndexes;
+        if (previousPage) {
+          for (const [path, offset] of addedIndexes) indexes.set(path, previousPage.matches.length + offset);
+        }
+        result = {
+          query, catalogRevision, indexes, matches: previousPage ? previousPage.matches.concat(added) : added,
+          nextCursor: cursor, paged: request.kind !== "head",
+          error: null, pageError: null,
+          scrollRestore: request.kind === "refresh"
+            ? restoreIndexedSearchAnchor(added, addedIndexes, anchor)
+            : previousPage?.scrollRestore,
+        };
+      } catch (error) {
+        if (controller.signal.aborted || latestRequestRef.current !== request) return;
+        if (request.kind === "refresh") {
+          result = { ...request.previous, refreshError: toMessage(error, "Couldn't refresh results.") };
+        } else if (previousPage) {
+          result = { ...previousPage, pageError: toMessage(error, "Couldn't load more results.") };
+        } else {
+          result = {
+            query, catalogRevision, matches: EMPTY_RESULTS, indexes: EMPTY_INDEXES, nextCursor: null, paged: false,
+            error: toMessage(error, "Search is currently unavailable."), pageError: null,
+          };
         }
       }
+
+      // A new query or catalog revision can replace the pending request
+      // during the invoke. Only publish the last requested result.
+      if (latestRequestRef.current === request) {
+        latestRequestRef.current = null;
+        lastResultRef.current = result;
+        setLastResult(result);
+        setLoadingMore(false);
+        setRefreshing(false);
+      }
     } finally {
-      runningRef.current = false;
+      if (activeControllerRef.current === controller) activeControllerRef.current = null;
     }
   }, []);
 
@@ -166,6 +168,8 @@ export const useIndexedSearchResults = ({
     if (pending && pending.kind !== "head" && (catalogPending || pending.catalogRevision !== catalogRevision)) {
       // A known catalog change invalidates the cursor before the next page can be appended.
       latestRequestRef.current = null;
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
       setLoadingMore(false);
       setRefreshing(false);
     }
@@ -181,7 +185,11 @@ export const useIndexedSearchResults = ({
     void runLatest();
 
     return () => {
-      if (latestRequestRef.current === request) latestRequestRef.current = null;
+      if (latestRequestRef.current === request) {
+        latestRequestRef.current = null;
+        activeControllerRef.current?.abort();
+        activeControllerRef.current = null;
+      }
     };
   }, [catalogPending, catalogRevision, debouncedQuery, open, runLatest, trimmedQuery]);
 

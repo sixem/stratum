@@ -1,6 +1,7 @@
 // Lucide glyphs supplied for the custom context menu.
 import type { ReactNode } from "react";
 import type { IconProps } from "./types";
+import { TerminalIcon } from "./TerminalIcon";
 
 type ContextGlyphProps = IconProps & { name: string; children: ReactNode };
 
@@ -185,11 +186,7 @@ export const ContextUnpinIcon = ({ className }: IconProps) => (
 );
 
 export const ContextTerminalIcon = ({ className }: IconProps) => (
-  <ContextGlyph name="square-terminal" className={className}>
-    <path d="m7 11 2-2-2-2" />
-    <path d="M11 13h4" />
-    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-  </ContextGlyph>
+  <TerminalIcon className={["lucide", "lucide-terminal", className].filter(Boolean).join(" ")} />
 );
 
 export const ContextCutIcon = ({ className }: IconProps) => (
@@ -228,9 +225,19 @@ export const ContextInvertSelectionIcon = ({ className }: IconProps) => (
 );
 
 export const ContextPropertiesIcon = ({ className }: IconProps) => (
-  <ContextGlyph name="brackets" className={className}>
-    <path d="M16 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3" />
-    <path d="M8 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3" />
+  <ContextGlyph name="info" className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 16v-4" />
+    <path d="M12 8h.01" />
+  </ContextGlyph>
+);
+
+// Copies paths or names as text, as opposed to copying the files themselves.
+export const ContextCopyTextIcon = ({ className }: IconProps) => (
+  <ContextGlyph name="type" className={className}>
+    <path d="M12 4v16" />
+    <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" />
+    <path d="M9 20h6" />
   </ContextGlyph>
 );
 

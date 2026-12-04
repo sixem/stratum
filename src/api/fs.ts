@@ -1,11 +1,12 @@
 // Tauri-backed filesystem API calls.
 import { invoke } from "@tauri-apps/api/core";
-import type { CreatedFolder } from "@/types/fs";
+import type { CreatedFolder, ReviewedOverwrites } from "@/types/fs";
 import type {
   CopyOptions,
   CopyPlan,
   CopyReport,
   DeleteReport,
+  DirChildrenResult,
   DriveInfo,
   EntryMeta,
   FolderThumbSampleBatchOptions,
@@ -39,7 +40,15 @@ export const removeCreatedFolderIfEmpty = (folder: CreatedFolder) =>
 
 export const createFile = (path: string) => invoke<void>("create_file", { path });
 
-export const listDriveInfo = () => invoke<DriveInfo[]>("list_drive_info");
+export const getDriveInfo = (path: string) => invoke<DriveInfo>("drive_info", { path });
+
+// Ask every drive at once and pass on each answer as it arrives, so a slow drive
+// (often a network share) can't hold back the others. A drive that fails reports no details.
+export const loadDriveInfo = (paths: string[], onInfo: (info: DriveInfo) => void) =>
+  Promise.all(paths.map((path) => getDriveInfo(path).then(
+    onInfo,
+    () => onInfo({ path, free: null, total: null }),
+  )));
 
 export const listDir = (path: string, options?: ListDirOptions) =>
   invoke<ListDirResult>("list_dir", { path, options });
@@ -49,6 +58,19 @@ export const listDirWithParent = (path: string, options?: ListDirOptions) =>
 
 export const statEntries = (paths: string[]) =>
   invoke<EntryMeta[]>("stat_entries", { paths });
+
+// Fresh listing rows for changed direct children of a folder.
+export const statDirChildren = (folder: string, paths: readonly string[], showHidden = true) =>
+  invoke<DirChildrenResult>("stat_dir_children", { folder, paths, showHidden });
+
+export const inspectOverwriteTargets = (paths: string[]) =>
+  invoke<Record<string, string>>("inspect_overwrite_targets", { paths });
+
+export const equivalentDropNames = (directory: string, names: string[]) =>
+  invoke<Record<string, string>>("equivalent_drop_names", { directory, names });
+
+export const matchingDropPaths = (destination: string, paths: string[], allowMissing = false) =>
+  invoke<string[]>("matching_drop_paths", { destination, paths, ...(allowMissing && { allowMissing }) });
 
 export const listFolderThumbSamplesBatch = (
   folderPaths: string[],
@@ -77,7 +99,8 @@ export const transferEntries = (
   options?: {
     mode?: TransferMode;
     overwrite?: boolean;
-    overwritePaths?: string[];
+    reviewedOverwrites?: ReviewedOverwrites;
+    skippedByPrompt?: number;
     protectedFolder?: CreatedFolder;
     expectedSources?: Record<string, string>;
   },
@@ -104,8 +127,11 @@ export const resumeTransferJob = (jobId: string) =>
 export const cancelTransferJob = (jobId: string) =>
   invoke<boolean>("cancel_transfer_job", { jobId });
 
-export const deleteEntries = (paths: string[], transferId?: string) =>
-  invoke<DeleteReport>("delete_entries", { paths, transferId });
+export const deleteEntries = (
+  paths: string[],
+  transferId?: string,
+  expectedIdentities?: Record<string, string>,
+) => invoke<DeleteReport>("delete_entries", { paths, transferId, expectedIdentities });
 
 export const trashEntries = (paths: string[], transferId?: string) =>
   invoke<TrashReport>("trash_entries", { paths, transferId });
@@ -113,9 +139,9 @@ export const trashEntries = (paths: string[], transferId?: string) =>
 export const restoreRecycleItems = (receiptId: string) =>
   invoke<RestoreRecycleReport>("restore_recycle_items", { receiptId });
 
-export const renameEntry = (path: string, newName: string, expectedIdentity?: string) =>
+export const renameEntry = (path: string, newName: string, expectedIdentity?: string, operationId?: string) =>
   invoke<{ path: string; identity: string | null }>("rename_entry", {
-    path, newName, expectedIdentity,
+    path, newName, expectedIdentity, operationId,
   });
 
 export const validateBatchRename = (requests: { path: string; nextName: string }[]) =>

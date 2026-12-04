@@ -12,7 +12,7 @@ const invalidComponent = /[\u0000-\u001f<>:"|?*]/;
 
 export const parseBackupLocation = (value: string): BackupLocation | null => {
   if (value.includes("\0")) return null;
-  const path = value.trim().replace(/\//g, "\\");
+  const path = value.replace(/\//g, "\\");
   const local = /^(?:\\\\\?\\)?([a-z]:)\\/i.exec(path)
     ?? /^(\\\\\?\\Volume\{[0-9a-f-]+\})\\/i.exec(path);
   let prefix: string;

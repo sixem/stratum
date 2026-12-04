@@ -92,15 +92,32 @@ pub async fn query_indexed_paths(
 }
 
 #[tauri::command]
+pub fn begin_indexed_query(
+    indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
+) -> Result<String, String> {
+    indexed_search.begin_query_request()
+}
+
+#[tauri::command]
+pub fn cancel_indexed_query(
+    indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
+    request_id: String,
+) {
+    indexed_search.cancel_query_request(&request_id);
+}
+
+#[tauri::command]
 pub async fn query_indexed_path_page(
     app: tauri::AppHandle,
     query: IndexedPathPageQuery,
+    request_id: Option<String>,
 ) -> Result<IndexedPathPage, String> {
     let indexed_search = app
         .state::<indexed_search::IndexedSearchHandle>()
         .inner()
         .clone();
-    tauri::async_runtime::spawn_blocking(move || indexed_search.query_path_page(query))
+    let request = indexed_search.start_query_request(request_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || indexed_search.query_path_page(query, request))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -109,12 +126,14 @@ pub async fn query_indexed_path_page(
 pub async fn query_indexed_folder_page(
     app: tauri::AppHandle,
     query: IndexedFolderPageQuery,
+    request_id: Option<String>,
 ) -> Result<IndexedPathPage, String> {
     let indexed_search = app
         .state::<indexed_search::IndexedSearchHandle>()
         .inner()
         .clone();
-    tauri::async_runtime::spawn_blocking(move || indexed_search.query_folder_page(query))
+    let request = indexed_search.start_query_request(request_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || indexed_search.query_folder_page(query, request))
         .await
         .map_err(|error| error.to_string())?
 }

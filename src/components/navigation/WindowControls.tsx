@@ -7,11 +7,12 @@ import {
 } from "@/components/icons";
 import { PressButton } from "@/components/primitives/PressButton";
 
-const isTauriEnv = () => {
+export const isTauriEnv = () => {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 };
 
-const runWindowAction = (action: "minimize" | "toggleMaximize" | "close") => {
+// Shared with dialog headers, which cover the title bar while they are open.
+export const runWindowAction = (action: "minimize" | "toggleMaximize" | "close") => {
   if (!isTauriEnv()) return;
   const appWindow = getCurrentWindow();
   void appWindow[action]().catch(() => {

@@ -2,21 +2,24 @@
 // by the overlay. The heavy state logic lives in smaller hooks and a pure
 // derived-state builder.
 import { useMemo, useState } from "react";
+import { openRemoteFile } from "@/components/remote/remoteOpen";
 import { useSettingsStore } from "@/modules";
-import type { EntryMeta, ThumbnailLookup } from "@/types";
+import type { EntryMeta } from "@/types";
 import type { RefObject } from "react";
 import { buildQuickPreviewDerivedState } from "./quickPreviewDerivedState";
 import type { PreviewMediaKind } from "./quickPreviewDerivedState";
 import { usePreviewMediaLifecycle } from "./usePreviewMediaLifecycle";
 import { usePreviewSource } from "./usePreviewSource";
 import { usePreviewVolumeController } from "./usePreviewVolumeController";
+import { cacheRemoteGalleryImage } from "./cacheRemoteGalleryImage";
+import type { SyntheticEvent } from "react";
 
 type UseQuickPreviewMediaOptions = {
   open: boolean;
   path: string | null;
+  remote?: { profileId: string; sessionId: number };
   kind: PreviewMediaKind;
   meta?: EntryMeta | null;
-  thumbnails: ThumbnailLookup;
   zoom: number;
   mediaRef: RefObject<HTMLMediaElement | null>;
   resetViewport: () => void;
@@ -28,16 +31,17 @@ const isTauriEnv = () => "__TAURI_INTERNALS__" in globalThis || "__TAURI__" in g
 export const useQuickPreviewMedia = ({
   open,
   path,
+  remote,
   kind,
   meta,
-  thumbnails,
   zoom,
   mediaRef,
   resetViewport,
   fitMediaToViewport,
 }: UseQuickPreviewMediaOptions) => {
   const mediaAutoplay = useSettingsStore((state) => state.videoAutoplay);
-  const { src, failed: sourceFailed } = usePreviewSource(open ? path : null);
+  const remoteThumbnails = useSettingsStore((state) => state.remoteThumbnails);
+  const { src, token, failed: sourceFailed } = usePreviewSource(open ? path : null, remote);
   const [plainAudioSource, setPlainAudioSource] = useState<string | null>(null);
   const analyseAudio = kind === "audio" && src !== plainAudioSource;
   const playbackKey = analyseAudio ? `${src}#spectrum` : src;
@@ -64,12 +68,11 @@ export const useQuickPreviewMedia = ({
         src,
         kind,
         meta,
-        thumbnails,
         zoom,
         loadState,
         loadedSrc: lifecycle.loadedSrc,
         mediaSize: lifecycle.mediaSize,
-        mediaVolume: volume.mediaVolume,
+        mediaVolume: volume.mediaMuted ? 0 : volume.mediaVolume,
         canUseExternalActions,
       }),
     [
@@ -82,20 +85,22 @@ export const useQuickPreviewMedia = ({
       open,
       path,
       src,
-      thumbnails,
       volume.mediaVolume,
+      volume.mediaMuted,
       zoom,
     ],
   );
 
   return {
     ...derivedState,
+    canRevealExternal: !remote,
     loadState,
     mediaAutoplay,
     analyseAudio,
     playbackKey,
     mediaPaused: lifecycle.mediaPaused,
     mediaVolume: volume.mediaVolume,
+    mediaMuted: volume.mediaMuted,
     volumePickerOpen: volume.volumePickerOpen,
     externalActionError: lifecycle.externalActionError,
     volumeRangeRef: volume.volumeRangeRef,
@@ -106,17 +111,25 @@ export const useQuickPreviewMedia = ({
     handleVolumePointerUp: volume.handleVolumePointerUp,
     handleTogglePlayback: lifecycle.handleTogglePlayback,
     handleToggleVolumePicker: volume.handleToggleVolumePicker,
+    handleToggleMute: volume.handleToggleMute,
     handleVolumeHoverStart: volume.handleVolumeHoverStart,
     handleVolumeHoverEnd: volume.handleVolumeHoverEnd,
     scheduleVolumePickerClose: volume.scheduleVolumePickerClose,
-    handleImageLoad: lifecycle.handleImageLoad,
+    imageCrossOrigin: Boolean(remote && remoteThumbnails),
+    handleImageLoad: (event: SyntheticEvent<HTMLImageElement>) => {
+      lifecycle.handleImageLoad(event);
+      if (remote && remoteThumbnails && token) cacheRemoteGalleryImage(event.currentTarget, token);
+    },
     handlePlaybackMetadata: lifecycle.handlePlaybackMetadata,
+    handlePlaybackData: lifecycle.handlePlaybackData,
     handleMediaError: () => {
       // If the WebView cannot load a CORS-enabled audio source, retry plain playback.
       if (analyseAudio) setPlainAudioSource(src);
       else lifecycle.handleMediaError();
     },
-    handleOpenExternal: lifecycle.handleOpenExternal,
+    handleOpenExternal: remote && path
+      ? () => openRemoteFile(remote.profileId, remote.sessionId, path)
+      : lifecycle.handleOpenExternal,
     handleRevealExternal: lifecycle.handleRevealExternal,
   };
 };

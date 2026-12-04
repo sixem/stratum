@@ -25,40 +25,23 @@ export const registerJobMetadataTransition = (
   };
 };
 
-export const updateJobLabelTransition = (
-  state: TransferStoreState,
-  id: string,
-  label: string,
-): TransferStoreState => {
-  const nextCollections = updateJobCollections(state, id, (job) => patchJob(job, { label }));
-  return {
-    ...state,
-    jobMetadata: {
-      ...state.jobMetadata,
-      [id]: {
-        ...state.jobMetadata[id],
-        label,
-      },
-    },
-    ...nextCollections,
-  };
-};
-
 export const recordJobOutcomeTransition = (
   state: TransferStoreState,
   id: string,
   patch: Partial<Pick<TransferJobMetadata, "copied" | "moved" | "skipped" | "failures">>,
 ): TransferStoreState => {
-  const nextCollections = updateJobCollections(state, id, (job) => patchJob(job, patch));
+  const metadata = state.jobMetadata[id];
+  const label = metadata?.label
+    ?? state.backendJobs.find(job => job.id === id)?.label
+    ?? state.localJobs.find(job => job.id === id)?.label;
+  // A late command result must not recreate metadata after eviction or dismissal.
+  if (label === undefined) return state;
   return {
     ...state,
     jobMetadata: {
       ...state.jobMetadata,
-      [id]: {
-        ...state.jobMetadata[id],
-        ...patch,
-      },
+      [id]: { ...metadata, label, ...patch },
     },
-    ...nextCollections,
+    ...updateJobCollections(state, id, (job) => patchJob(job, patch)),
   };
 };

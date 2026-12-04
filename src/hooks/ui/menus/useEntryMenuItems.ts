@@ -1,6 +1,8 @@
 // Assembles the file/folder context menu from focused builder modules.
 
 import { useMemo } from "react";
+import { createMoveDestinationGuard, type DestinationCheck } from "@/lib/moveDestination";
+import { useMoveDestinationChecks } from "@/hooks/domain/filesystem/useMoveDestinationChecks";
 import {
   openPathProperties,
   openPathWithDialog,
@@ -52,7 +54,7 @@ type UseEntryMenuItemsOptions = {
   onRenameEntry?: (target: EntryContextTarget) => void;
   onPasteEntries?: (destination: string) => Promise<unknown> | void;
   onMoveEntries?: (paths: string[], destination: string) => void;
-  paneTransfer?: PaneTransfer;
+  paneTransfer?: (paths: string[]) => PaneTransfer | undefined;
   onQuickMove?: (paths: string[]) => void;
   onCreateFolderWithSelection?: CreateFolderWithSelection;
   onOpenConvertModal: (request: ConversionModalRequest) => void;
@@ -92,23 +94,39 @@ export const useEntryMenuItems = ({
   menuShowConvert,
 }: UseEntryMenuItemsOptions) => {
   const clipboard = useClipboardStore((state) => state.clipboard);
+  const remoteClipboard = useClipboardStore((state) => state.remote);
   const { workspaceId, destinations } = useRecentMoveDestinations();
   const showOpenWith = useSettingsStore((state) => !state.hiddenContextMenuActions.includes("open-with"));
   const includeAudio = useSettingsStore((state) => state.galleryAudio);
   const openWithMenuState = useOpenWithMenuState(showOpenWith ? target : null);
+  const actionTargets = useMemo(() => target ? resolveContextTargets(target, selected, parentPath) : [], [target, selected, parentPath]);
+  const paneCommand = useMemo(() => target && entryByPath.has(target.path) ? paneTransfer?.(actionTargets) : undefined,
+    [target, entryByPath, paneTransfer, actionTargets]);
+  const checks = useMemo(() => {
+    const choices = new Map<string, DestinationCheck>();
+    if (target && onMoveEntries) {
+      const guard = createMoveDestinationGuard(actionTargets);
+      for (const path of destinations) choices.set(path, guard(path));
+    }
+    if (paneCommand) {
+      choices.set("otherPane-copy", paneCommand.blocked.copy);
+      choices.set("otherPane-move", paneCommand.blocked.move);
+    }
+    return choices;
+  }, [target, onMoveEntries, actionTargets, destinations, paneCommand]);
+  const isDestinationDisabled = useMoveDestinationChecks(checks);
 
   return useMemo<ContextMenuItem[]>(() => {
     if (!target) return [];
 
     const showPrompt = usePromptStore.getState().showPrompt;
-    const actionTargets = resolveContextTargets(target, selected, parentPath);
     const selectionSummary = summarizeEntrySelection(actionTargets, target, entryByPath);
     const hasTargets = actionTargets.length > 0;
     const currentFolderKey = folderPathKey(currentPath);
     const canGroupSelection = hasTargets && currentFolderKey && actionTargets.every((path) =>
       folderPathKey(getParentPath(path) ?? "") === currentFolderKey);
-    const pasteTarget = (target.isDir ? target.path : currentPath).trim();
-    const canPaste = Boolean(clipboard?.paths.length && pasteTarget);
+    const pasteTarget = target.isDir ? target.path : currentPath;
+    const canPaste = Boolean((clipboard?.paths.length || remoteClipboard?.entries.length) && pasteTarget);
 
     const handleDeleteEntries = async (paths: string[]) => {
       const report = await onDeleteEntries(paths);
@@ -122,7 +140,7 @@ export const useEntryMenuItems = ({
       void openPathProperties(paths).catch((error) => {
         showPrompt({
           title: "Couldn't open properties",
-          content: resolveActionError(error, "Unable to open the properties dialog."),
+          content: resolveActionError(error, "Couldn't open the properties dialog."),
           confirmLabel: "OK",
           cancelLabel: null,
         });
@@ -135,7 +153,7 @@ export const useEntryMenuItems = ({
           title: "Couldn't open with this app",
           content: resolveActionError(
             error,
-            "Unable to open this file with the selected app.",
+            "Couldn't open this file with the selected app.",
           ),
           confirmLabel: "OK",
           cancelLabel: null,
@@ -149,7 +167,7 @@ export const useEntryMenuItems = ({
           title: "Couldn't open Open With",
           content: resolveActionError(
             error,
-            "Unable to open the system Open With dialog.",
+            "Couldn't open the system Open With dialog.",
           ),
           confirmLabel: "OK",
           cancelLabel: null,
@@ -190,10 +208,9 @@ export const useEntryMenuItems = ({
         entryByPath,
         textCopyTargets,
       }),
-      ...(paneTransfer && entryByPath.has(target.path)
-        ? buildPaneTransferItems(actionTargets.filter((path) => entryByPath.has(path)), paneTransfer)
-        : []),
+      ...buildPaneTransferItems(paneCommand, mode => isDestinationDisabled(`otherPane-${mode}`)),
       ...(onMoveEntries ? buildEntryMoveItems({
+        isDestinationDisabled,
         destinations,
         actionTargets,
         onMoveEntries,
@@ -233,7 +250,7 @@ export const useEntryMenuItems = ({
       }),
     ];
   }, [
-    clipboard,
+    clipboard, remoteClipboard,
     currentPath,
     destinations,
     entryByPath,
@@ -257,9 +274,8 @@ export const useEntryMenuItems = ({
     onQuickConvertImages,
     onRenameEntry,
     openWithMenuState,
-    parentPath,
-    paneTransfer,
-    selected,
+    actionTargets, isDestinationDisabled,
+    paneCommand,
     showClipboardShortcuts,
     target,
     textCopyTargets,

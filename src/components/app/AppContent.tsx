@@ -1,6 +1,6 @@
 // Owns the main layout body (sidebar + file view) and the focusable main container.
 import { lazy, Suspense, useState } from "react";
-import type { CSSProperties, ComponentProps, RefObject } from "react";
+import type { CSSProperties, ComponentProps, ReactNode, RefObject } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { TerminalPane } from "@/components/terminal/TerminalPane";
 import { TerminalSplitView } from "@/components/terminal/TerminalSplitView";
@@ -8,6 +8,7 @@ import { useSessionStore } from "@/modules/sessionStore";
 import { FileView, PerfProfiler, Sidebar } from "@/components";
 import { SidebarDivider } from "@/components/navigation/SidebarDivider";
 import { useSettingsStore } from "@/modules";
+import { useRemoteDrag } from "@/modules/remoteDrag";
 import { focusFilePaneBackground } from "@/hooks/ui/inputs/inputFocus";
 import type { PanePreviewBindings } from "@/hooks/ui/view/useQuickPreview";
 import { useTabReveal } from "@/hooks/ui/view/useTabReveal";
@@ -20,10 +21,14 @@ import {
 import { PaneDivider } from "../explorer/bottomPane/PaneDivider";
 import type { PaneActions, PaneDrop, PaneSummary } from "../explorer/bottomPane/BottomPane";
 
+const RemoteTabPane = lazy(() => import("../remote/RemoteTabPane").then(m => ({ default: m.RemoteTabPane })));
+
 const BottomPane = lazy(() => import("../explorer/bottomPane/BottomPane").then(module => ({ default: module.BottomPane })));
 
 type AppContentProps = {
   onBottomSummary: (summary: PaneSummary) => void;
+  mainCrumbs?: ReactNode;
+  crumbsInContent?: boolean;
   paneActions: PaneActions;
   fileDrop: PaneDrop;
   layoutClass: string;
@@ -38,6 +43,7 @@ type AppContentProps = {
   fileViewProps: ComponentProps<typeof FileView>;
   bottomMenu: BottomMenuBindings;
   paneCommandsBlocked: boolean;
+  mainPreview: PanePreviewBindings;
   bottomPreview: PanePreviewBindings;
   onContextMenu?: (event: ReactPointerEvent) => void;
   onContextMenuDown?: (event: ReactPointerEvent) => void;
@@ -45,6 +51,8 @@ type AppContentProps = {
 
 export const AppContent = ({
   onBottomSummary,
+  mainCrumbs,
+  crumbsInContent = false,
   paneActions,
   fileDrop,
   layoutClass,
@@ -59,22 +67,26 @@ export const AppContent = ({
   fileViewProps,
   bottomMenu,
   paneCommandsBlocked,
+  mainPreview,
   bottomPreview,
   onContextMenu,
   onContextMenuDown,
 }: AppContentProps) => {
   const activeTab = useSessionStore(state => state.tabs.find(tab => tab.id === activeTabId));
   const terminal = activeTab?.terminal;
+  const remote = activeTab?.kind === "remote" ? activeTab : null;
   const split = useBottomPaneStore(state => state.open);
   const bottomHeight = useBottomPaneStore(state => `${state.height}${state.heightUnit}`);
   const bottomActive = useBottomPaneStore(state => state.open && state.active);
   const sidebarWidth = useSettingsStore(state => state.sidebarWidth);
+  const remoteDrop = useRemoteDrag(state => state.preview?.action !== "unavailable" &&
+    state.preview && state.target?.pane === "main" ? state.target : null);
   const animateTabChanges = useSettingsStore(state => state.animateTabChanges);
   useTabReveal(mainRef, {
     tabId: activeTabId,
     ready: !folderBusy && !folderFailed && !fileViewProps.loading,
     enabled: animateTabChanges,
-    view: fileViewProps.showLander ? "lander" : fileViewProps.viewMode,
+    view: activeTab?.mapVisit ? "map" : fileViewProps.showLander ? "lander" : fileViewProps.viewMode,
     pathKey: folderPathKey(fileViewProps.currentPath),
   });
   const [sidebarResizing, setSidebarResizing] = useState(false);
@@ -86,6 +98,7 @@ export const AppContent = ({
         className={layoutClass}
         data-split={split}
         data-active-pane={bottomActive ? "bottom" : "main"}
+        data-crumbs-in-content={crumbsInContent || undefined}
         style={{
           "--sidebar-width": `${sidebarWidth}px`,
           "--bottom-height": bottomHeight,
@@ -93,11 +106,11 @@ export const AppContent = ({
           "--main-pane-min-height": `${MIN_MAIN_PANE_HEIGHT}px`,
         } as CSSProperties}
         onPointerDown={(event) => {
-          if (event.button !== 2) return;
+          if (event.button !== 2 || (event.target as Element).closest("[data-remote-pane]")) return;
           onContextMenuDown?.(event);
         }}
         onPointerUp={(event) => {
-          if (event.button !== 2) return;
+          if (event.button !== 2 || (event.target as Element).closest("[data-remote-pane]")) return;
           onContextMenu?.(event);
         }}
         onContextMenu={(event) => event.preventDefault()}
@@ -112,26 +125,37 @@ export const AppContent = ({
             <SidebarDivider width={sidebarWidth} onResizeChange={setSidebarResizing} />
           </PerfProfiler>
         ) : null}
+        {crumbsInContent && <div className="main-crumbs"
+          onPointerDownCapture={() => setBottomPaneActive(false)}
+          onFocusCapture={() => setBottomPaneActive(false)}
+          onPointerDown={(event) => { if (event.button === 2) event.stopPropagation(); }}
+          onPointerUp={(event) => { if (event.button === 2) event.stopPropagation(); }}>
+          {mainCrumbs}
+        </div>}
         <div className="pane-stack" data-split={split}>
         <TerminalSplitView pane="main" tab={activeTab} filePaneRef={mainRef} onSelectTab={onSelectTab} commandsBlocked={paneCommandsBlocked}>
-        <main className="main upper-files" data-file-pane="main" data-pane-path={terminal ? "" : upperPath}
-          data-start-view={fileViewProps.showLander || undefined}
-          data-drop-background={fileDrop.backgroundHovered && fileDrop.hoveredPane === "main" || undefined}
+        <main className="main upper-files" data-file-pane="main" data-pane-path={terminal || remote ? "" : upperPath} data-remote-pane={remote ? true : undefined}
+          data-start-view={(!remote && fileViewProps.showLander) || undefined}
+          data-drop-background={fileDrop.backgroundHovered && fileDrop.hoveredPane === "main" ||
+            remoteDrop?.kind === "pane" || remoteDrop?.kind === "remote-pane" || undefined}
           onPointerDownCapture={event => {
             setBottomPaneActive(false);
-            if (!terminal) focusFilePaneBackground(event);
+            if (!terminal && !remote) focusFilePaneBackground(event);
           }}
           onFocusCapture={() => setBottomPaneActive(false)} ref={mainRef} tabIndex={-1} aria-busy={folderBusy}>
-          {!terminal && folderBusy && (
+          {!terminal && !remote && folderBusy && (
             <div className="folder-load-progress" role="progressbar" aria-label="Loading folder" />
           )}
           <PerfProfiler id="file-view">
-            {terminal ? <TerminalPane terminal={terminal} /> : folderFailed ? (
+            {remote ? <Suspense fallback={<div className="pane-loading">Opening remote folder…</div>}>
+              <RemoteTabPane key={remote.id} tab={remote} pane="main" preview={mainPreview} onPreviewRelease={fileViewProps.onEntryPreviewRelease} />
+            </Suspense> : terminal ? <TerminalPane terminal={terminal} /> : folderFailed ? (
               <div className="pane-loading">
                 <button className="btn ghost" type="button" onClick={onRetryFolder}>Retry opening folder</button>
               </div>
             ) : (
-              <FileView {...paneViewProps} dropTargetPath={fileDrop.hoveredPane === "main" ? fileDrop.dropTargetPath : null} />
+              <FileView {...paneViewProps} dropTargetPath={remoteDrop?.kind === "entry" ? remoteDrop.path :
+                fileDrop.hoveredPane === "main" ? fileDrop.dropTargetPath : null} />
             )}
           </PerfProfiler>
         </main>

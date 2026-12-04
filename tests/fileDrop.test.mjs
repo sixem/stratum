@@ -43,8 +43,8 @@ test("a second drop waits for the first decision and survives its failure", asyn
 test("native drops retain usable volume GUID and extended paths", () => {
   const volume = String.raw`\\?\Volume{8fd2b351-7262-4799-907c-17334e096365}`;
   const file = volume + "\\file.txt";
-  assert.equal(buildDropCandidate(file, normalizeDropPath("E:\\target")).path, file);
-  assert.equal(buildDropCandidate(file, normalizeDropPath(volume + "\\")).isSameDirectory, true);
+  assert.equal(buildDropCandidate(file, "E:\\target").path, file);
+  assert.equal(buildDropCandidate(file, volume + "\\").isSameDirectory, true);
   assert.equal(normalizeDropPath(String.raw`\\?\UNC\server\share\Dir`), normalizeDropPath(String.raw`\\server\share\Dir`));
   assert.equal(normalizeDropPath(String.raw`\\?\E:\Dir`), normalizeDropPath("E:\\Dir"));
   assert.equal(sanitizeDropPath("file://server/share/My%20File.txt"), String.raw`\\server\share\My File.txt`);

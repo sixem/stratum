@@ -43,6 +43,38 @@ fn record(path: &str, kind: IndexedEntryKind) -> CatalogEntryRecord {
     CatalogEntryRecord::new(path.to_owned(), name, kind)
 }
 
+fn listed(relative: &str, records: Vec<CatalogEntryRecord>, children: &[&str]) -> ScannedDirectory {
+    ScannedDirectory {
+        relative: relative.into(),
+        records,
+        children: children.iter().map(|child| (*child).into()).collect(),
+    }
+}
+
+// Earlier versions saved large folders in parts, straight into the catalog,
+// and marked the folder as interrupted until its last part was saved.
+fn save_legacy_partial_folder(
+    catalog: &IndexedCatalogStore,
+    relative: &str,
+    record: &CatalogEntryRecord,
+    child: &str,
+) {
+    let connection = catalog.connect().unwrap();
+    super::super::writer::insert_records(&connection, std::slice::from_ref(record), true).unwrap();
+    connection
+        .execute(
+            "INSERT INTO indexed_recursive_directories VALUES (?1, ?2)",
+            [DRIVE, child],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE indexed_recursive_builds SET active_dir = ?2 WHERE drive_path = ?1",
+            [DRIVE, relative],
+        )
+        .unwrap();
+}
+
 fn find(catalog: &IndexedCatalogStore, name: &str, volume: &str) -> Vec<String> {
     catalog
         .query(
@@ -70,27 +102,23 @@ fn interrupted_first_scan_keeps_finished_directories_and_hides_all_staged_rows()
         .unwrap()
         .unwrap();
     scan.clear_interrupted_directory(&|| false).unwrap();
-    assert_eq!(scan.next_directory().unwrap().as_deref(), Some(""));
-    scan.write_chunk(
+    assert_eq!(scan.pending_directories().unwrap(), [""]);
+    scan.write_batch(&[listed(
         "",
-        &[
+        vec![
             record(r"C:\done.txt", IndexedEntryKind::File),
             record(r"C:\pending", IndexedEntryKind::Directory),
         ],
-        &["pending".into()],
-        0,
-        true,
-    )
+        &["pending"],
+    )])
     .unwrap();
-    assert_eq!(scan.next_directory().unwrap().as_deref(), Some("pending"));
-    scan.write_chunk(
+    assert_eq!(scan.pending_directories().unwrap(), ["pending"]);
+    save_legacy_partial_folder(
+        &catalog,
         "pending",
-        &[record(r"C:\pending\obsolete.txt", IndexedEntryKind::File)],
-        &[r"pending\stale-child".into()],
-        0,
-        false,
-    )
-    .unwrap();
+        &record(r"C:\pending\obsolete.txt", IndexedEntryKind::File),
+        r"pending\stale-child",
+    );
     assert!(catalog.load_ready_drive_snapshots().unwrap().is_empty());
     assert!(find(&catalog, "done", VOLUME).is_empty());
     drop(scan);
@@ -106,16 +134,14 @@ fn interrupted_first_scan_keeps_finished_directories_and_hides_all_staged_rows()
         .unwrap();
     assert_eq!(scan.entries, 2);
     scan.clear_interrupted_directory(&|| false).unwrap();
-    assert_eq!(scan.next_directory().unwrap().as_deref(), Some("pending"));
-    scan.write_chunk(
+    assert_eq!(scan.pending_directories().unwrap(), ["pending"]);
+    scan.write_batch(&[listed(
         "pending",
-        &[record(r"C:\pending\current.txt", IndexedEntryKind::File)],
+        vec![record(r"C:\pending\current.txt", IndexedEntryKind::File)],
         &[],
-        0,
-        true,
-    )
+    )])
     .unwrap();
-    assert!(scan.next_directory().unwrap().is_none());
+    assert!(scan.pending_directories().unwrap().is_empty());
     assert!(scan
         .publish("recursive fallback", || Err("drive changed".into()))
         .is_err());
@@ -147,13 +173,11 @@ fn a_replacement_volume_discards_partial_rows_and_invalidates_the_old_attempt() 
         .unwrap();
     original.clear_interrupted_directory(&|| false).unwrap();
     original
-        .write_chunk(
+        .write_batch(&[listed(
             "",
-            &[record(r"C:\former.txt", IndexedEntryKind::File)],
+            vec![record(r"C:\former.txt", IndexedEntryKind::File)],
             &[],
-            0,
-            true,
-        )
+        )])
         .unwrap();
 
     let replacement_volume = "replacement-volume";
@@ -161,17 +185,17 @@ fn a_replacement_volume_discards_partial_rows_and_invalidates_the_old_attempt() 
         .unwrap()
         .unwrap();
     assert!(original.publish("recursive fallback", || Ok(())).is_err());
-    assert!(original.write_chunk("", &[], &[], 0, true).is_err());
+    assert!(original
+        .write_batch(&[listed("", Vec::new(), &[])])
+        .is_err());
     replacement.clear_interrupted_directory(&|| false).unwrap();
-    assert_eq!(replacement.next_directory().unwrap().as_deref(), Some(""));
+    assert_eq!(replacement.pending_directories().unwrap(), [""]);
     replacement
-        .write_chunk(
+        .write_batch(&[listed(
             "",
-            &[record(r"C:\replacement.txt", IndexedEntryKind::File)],
+            vec![record(r"C:\replacement.txt", IndexedEntryKind::File)],
             &[],
-            0,
-            true,
-        )
+        )])
         .unwrap();
     replacement
         .publish("recursive fallback", || Ok(()))

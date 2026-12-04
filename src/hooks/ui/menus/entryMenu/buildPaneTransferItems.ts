@@ -1,33 +1,23 @@
-// Use the same destination guard as Quick Move for explicit pane transfers.
-import { createMoveDestinationGuard } from "@/lib/moveDestination";
-import { getPathName } from "@/lib/paths";
+// Both panes expose the same command IDs, shortcuts and availability in their menus.
+import type { DestinationCheck } from "@/lib/moveDestination";
+import type { TransferAction } from "@/lib/transferCommand";
 import type { ContextMenuItem } from "@/types";
 
 export type PaneTransfer = {
-  destination: string;
-  run: (mode: "copy" | "move", paths: string[]) => void;
+  path: string;
+  label: string;
+  blocked: Record<TransferAction, DestinationCheck>;
+  run: (action: TransferAction) => boolean;
 };
 
-export const canTransferToPane = (paths: string[], destination: string) =>
-  paths.length > 0 && !createMoveDestinationGuard(paths)(destination);
-
-export function buildPaneTransferItems(paths: string[], { destination, run }: PaneTransfer): ContextMenuItem[] {
-  if (!canTransferToPane(paths, destination)) return [];
-  const name = getPathName(destination) || destination;
-  return [
-    {
-      id: "entry-copy-to-other-pane",
-      label: `Copy to ${name}`,
-      tooltip: destination,
-      icon: "copy",
-      onSelect: () => run("copy", paths),
-    },
-    {
-      id: "entry-move-to-other-pane",
-      label: `Move to ${name}`,
-      tooltip: destination,
-      icon: "paste-into-folder",
-      onSelect: () => run("move", paths),
-    },
-  ];
+export function buildPaneTransferItems(command: PaneTransfer | undefined,
+  blocked = (action: TransferAction) => Boolean(command?.blocked[action])): ContextMenuItem[] {
+  if (!command) return [];
+  return (["copy", "move"] as const).flatMap(action => blocked(action) ? [] : [{
+    id: `entry-${action}-to-other-pane`,
+    label: `${action === "copy" ? "Copy" : "Move"} to ${command.label}`,
+    tooltip: command.path,
+    icon: action === "copy" ? "copy" : "paste-into-folder",
+    onSelect: () => { command.run(action); },
+  }]);
 }

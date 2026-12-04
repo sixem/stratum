@@ -1,25 +1,26 @@
 // Selection and drag-out wiring for list rows.
 import type { RefObject } from "react";
+import type { EntryItem } from "@/lib/entryItems";
 import { useEntryDragOut, useSelectionDrag } from "@/hooks";
 import { VIEW_INSET } from "../fileView/constants";
 
 type UseListSelectionOptions = {
   listRef: RefObject<HTMLDivElement | null>;
   selectedPaths: Set<string>;
-  selectionItems: { path: string; selectable: boolean }[];
+  rows: EntryItem[];
   canSelectPath: (path: string) => boolean;
   itemHeight: number;
   rowHeight: number;
   onSetSelection: (paths: string[], anchor?: string) => void;
   onClearSelection: () => void;
-  onStartDragOut?: (paths: string[], folderPath?: string) => void;
+  onStartDragOut?: import("@/types").EntryDragHandler;
   loading: boolean;
 };
 
 export const useListSelection = ({
   listRef,
   selectedPaths,
-  selectionItems,
+  rows,
   canSelectPath,
   itemHeight,
   rowHeight,
@@ -36,7 +37,7 @@ export const useListSelection = ({
     canSelectPath,
     layout: {
       kind: "list",
-      items: selectionItems,
+      items: rows,
       itemHeight,
       rowHeight,
       insetTop: VIEW_INSET,

@@ -11,6 +11,10 @@ export class DirectoryCache {
     this.maxEntries = maxEntries;
   }
 
+  clear() {
+    this.snapshots.clear();
+  }
+
   get(key: string) {
     return this.snapshots.get(key);
   }

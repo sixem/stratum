@@ -17,8 +17,12 @@ type DropTargetSubmenuProps = {
   hostPath: string | null;
   items: DropTargetSubmenuItem[];
   loading: boolean;
+  remote?: { profileId: string; sessionId: number };
+  error?: string;
   activePath?: string | null;
   dragPoint?: { x: number; y: number } | null;
+  // "below" for tabs; "right" for sidebar folders, beside the sidebar.
+  placement?: "below" | "right";
   onHoverTargetChange?: (target: DropTarget | null) => void;
   onRequestClose?: () => void;
 };
@@ -42,8 +46,11 @@ export const DropTargetSubmenu = ({
   hostPath,
   items,
   loading,
+  remote,
+  error,
   activePath = null,
   dragPoint = null,
+  placement = "below",
   onHoverTargetChange,
   onRequestClose,
 }: DropTargetSubmenuProps) => {
@@ -94,6 +101,19 @@ export const DropTargetSubmenu = ({
     });
     const cappedMaxHeight = Math.min(maxHeight, maxViewportHeight);
     const left = clampOverlayStart(rect.left, width, viewportWidth, MENU_EDGE);
+    if (placement === "right") {
+      // Line the menu up with the row, then pull it up if it would run off the bottom.
+      const sideMaxHeight = Math.min(maxViewportHeight, viewportHeight - MENU_EDGE * 2);
+      const sideTop = clampOverlayStart(rect.top, Math.min(measuredHeight, sideMaxHeight), viewportHeight, MENU_EDGE);
+      const sideLeft = clampOverlayStart(rect.right + MENU_GAP, MENU_MIN_WIDTH, viewportWidth, MENU_EDGE);
+      setMenuPosition((previous) =>
+        Math.abs(previous.top - sideTop) <= POSITION_EPSILON_PX &&
+        Math.abs(previous.left - sideLeft) <= POSITION_EPSILON_PX &&
+        previous.width === MENU_MIN_WIDTH && previous.maxHeight === sideMaxHeight && !previous.dropUp
+          ? previous
+          : { top: sideTop, left: sideLeft, width: MENU_MIN_WIDTH, maxHeight: sideMaxHeight, dropUp: false });
+      return;
+    }
     setMenuPosition((previous) => {
       const topChanged = Math.abs(previous.top - top) > POSITION_EPSILON_PX;
       const leftChanged = Math.abs(previous.left - left) > POSITION_EPSILON_PX;
@@ -117,7 +137,7 @@ export const DropTargetSubmenu = ({
         dropUp,
       };
     });
-  }, []);
+  }, [placement]);
 
   const cancelScheduledPositionRefresh = useCallback(() => {
     if (positionFrameRef.current != null) {
@@ -317,6 +337,7 @@ export const DropTargetSubmenu = ({
       className="drop-submenu-surface"
       data-drop-submenu-tab-id={hostTabId}
       data-drop-up={menuPosition.dropUp || undefined}
+      data-placement={placement}
       onContextMenu={(event) => event.preventDefault()}
       style={{
         "--drop-submenu-gap": `${MENU_GAP}px`,
@@ -350,13 +371,17 @@ export const DropTargetSubmenu = ({
               data-drop-kind="tab-destination"
               data-drop-path={item.path}
               data-drop-tab-id={hostTabId}
+              data-drop-profile={remote?.profileId}
+              data-drop-session={remote?.sessionId}
+              data-drop-host-path={remote ? hostPath : undefined}
               data-drop-target={activePath === item.path ? "true" : "false"}
             >
               {item.parent && <ChevronUpIcon className="drop-submenu-parent-icon" />}
               <span className="drop-submenu-item-name">{item.name}</span>
             </div>
           ))}
-          {loading && <div className="drop-submenu-status">Loading folders...</div>}
+          {loading && <div className="drop-submenu-status">Loading folders…</div>}
+          {error && <div className="drop-submenu-status" role="status">{error}</div>}
         </ScrollArea>
       </div>
     </div>,

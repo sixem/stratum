@@ -46,19 +46,18 @@ pub struct OpenWithHandler {
 }
 
 pub fn open_path(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.is_empty() {
         return Err("Empty path".to_string());
     }
 
     #[cfg(target_os = "windows")]
     {
-        return open_path_windows(trimmed);
+        return open_path_windows(&path);
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        tauri_plugin_opener::open_path(trimmed, None::<&str>).map_err(|err| err.to_string())
+        tauri_plugin_opener::open_path(path, None::<&str>).map_err(|err| err.to_string())
     }
 }
 
@@ -83,14 +82,13 @@ pub fn list_open_with_handlers(
     path: String,
     app_local_data: Option<&Path>,
 ) -> Result<Vec<OpenWithHandler>, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.is_empty() {
         return Err("Empty path".to_string());
     }
 
     #[cfg(target_os = "windows")]
     {
-        return list_open_with_handlers_windows(trimmed, app_local_data);
+        return list_open_with_handlers_windows(&path, app_local_data);
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -101,8 +99,7 @@ pub fn list_open_with_handlers(
 }
 
 pub fn open_path_with_handler(path: String, handler_id: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.is_empty() {
         return Err("Empty path".to_string());
     }
     let normalized_handler_id = handler_id.trim();
@@ -112,7 +109,7 @@ pub fn open_path_with_handler(path: String, handler_id: String) -> Result<(), St
 
     #[cfg(target_os = "windows")]
     {
-        return open_path_with_handler_windows(trimmed, normalized_handler_id);
+        return open_path_with_handler_windows(&path, normalized_handler_id);
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -122,14 +119,13 @@ pub fn open_path_with_handler(path: String, handler_id: String) -> Result<(), St
 }
 
 pub fn open_path_with_dialog(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.is_empty() {
         return Err("Empty path".to_string());
     }
 
     #[cfg(target_os = "windows")]
     {
-        return open_with_dialog_windows(trimmed);
+        return open_with_dialog_windows(&path);
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -197,20 +193,10 @@ fn open_path_windows(path: &str) -> Result<(), String> {
 
 fn normalize_property_paths(paths: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
-    let mut normalized = Vec::new();
-
-    // Trim and de-duplicate to avoid redundant work when callers pass repeated entries.
-    for path in paths {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if seen.insert(trimmed.to_string()) {
-            normalized.push(trimmed.to_string());
-        }
-    }
-
-    normalized
+    paths
+        .into_iter()
+        .filter(|path| !path.is_empty() && seen.insert(path.clone()))
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -378,7 +364,7 @@ fn create_data_object_for_path(path: &str) -> Result<IDataObject, String> {
 
 #[cfg(target_os = "windows")]
 fn path_to_extension(path: &str) -> Option<String> {
-    let extension = Path::new(path).extension()?.to_str()?.trim();
+    let extension = Path::new(path).extension()?.to_str()?;
     if extension.is_empty() {
         return None;
     }
@@ -501,6 +487,22 @@ mod tests {
         fs,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn properties_and_handler_lookup_preserve_filename_whitespace() {
+        let plain = r"C:\work\notes.txt".to_owned();
+        let spaced = format!("{plain}\u{a0}");
+        assert_eq!(
+            normalize_property_paths(vec![
+                spaced.clone(),
+                plain.clone(),
+                spaced.clone(),
+                String::new()
+            ]),
+            [spaced.clone(), plain]
+        );
+        assert_eq!(path_to_extension(&spaced).as_deref(), Some(".txt\u{a0}"));
+    }
 
     #[test]
     fn only_absolute_executable_files_use_their_parent_as_working_directory() {

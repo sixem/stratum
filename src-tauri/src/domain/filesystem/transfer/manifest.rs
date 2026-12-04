@@ -27,18 +27,25 @@ pub(crate) struct TransferManifestRoot {
     pub byte_count: u64,
 }
 
-#[derive(Default)]
-pub(crate) struct TransferManifestWork {
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferManifestWork {
     pub file_count: usize,
     pub byte_count: u64,
 }
 
+impl TransferManifestWork {
+    pub(super) fn add(&mut self, files: usize, bytes: u64) {
+        self.file_count = self.file_count.saturating_add(files);
+        self.byte_count = self.byte_count.saturating_add(bytes);
+    }
+}
+
 pub(crate) fn validate_destination(destination: &str) -> Result<PathBuf, String> {
-    let target = destination.trim();
-    if target.is_empty() {
+    if destination.trim().is_empty() {
         return Err("Empty destination".to_string());
     }
-    let target_path = PathBuf::from(target);
+    let target_path = PathBuf::from(destination);
     // In particular, Windows would resolve "C:" against the drive's working directory.
     if !target_path.is_absolute() {
         return Err("Destination must be an absolute path".to_string());
@@ -70,6 +77,17 @@ pub(crate) fn build_copy_destination(src: &Path, target_path: &Path) -> Option<P
 pub(crate) fn build_transfer_destination(src: &Path, target_path: &Path) -> Option<PathBuf> {
     let name = src.file_name()?;
     Some(target_path.join(name))
+}
+
+pub(super) fn build_copy_manifest(
+    source: &Path,
+    target: &Path,
+    on_control: &mut Option<&mut TransferControlCallback>,
+) -> Result<TransferManifestRoot, String> {
+    let destination = build_copy_destination(source, target)
+        .ok_or_else(|| "Unable to resolve source name".to_string())?;
+    super::overlap::check(source, inspect_path(source)?.kind, &destination)?;
+    build_manifest_root(source, &destination, on_control)
 }
 
 pub(crate) fn build_manifest_root(
@@ -136,12 +154,19 @@ fn walk_manifest(
     Ok((root.kind, work))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static DIRECTORY_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn walk_directory_entries(
     src_dir: &Path,
     dest_dir: Option<&Path>,
     visit: &mut impl FnMut(&Path, Option<&Path>, TransferEntryKind, &fs::Metadata),
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    DIRECTORY_WALKS.set(DIRECTORY_WALKS.get() + 1);
     for entry in fs::read_dir(src_dir).map_err(|err| err.to_string())? {
         check_transfer_control(on_control)?;
         let entry = entry.map_err(|err| err.to_string())?;

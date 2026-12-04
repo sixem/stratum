@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { isEditableElement } from "@/lib";
 import { PressButton } from "@/components/primitives/PressButton";
+import { WindowDragRegion } from "@/components/primitives/WindowDragRegion";
 import { usePromptStore, type PromptConfig } from "@/modules";
 import { useModalFocusTrap } from "@/hooks";
 
@@ -131,38 +132,43 @@ export const PromptModal = () => {
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
-        {prompt.title ? (
-          <div className="prompt-title" id="prompt-title">
-            {prompt.title}
-          </div>
-        ) : null}
+        <WindowDragRegion deep className="prompt-header" data-empty={!prompt.title || undefined}>
+          {prompt.title ? (
+            <div className="prompt-title" id="prompt-title">
+              {prompt.title}
+            </div>
+          ) : null}
+        </WindowDragRegion>
         <div className="prompt-content">{prompt.content}</div>
         {showActions ? (
-          <div className="prompt-actions">
-            {showCancel ? (
-              <PressButton type="button" className="btn ghost" onClick={handleCancel}>
-                {cancelLabel}
-              </PressButton>
-            ) : null}
-            {actions.map((action, index) => {
-              const variant = action.variant ?? "ghost";
-              const className = variant === "ghost" ? "btn ghost" : "btn";
-              return (
-                <PressButton
-                  key={`${action.label}-${index}`}
-                  type="button"
-                  className={className}
-                  onClick={() => handleAction(action)}
-                >
-                  {action.label}
+          <div className="prompt-footer">
+            {prompt.footerNote && <span className="prompt-footer-note">{prompt.footerNote}</span>}
+            <div className="prompt-actions">
+              {showCancel ? (
+                <PressButton type="button" className="btn ghost" onClick={handleCancel}>
+                  {cancelLabel}
                 </PressButton>
-              );
-            })}
-            {showConfirm ? (
-              <PressButton type="button" className="btn" onClick={handleConfirm}>
-                {confirmLabel}
-              </PressButton>
-            ) : null}
+              ) : null}
+              {actions.map((action, index) => {
+                const variant = action.variant ?? "ghost";
+                const className = variant === "ghost" ? "btn ghost" : "btn";
+                return (
+                  <PressButton
+                    key={`${action.label}-${index}`}
+                    type="button"
+                    className={className}
+                    onClick={() => handleAction(action)}
+                  >
+                    {action.label}
+                  </PressButton>
+                );
+              })}
+              {showConfirm ? (
+                <PressButton type="button" className={prompt.confirmTone === "danger" ? "btn danger" : "btn primary"} onClick={handleConfirm}>
+                  {confirmLabel}
+                </PressButton>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

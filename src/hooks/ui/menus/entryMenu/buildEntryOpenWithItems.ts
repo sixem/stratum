@@ -24,7 +24,7 @@ export const buildEntryOpenWithItems = ({
   if (openWithMenuState.status === "loading") {
     openWithMenuItems.push({
       id: "entry-open-with-loading",
-      label: "Loading apps...",
+      label: "Loading apps…",
       onSelect: () => undefined,
       disabled: true,
     });
@@ -59,7 +59,7 @@ export const buildEntryOpenWithItems = ({
   openWithMenuItems.push({ kind: "divider", id: "entry-open-with-divider-choose" });
   openWithMenuItems.push({
     id: "entry-open-with-choose",
-    label: "Choose...",
+    label: "Choose…",
     icon: "open-external",
     onSelect: () => {
       if (!openWithMenuState.targetPath) return;

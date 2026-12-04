@@ -1,9 +1,13 @@
 // Virtualized grid view for file entries.
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { shallow } from "zustand/shallow";
-import { useEntryPresence, useScrollToIndex } from "@/hooks";
+import { useScrollToIndex } from "@/hooks";
+import { useDeferredRemovals, useRemovalViewport } from "./fileView/useDeferredRemovals";
+import { PendingRemoval } from "./fileView/PendingRemoval";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
 import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
 import { useSettingsStore } from "@/modules";
+import { DEFAULT_FILE_ICON_KEY } from "@/constants/fileIcons";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { getDefaultTabGridSize, readTabGridSize } from "@/modules/tabGridSize";
 import { EmptyState } from "@/components/primitives/EmptyState";
@@ -34,7 +38,11 @@ const FileGrid = ({
   dragDrop,
   creation,
 }: FileGridProps) => {
-  const isCut = useCutEntries();
+  // The grid is where thumbnails and metadata are displayed, so it subscribes to
+  // their sources here instead of having the app shell re-render on each batch.
+  const thumbnails = useLookupSnapshot(thumbs.thumbnails);
+  const entryMeta = useLookupSnapshot(metadata.entryMeta);
+  const isCut = useCutEntries(view.remoteProfileId);
   const usePaneSession = getPaneSessionStore(grid.pane);
   const defaultTabGridSize = useSettingsStore(getDefaultTabGridSize);
   const [tabId, tabGridSize, splitLayout] = usePaneSession(state => {
@@ -63,19 +71,8 @@ const FileGrid = ({
     creation,
   });
 
-  const { items: viewItems } = useEntryPresence({
-    items: view.items,
-    resetKey: view.viewKey,
-    animate: !view.loading && (thumbs.presenceEnabled ?? true),
-  });
-  const selectionItems = useMemo(
-    () =>
-      viewItems.map((item) => ({
-        path: item.type === "parent" ? item.path : item.entry.path,
-        selectable: item.type !== "parent" && item.presence !== "removed",
-      })),
-    [viewItems],
-  );
+  const removals = useDeferredRemovals(view, thumbs.presenceEnabled ?? true);
+  const viewItems = removals.rows;
 
   const {
     viewportRef,
@@ -111,6 +108,7 @@ const FileGrid = ({
     viewItemsLength: viewItems.length,
   });
   useGridWheelSize(viewportRef, view.viewKey, usePaneSession, tabId);
+  useRemovalViewport(removals, viewportRef, rowHeight, rowHeight - columnGap, columnCount);
 
   // Reposition before the virtual range reads the new scroll offset.
   useGridScrollAnchor({
@@ -131,7 +129,7 @@ const FileGrid = ({
     rowGap: columnGap,
     insetTop: VIEW_INSET,
     itemsPerRow: columnCount,
-    scrollRequest: view.scrollRequest,
+    scrollRequest: removals.scrollRequest,
     scrollKey: view.viewKey,
     ready: !view.loading && layoutReady,
   });
@@ -147,6 +145,16 @@ const FileGrid = ({
     applyScrollRequest,
   });
 
+  const onVisibleEntries = thumbs.onVisibleEntries;
+  const liveVisible = useMemo(() => removals.pending ? visibleItems.filter(item => item.presence !== "pending-removal") : visibleItems, [visibleItems, removals.pending]);
+  useEffect(() => {
+    if (!onVisibleEntries) return;
+    const first = virtual.visibleStartIndex * columnCount;
+    const last = virtual.visibleEndIndex * columnCount;
+    onVisibleEntries(viewItems.slice(first, last).flatMap(item =>
+      item.type === "entry" && item.presence !== "pending-removal" ? [item.entry] : []));
+  }, [columnCount, onVisibleEntries, viewItems, virtual.visibleStartIndex, virtual.visibleEndIndex]);
+
   const requestThumbs = useThumbnailScope(
     grid.pane, view.viewKey, thumbs.thumbnailsEnabled, thumbs.onRequestThumbs,
   );
@@ -158,17 +166,20 @@ const FileGrid = ({
     executableIcons,
     interactionActive,
   } = useGridThumbRequests({
+    pane: grid.pane,
+    setVisibleThumbnails: thumbs.setVisibleThumbnails,
     viewportRef,
     viewKey: view.viewKey,
-    visibleItems,
+    visibleItems: liveVisible,
     isResizing,
-    entryMeta: metadata.entryMeta,
+    entryMeta,
     onRequestMeta: metadata.onRequestMeta,
     thumbnailsEnabled: thumbs.thumbnailsEnabled,
-    thumbnails: thumbs.thumbnails,
+    thumbnails,
     onRequestThumbs: requestThumbs,
     thumbResetKey: thumbs.thumbResetKey,
     thumbnailAppIcons: thumbs.thumbnailAppIcons,
+    lookupExecutableIcons: !view.remote,
     thumbnailFolders: thumbs.thumbnailFolders,
     thumbnailVideos: thumbs.thumbnailVideos,
     thumbnailSvgs: thumbs.thumbnailSvgs,
@@ -180,14 +191,14 @@ const FileGrid = ({
   useGridTooltip({
     viewportRef,
     entryByPath: view.entryByPath,
-    entryMeta: metadata.entryMeta,
+    entryMeta,
     disabled: interactionActive,
   });
 
   const { selectionBox, dragHandlers } = useGridSelection({
     viewportRef,
     selectedPaths: selection.selectedPaths,
-    selectionItems,
+    rows: viewItems,
     canSelectPath: (path) => !isDeletePending(path) && !isTransferPending(path),
     columnCount,
     columnWidth,
@@ -219,7 +230,7 @@ const FileGrid = ({
         selectionBox={selectionBox}
         onContextMenu={contextMenu.onContextMenu}
         onContextMenuDown={contextMenu.onContextMenuDown}
-        emptyState={view.entryByPath.size === 0 && !view.loading ? (
+        emptyState={view.entryByPath.size === 0 && !view.loading && !removals.pending ? (
           <div className="thumb-empty">
             <EmptyState
               title={emptyMessage.title}
@@ -237,7 +248,7 @@ const FileGrid = ({
               const isDropTarget = dragDrop.dropTargetPath === item.path;
               const baseIndex = resolvedIndexMap.get(item.path) ?? index;
               return (
-                <ParentCard
+                <ParentCard remote={view.remote}
                   key={item.key}
                   path={item.path}
                   index={baseIndex}
@@ -252,22 +263,24 @@ const FileGrid = ({
               );
             }
 
+            if (item.presence === "pending-removal") return <PendingRemoval key={item.key} name={item.entry.name} grid />;
             const isDropTarget = dragDrop.dropTargetPath === item.entry.path;
             const itemMeta = gridMetaByPath.get(item.entry.path);
             const baseIndex = resolvedIndexMap.get(item.entry.path) ?? index;
             const folderThumb = item.entry.isDir ? folderThumbSource.get(item.entry.path) : undefined;
-            const thumbUrl = thumbs.thumbnailsEnabled
+            const thumbUrl = thumbs.externalPreview ? thumbs.externalPreview(item.entry) : thumbs.thumbnailsEnabled
               ? item.entry.isDir
                 ? folderThumb?.url
                 : thumbSource.get(item.entry.path)
               : undefined;
-            const appIconUrl =
-              thumbs.thumbnailAppIcons && itemMeta?.extension
-                ? fileIcons.get(itemMeta.extension)
-                : undefined;
+            const iconKey = itemMeta?.extension ?? DEFAULT_FILE_ICON_KEY;
+            const typeIcon = thumbs.thumbnailAppIcons && !item.entry.isDir ? fileIcons.get(iconKey) : undefined;
+            const appIconUrl = typeIcon === null && iconKey !== DEFAULT_FILE_ICON_KEY
+              ? fileIcons.get(DEFAULT_FILE_ICON_KEY)
+              : typeIcon;
 
             return (
-              <EntryCard
+              <EntryCard remote={view.remote}
                 key={item.key}
                 entry={item.entry}
                 index={baseIndex}
@@ -278,7 +291,7 @@ const FileGrid = ({
                 thumbPath={item.entry.isDir ? folderThumb?.path : item.entry.path}
                 onThumbError={handleThumbError}
                 appIconUrl={appIconUrl}
-                executableIconUrl={executableIcons.get(item.entry.path)}
+                executableIconUrl={view.remote ? null : executableIcons.get(item.entry.path)}
                 appIconsEnabled={thumbs.thumbnailAppIcons}
                 disableTooltip={interactionActive}
                 showSize={grid.gridShowSize}

@@ -2,10 +2,11 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { CheckmarkIcon, ChevronDownIcon, PlusIcon, SaveIcon } from "@/components/icons";
 import { useOverlayDismiss } from "@/components/overlay/useOverlayDismiss";
+import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { ToolbarPopover } from "@/components/primitives/ToolbarPopover";
+import { focusActiveFilePane } from "@/hooks/ui/inputs/inputFocus";
 import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
 import { usePromptStore } from "@/modules";
-import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { useSessionStore } from "@/modules/sessionStore";
 import { createFreshWorkspace, getWorkspaceChanges, losesPreviousShells, removeWorkspace, saveWorkspace, switchWorkspace, useWorkspaceStore } from "@/modules/workspaceStore";
 import type { Workspace, WorkspaceSession } from "@/modules/workspaceStore";
@@ -16,9 +17,7 @@ const focusRestoredPane = () => {
   const revision = useSessionStore.getState().restoreRevision;
   window.requestAnimationFrame(() => {
     if (useSessionStore.getState().restoreRevision !== revision || usePromptStore.getState().prompt) return;
-    const layout = useBottomPaneStore.getState();
-    const pane = layout.open && layout.active ? "bottom" : "main";
-    document.querySelector<HTMLElement>(`[data-file-pane="${pane}"]`)?.focus({ preventScroll: true });
+    focusActiveFilePane();
   });
 };
 
@@ -180,7 +179,9 @@ export const WorkspacePicker = () => {
           aria-label="Workspaces"
           heading="Workspaces"
           headerAction={(
-            <button type="button" className="workspace-command" onClick={create}><PlusIcon />New workspace</button>
+            <TooltipWrapper text="Start a workspace with a single empty tab">
+              <button type="button" className="workspace-command" onClick={create}><PlusIcon />New workspace</button>
+            </TooltipWrapper>
           )}
           footer={(
             <>
@@ -194,9 +195,11 @@ export const WorkspacePicker = () => {
                     <span aria-live="polite">{saved ? "Saved" : "Save"}</span>
                   </button>
                 ) : null}
-                <button type="button" className="workspace-command" onClick={saveAs}>
-                  {activeWorkspace ? "Save as…" : <><SaveIcon />Save workspace…</>}
-                </button>
+                <TooltipWrapper text="Save the current tabs, panes, and places as a new workspace">
+                  <button type="button" className="workspace-command" onClick={saveAs}>
+                    {activeWorkspace ? "Save as…" : <><SaveIcon />Save workspace…</>}
+                  </button>
+                </TooltipWrapper>
               </div>
             </>
           )}

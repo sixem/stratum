@@ -37,7 +37,7 @@
     height: 30px;
   }
 
-  .search-field:focus-within {
+  .search-field:has(.search-input:focus) {
     @include control.focus-ring(rgba(var(--accent-rgb), 0.5), rgba(var(--accent-rgb), 0.2));
   }
 
@@ -54,7 +54,8 @@
     color: var(--muted);
   }
 
-  .inputbar-indexed-search {
+  .inputbar-indexed-search,
+  .inputbar-filter-clear {
     @include control.icon-button-shell(24px, 5px, transparent, transparent, var(--muted));
     border: 0;
     flex: 0 0 auto;
@@ -62,8 +63,18 @@
     transition: color 0.2s ease;
   }
 
-  .inputbar-indexed-search:is(:hover, :focus-visible) {
+  :is(.inputbar-indexed-search, .inputbar-filter-clear):is(:hover, :focus-visible) {
     color: var(--text);
+  }
+
+  :is(.inputbar-indexed-search, .inputbar-filter-clear):focus-visible {
+    outline: 1px solid rgba(var(--accent-rgb), 0.5);
+    outline-offset: -1px;
+  }
+
+  .inputbar-filter-clear svg {
+    width: 14px;
+    height: 14px;
   }
 
   .inputbar-indexed-icon {

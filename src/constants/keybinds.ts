@@ -19,7 +19,10 @@ export type KeybindAction =
   | "prevTab"
   | "nextTab"
   | "increaseThumbnailSize"
-  | "decreaseThumbnailSize";
+  | "decreaseThumbnailSize"
+  | "zoomMapIn"
+  | "zoomMapOut"
+  | "fitMap";
 
 export type KeybindMap = Record<KeybindAction, string>;
 
@@ -112,6 +115,27 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     default: "Control+WheelDown",
     keywords: "resize zoom scroll wheel grid size",
     wheel: true,
+  },
+  {
+    id: "zoomMapIn",
+    label: "Zoom in",
+    description: "Zoom in on the folder map.",
+    default: "Control+=",
+    keywords: "map graph scale",
+  },
+  {
+    id: "zoomMapOut",
+    label: "Zoom out",
+    description: "Zoom out of the folder map.",
+    default: "Control+-",
+    keywords: "map graph scale",
+  },
+  {
+    id: "fitMap",
+    label: "Fit map",
+    description: "Fit the whole folder map in view.",
+    default: "Control+0",
+    keywords: "map graph zoom reset",
   },
   {
     id: "quickMove",

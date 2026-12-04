@@ -12,7 +12,9 @@ use crate::domain::indexed_search::IndexedEntryKind;
 use windows_sys::Win32::System::Ioctl::USN_REASON_SECURITY_CHANGE;
 
 use super::{
-    catalog::{CatalogChild, CatalogEntryRecord, IndexedCatalogStore, IndexedCatalogWriter},
+    catalog::{
+        CatalogChange, CatalogChild, CatalogEntryRecord, IndexedCatalogStore, IndexedCatalogWriter,
+    },
     scan::{excluded_path, SCAN_CANCELLED_MESSAGE},
     volume_tracking::VolumeMount,
     windows_user_journal::{open_directory_resolver, ResolvedDirectory, UserJournalBatch},
@@ -28,7 +30,7 @@ pub(super) enum UserReconcileOutcome {
     Unchanged,
     Committed {
         changed_paths: bool,
-        entry_count: Option<usize>,
+        change: CatalogChange,
     },
 }
 
@@ -190,11 +192,6 @@ fn reconcile(
         covered.insert(path);
     }
 
-    let entry_count = if !covered.is_empty() {
-        writer.adjust_saved_entry_count(&mount.drive_path, removed)?
-    } else {
-        None
-    };
     let mut changed_paths = !covered.is_empty();
     for (path, size_bytes) in plan.sizes {
         check_cancelled(should_cancel)?;
@@ -205,10 +202,10 @@ fn reconcile(
     }
     mount.verify()?;
     check_cancelled(should_cancel)?;
-    writer.finish()?;
+    let change = writer.finish_incremental(&mount.drive_path, &mount.identity, removed)?;
     Ok(UserReconcileOutcome::Committed {
         changed_paths,
-        entry_count,
+        change,
     })
 }
 

@@ -135,7 +135,7 @@ export const useBatchRenamePresetStore = createWithEqualityFn<BatchRenamePresetS
     const next = existingId === undefined
       ? [...presets, preset]
       : presets.map((previous) => previous.id === existingId ? preset : previous);
-    if (!writeStoredPresets(next)) return { error: "Could not save the rename preset." };
+    if (!writeStoredPresets(next)) return { error: "Couldn't save the rename preset." };
     set({ presets: next });
     return { preset };
   },
@@ -143,7 +143,7 @@ export const useBatchRenamePresetStore = createWithEqualityFn<BatchRenamePresetS
     const presets = get().presets;
     const next = presets.filter((preset) => preset.id !== id);
     if (next.length === presets.length) return { error: "This preset no longer exists." };
-    if (!writeStoredPresets(next)) return { error: "Could not remove the rename preset." };
+    if (!writeStoredPresets(next)) return { error: "Couldn't remove the rename preset." };
     set({ presets: next });
     return { ok: true };
   },

@@ -1,6 +1,9 @@
 // Hard-delete helpers for permanently removing filesystem entries.
 use super::transfer::delete_discovery::DeleteDiscoveryPlan;
-use super::{DeleteReport, TransferControlCallback, TransferProgressCallback};
+use super::{DeleteIdentities, DeleteReport, TransferControlCallback, TransferProgressCallback};
+
+#[cfg(windows)]
+mod verified;
 
 #[cfg(target_os = "windows")]
 use super::transfer::native_delete_windows::{shell_delete_entries, ShellDeleteMode};
@@ -12,11 +15,15 @@ use std::path::PathBuf;
 pub(crate) fn delete_entries(
     paths: Vec<String>,
     discovery: Option<&DeleteDiscoveryPlan>,
+    expected_identities: Option<&DeleteIdentities>,
     mut on_progress: Option<&mut TransferProgressCallback>,
     mut on_control: Option<&mut TransferControlCallback>,
 ) -> Result<DeleteReport, String> {
     #[cfg(target_os = "windows")]
     {
+        if let Some(expected) = expected_identities {
+            return verified::delete(&paths, expected, discovery, on_progress, on_control);
+        }
         let skipped = skipped_delete_paths(&paths);
         let report = shell_delete_entries(
             discovery,
@@ -26,6 +33,7 @@ pub(crate) fn delete_entries(
             &mut on_control,
         )?;
         return Ok(DeleteReport {
+            removed_roots: report.removed_roots,
             deleted: report.completed_paths.len(),
             skipped,
             cancelled: report.cancelled,
@@ -35,6 +43,9 @@ pub(crate) fn delete_entries(
 
     #[cfg(not(target_os = "windows"))]
     {
+        if expected_identities.is_some() {
+            return Err("Verified Recycle Bin fallback is only supported on Windows.".into());
+        }
         legacy_delete_entries(paths, on_progress, on_control)
     }
 }
@@ -50,6 +61,7 @@ fn legacy_delete_entries(
     mut on_control: Option<&mut TransferControlCallback>,
 ) -> Result<DeleteReport, String> {
     let mut report = DeleteReport {
+        removed_roots: Vec::new(),
         deleted: 0,
         skipped: 0,
         cancelled: false,
@@ -76,13 +88,7 @@ fn legacy_delete_entries(
             continue;
         }
 
-        emit_delete_progress(
-            &mut on_progress,
-            processed,
-            total,
-            Some(path.clone()),
-            None,
-        );
+        emit_delete_progress(&mut on_progress, processed, total, Some(path.clone()), None);
 
         let target = PathBuf::from(&path);
         let metadata = match fs::metadata(&target) {
@@ -112,7 +118,18 @@ fn legacy_delete_entries(
         let result = hard_delete();
         let source_removed = result.is_ok();
         match result {
-            Ok(_) => report.deleted += 1,
+            Ok(_) => {
+                report.deleted += 1;
+                report.removed_roots.push(super::RemovedRoot {
+                    path: path.clone(),
+                    kind: if metadata.is_dir() {
+                        super::transfer::EntryKind::Directory
+                    } else {
+                        super::transfer::EntryKind::File
+                    },
+                    recycled: false,
+                });
+            }
             Err(err) => report.failures.push(format!("{path}: {err}")),
         }
         emit_delete_progress(

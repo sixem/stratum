@@ -16,7 +16,9 @@ import { MEDIA_SETTINGS_ITEMS, SettingsMediaSection } from "./SettingsMediaSecti
 import { MENUS_SETTINGS_ITEMS, SettingsMenusSection } from "./SettingsMenusSection";
 import { MENU_VISIBILITY_SETTINGS_ITEMS } from "./SettingsMenuVisibility";
 import { THUMBS_SETTINGS_ITEMS, SettingsThumbsSection } from "./SettingsThumbsSection";
+import { REMOTE_SETTINGS_ITEMS, SettingsRemotesSection } from "./SettingsRemotesSection";
 import { UPDATE_SETTINGS_ITEMS, SettingsUpdatesSection } from "./SettingsUpdatesSection";
+import { WEBHOOK_ITEM, SettingsWebhooksSection } from "./SettingsWebhooksSection";
 
 export type SettingsSectionId =
   | "settings-general"
@@ -28,8 +30,9 @@ export type SettingsSectionId =
   | "settings-thumbnails"
   | "settings-media"
   | "settings-keybinds"
-  | "settings-cache"
   | "settings-backup"
+  | "settings-remotes"
+  | "settings-webhooks"
   | "settings-updates";
 
 export type SettingsSectionRenderContext = {
@@ -117,21 +120,31 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
   {
     id: "settings-thumbnails",
     label: "Thumbnails",
-    items: Object.values(THUMBS_SETTINGS_ITEMS),
-    render: () => <SettingsThumbsSection sectionId="settings-thumbnails" />,
+    items: [...Object.values(THUMBS_SETTINGS_ITEMS), ...Object.values(CACHE_SETTINGS_ITEMS)],
+    render: ({ open, onOpenCacheLocation, onClearCache }) => (
+      <>
+        <SettingsThumbsSection sectionId="settings-thumbnails" />
+        <SettingsCacheSection
+          sectionId="settings-cache"
+          open={open}
+          onOpenCacheLocation={onOpenCacheLocation}
+          onClearCache={onClearCache}
+        />
+      </>
+    ),
   },
   {
-    id: "settings-cache",
-    label: "Thumbnail cache",
-    items: Object.values(CACHE_SETTINGS_ITEMS),
-    render: ({ open, onOpenCacheLocation, onClearCache }) => (
-      <SettingsCacheSection
-        sectionId="settings-cache"
-        open={open}
-        onOpenCacheLocation={onOpenCacheLocation}
-        onClearCache={onClearCache}
-      />
-    ),
+    id: "settings-remotes",
+    label: "Remote folders",
+    keywords: "ssh sftp hosts servers",
+    items: Object.values(REMOTE_SETTINGS_ITEMS),
+    render: () => <SettingsRemotesSection />,
+  },
+  {
+    id: "settings-webhooks",
+    label: "Webhooks",
+    items: [WEBHOOK_ITEM],
+    render: ({ open }) => open ? <SettingsWebhooksSection /> : null,
   },
   {
     id: "settings-updates",

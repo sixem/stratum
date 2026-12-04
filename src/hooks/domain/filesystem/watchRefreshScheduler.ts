@@ -48,7 +48,7 @@ export const evaluateActiveRefresh = (
 ): EvaluateRefreshResult => {
   if (!context.enabled) return { kind: "noop" };
   const tabId = context.activeTabId;
-  const viewPath = context.activeTabPath.trim();
+  const viewPath = context.activeTabPath;
   if (!tabId || !viewPath) return { kind: "noop" };
   if (context.loading) {
     state.refreshQueued = true;
@@ -92,6 +92,14 @@ export const evaluateActiveRefresh = (
     suppressPresence,
   };
 };
+
+// A full refresh may take at most about a third of the time while a folder
+// keeps changing, so a slow listing is not repeated back to back during a copy.
+export const WATCH_REFRESH_MIN_COOLDOWN_MS = 900;
+export const WATCH_REFRESH_MAX_COOLDOWN_MS = 5000;
+
+export const refreshCooldownFor = (lastListingMs: number) =>
+  Math.min(WATCH_REFRESH_MAX_COOLDOWN_MS, Math.max(WATCH_REFRESH_MIN_COOLDOWN_MS, Math.round(lastListingMs * 3)));
 
 export const finishRefreshRun = (state: WatchRefreshSchedulerState) => {
   state.refreshInFlight = false;

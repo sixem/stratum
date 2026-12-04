@@ -24,9 +24,9 @@ type PreviewStageProps = {
   isLoading: boolean;
   dragging: boolean;
   transforming: boolean;
-  videoPoster?: string;
   mediaStyle: CSSProperties;
   mediaVolume: number;
+  mediaMuted: boolean;
   offset: { x: number; y: number };
   stageRef: RefObject<HTMLDivElement | null>;
   mediaRef: RefObject<HTMLMediaElement | null>;
@@ -36,7 +36,9 @@ type PreviewStageProps = {
   onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onImageLoad: (event: ReactSyntheticEvent<HTMLImageElement>) => void;
+  imageCrossOrigin?: boolean;
   onPlaybackMetadata: (event: ReactSyntheticEvent<HTMLMediaElement>) => void;
+  onPlaybackData: (event: ReactSyntheticEvent<HTMLMediaElement>) => void;
   onPlaybackPlay: () => void;
   onPlaybackPause: () => void;
   onMediaError: () => void;
@@ -54,9 +56,9 @@ export const PreviewStage = ({
   isLoading,
   dragging,
   transforming,
-  videoPoster,
   mediaStyle,
   mediaVolume,
+  mediaMuted,
   offset,
   stageRef,
   mediaRef,
@@ -66,7 +68,9 @@ export const PreviewStage = ({
   onPointerUp,
   onPointerCancel,
   onImageLoad,
+  imageCrossOrigin,
   onPlaybackMetadata,
+  onPlaybackData,
   onPlaybackPlay,
   onPlaybackPause,
   onMediaError,
@@ -104,11 +108,12 @@ export const PreviewStage = ({
             analyseAudio={analyseAudio}
             ready={isReady}
             mediaAutoplay={mediaAutoplay}
-            videoPoster={videoPoster}
             mediaStyle={mediaStyle}
             mediaVolume={mediaVolume}
+            mediaMuted={mediaMuted}
             mediaRef={mediaRef}
             onMetadata={onPlaybackMetadata}
+            onData={onPlaybackData}
             onPlay={onPlaybackPlay}
             onPause={onPlaybackPause}
             onError={onMediaError}
@@ -117,6 +122,7 @@ export const PreviewStage = ({
           <img
             key={src}
             className="quick-preview-media is-image"
+            crossOrigin={imageCrossOrigin ? "anonymous" : undefined}
             src={src}
             alt={label}
             draggable={false}

@@ -11,7 +11,7 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 export const formatBytes = (value: number | null) => {
-  if (value === null) return "...";
+  if (value === null) return "…";
   if (value <= 0) return "0 B";
   let size = value;
   let unitIndex = 0;

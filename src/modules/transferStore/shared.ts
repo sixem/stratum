@@ -10,16 +10,18 @@ import type {
 } from "../transferStore.types";
 
 export type StartLocalTransferInput = {
+  cancelPreflight?: () => void;
   id: string;
   label: string;
   total: number;
+  kind?: TransferJob["kind"];
   items?: string[];
 };
 
 const TRANSFER_THROUGHPUT_WINDOW_MS = 4_000;
 
 export const normalizeItems = (items?: string[]) => {
-  return items?.map((value) => value.trim()).filter(Boolean);
+  return items?.filter(Boolean);
 };
 
 export const getDefaultJobLabel = (kind: TransferJob["kind"]) => {

@@ -1,9 +1,13 @@
 // Presents the app identity, project links, and build details.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { getLogFolder, openPath } from "@/api";
 import { APP_ISSUES_URL, APP_REPO_URL } from "@/constants";
 import { isEditableElement } from "@/lib";
 import { useModalFocusTrap } from "@/hooks";
 import { NavArrowIcon, OpenExternalIcon } from "@/components/icons";
+import { ContextOpenFolderIcon } from "@/components/icons/contextMenuIcons";
+import { toMessage } from "@/lib/fsUtils";
+import { usePromptStore } from "@/modules/promptStore";
 import stratumLogo from "@/assets/stratum-logo.webp";
 import { DialogCloseButton } from "./DialogCloseButton";
 import { ExternalLink } from "./ExternalLink";
@@ -25,6 +29,16 @@ const buildModeLabel = (mode: string) => {
   if (!normalized) return "Unknown";
   if (normalized === "production") return "Release";
   return normalized.replace(/^\w/, (char) => char.toUpperCase());
+};
+
+// The error log lives in the app data folder. Opening it helps with bug reports.
+const openLogFolder = () => {
+  void getLogFolder().then(openPath).catch((error) => usePromptStore.getState().showPrompt({
+    title: "Couldn't open the log folder",
+    content: toMessage(error, "The folder isn't available."),
+    confirmLabel: "OK",
+    cancelLabel: null,
+  }));
 };
 
 function AboutDialog({
@@ -107,7 +121,7 @@ function AboutDialog({
         ) : (
           <>
             <DialogCloseButton ref={closeButtonRef} className="about-close" label="Close About" onClose={onClose} />
-            <header className="about-header">
+            <header className="about-header window-drag-region" data-tauri-drag-region="deep">
               <img className="about-logo" src={stratumLogo} alt="" width={64} height={64} />
               <h2 className="about-title" id={titleId}>{appName}</h2>
               <p className="about-version">Version <span className="tnum">{version}</span></p>
@@ -123,6 +137,9 @@ function AboutDialog({
               </ExternalLink>
               <button type="button" ref={noticesButtonRef} onClick={() => setShowNotices(true)}>
                 Third-party notices <NavArrowIcon />
+              </button>
+              <button type="button" onClick={openLogFolder}>
+                Open log folder <ContextOpenFolderIcon />
               </button>
             </nav>
 

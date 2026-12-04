@@ -247,7 +247,7 @@ impl IndexedSearchHandle {
             // The pseudo-handle refers to this thread and does not need closing.
             SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)
         } {
-            eprintln!("[indexed-search] could not enter background processing mode: {error}");
+            crate::app_log!("[indexed-search] could not enter background processing mode: {error}");
         }
         if !self.initialize_catalog() {
             let mut queue = self
@@ -415,7 +415,7 @@ impl IndexedSearchHandle {
             Ok(Some(count)) => count,
             Ok(None) => return,
             Err(error) => {
-                eprintln!("[indexed-search] {error}");
+                crate::app_log!("[indexed-search] {error}");
                 return;
             }
         };
@@ -482,7 +482,7 @@ impl IndexedSearchHandle {
                     .expect("indexed search work queue");
                 if !self.should_cancel_work(generation) {
                     let message = format!("Indexed-search migration failed: {error}");
-                    eprintln!("{message}");
+                    crate::app_log!("{message}");
                     self.set_service_state(IndexedSearchServiceState::Error, Some(message));
                 }
             }
@@ -516,7 +516,7 @@ impl IndexedSearchHandle {
                 (step.changed, step.reschedule)
             }
             Err(error) => {
-                eprintln!("[indexed-search] {error}");
+                crate::app_log!("[indexed-search] {error}");
                 (false, false)
             }
         }
@@ -648,8 +648,10 @@ impl IndexedSearchHandle {
             }) {
                 Ok(super::reconcile::ReconcileOutcome::Committed {
                     changed_paths: true,
+                    change,
                     ..
                 }) => {
+                    self.apply_catalog_change(change);
                     self.bump_catalog_revision();
                     self.touch_drive_status(&drive);
                 }
@@ -730,9 +732,15 @@ impl IndexedSearchHandle {
                     super::watched_paths::refresh(catalog, &mount, path, &cancelled)
                 };
                 match result {
-                    Ok(committed) => changed |= committed,
+                    Ok(Some(change)) => {
+                        self.apply_catalog_change(change);
+                        changed = true;
+                    }
+                    Ok(None) => {}
                     Err(error) => {
-                        eprintln!("[indexed-search] Folder notification update failed: {error}")
+                        crate::app_log!(
+                            "[indexed-search] Folder notification update failed: {error}"
+                        )
                     }
                 }
                 if self.should_cancel_work(generation) {
@@ -767,6 +775,24 @@ impl IndexedSearchHandle {
         }
     }
 
+    pub(super) fn apply_catalog_change(&self, change: super::catalog::CatalogChange) {
+        let Some(count) = change.entry_count else {
+            return;
+        };
+        let mut state = self.inner.state.lock().expect("indexed search state lock");
+        let key = state::normalize_drive_key(&change.drive);
+        if let Some(snapshot) = state
+            .volumes
+            .snapshots
+            .get_mut(&key)
+            .filter(|s| s.volume_id.as_deref() == Some(change.volume_id.as_str()))
+        {
+            snapshot.entry_count = Some(count);
+            let source = snapshot.last_scan_source.clone();
+            state.set_drive_summary(&change.drive, Some(count as u64), source);
+        }
+    }
+
     fn run_visited_folder(&self, folder: &str, generation: u64) {
         #[cfg(not(windows))]
         let _ = (folder, generation);
@@ -787,19 +813,14 @@ impl IndexedSearchHandle {
             match super::watched_paths::refresh_visited_folder(catalog, &mount, folder, &|| {
                 self.should_cancel_work(generation)
             }) {
-                Ok((true, entry_count)) => {
+                Ok(Some(change)) => {
+                    self.apply_catalog_change(change);
                     self.bump_catalog_revision();
-                    if let Some(count) = entry_count {
-                        let mut state = self.inner.state.lock().expect("indexed search state lock");
-                        if let Some(snapshot) = state.volumes.snapshots.get_mut(&mount.key()) {
-                            snapshot.entry_count = Some(count);
-                            let source = snapshot.last_scan_source.clone();
-                            state.set_drive_summary(drive, Some(count as u64), source);
-                        }
-                    }
                 }
-                Ok((false, _)) => {}
-                Err(error) => eprintln!("[indexed-search] Visited folder update failed: {error}"),
+                Ok(None) => {}
+                Err(error) => {
+                    crate::app_log!("[indexed-search] Visited folder update failed: {error}")
+                }
             }
             if self.should_cancel_work(generation) && !self.is_shutting_down() {
                 let mut queue = self

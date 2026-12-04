@@ -1,4 +1,5 @@
 // Export a whole profile by default, with named workspaces available as a smaller backup.
+import { SettingsPills } from "./SettingsPills";
 import { useState } from "react";
 import { openStratumBackup, saveStratumBackup } from "@/api/backup";
 import { PressButton } from "@/components/primitives/PressButton";
@@ -28,6 +29,7 @@ export const BACKUP_SETTINGS_ITEMS = {
 export const SettingsBackupSection = ({ sectionId }: { sectionId: string }) => {
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const [scope, setScope] = useState<StratumBackup["scope"]>("full");
+  const [includeRemoteHosts, setIncludeRemoteHosts] = useState(true);
   const [selection, setSelection] = useState(() => new Set(workspaces.map(({ id }) => id)));
   const [review, setReview] = useState<{ backup: StratumBackup; key: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +40,7 @@ export const SettingsBackupSection = ({ sectionId }: { sectionId: string }) => {
     setBusy(true);
     setFeedback(null);
     try {
-      const backup = captureStratumBackup(scope, selection);
+      const backup = captureStratumBackup(scope, selection, includeRemoteHosts);
       if (await saveStratumBackup(backup)) {
         setFeedback({ kind: "success", text: "Backup exported." });
       }
@@ -70,7 +72,7 @@ export const SettingsBackupSection = ({ sectionId }: { sectionId: string }) => {
       <div className="settings-section-title">Backup &amp; restore</div>
       <SettingsItem item={BACKUP_SETTINGS_ITEMS.export} className="is-stacked">
         <div className="settings-backup-export">
-          <div className="settings-pills" role="group" aria-label="Export scope">
+          <SettingsPills aria-label="Export scope">
             <PressButton
               type="button"
               className={`settings-pill${scope === "full" ? " is-active" : ""}`}
@@ -85,7 +87,7 @@ export const SettingsBackupSection = ({ sectionId }: { sectionId: string }) => {
               disabled={busy}
               onClick={() => setScope("workspaces")}
             >Workspaces only</PressButton>
-          </div>
+          </SettingsPills>
           {scope === "workspaces" ? workspaces.length ? (
             <ul className="settings-backup-list" aria-label="Workspaces to export">
               {workspaces.map(({ id, name }) => (
@@ -109,6 +111,15 @@ export const SettingsBackupSection = ({ sectionId }: { sectionId: string }) => {
               ))}
             </ul>
           ) : <p className="settings-desc">Save a named workspace first to export it on its own.</p> : null}
+          <div className="settings-backup-host-option">
+            <SettingsCheckbox checked={includeRemoteHosts} disabled={busy} onChange={event => setIncludeRemoteHosts(event.currentTarget.checked)}>
+              Include remote host details
+            </SettingsCheckbox>
+            <p className="settings-desc">Saves SSH destinations, display names and starting folders in the backup file. Passwords, private keys and SSH configuration are not included.
+              {scope === "workspaces" ? " Only hosts used by the selected workspaces are included." : " All saved hosts are included."}
+            </p>
+          </div>
+          <p className="settings-desc">All exports exclude webhook destinations, credentials, and queued deliveries.</p>
           <div className="settings-actions">
             <PressButton type="button" className="btn" disabled={busy || (scope === "workspaces" && !selectedWorkspaces.length)} onClick={exportBackup}>
               Export…

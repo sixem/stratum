@@ -67,8 +67,8 @@ fn cancelled_paste_reconciles_only_committed_files_and_yields_undo_paths() {
     let _fixture = TempFolder(root.clone());
     let target = root.join("target");
     fs::create_dir(&target).unwrap();
-    let first = root.join("一.txt");
-    let second = root.join("two.txt");
+    let first = root.join("一.txt\u{a0}");
+    let second = root.join("一.txt");
     fs::write(&first, b"first").unwrap();
     fs::write(&second, b"second").unwrap();
     let both = vec![

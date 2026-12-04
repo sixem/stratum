@@ -46,6 +46,7 @@ export const SettingsOverlay = ({
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const contentFrameRef = useRef<HTMLDivElement | null>(null);
   const categoryRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const activeSection =
     useMemo(
@@ -65,6 +66,26 @@ export const SettingsOverlay = ({
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [activeSectionId, searchQuery]);
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const frame = contentFrameRef.current;
+    if (!open || !content || !frame) return;
+    const update = () => {
+      const remaining = content.scrollHeight - content.clientHeight - content.scrollTop;
+      frame.toggleAttribute("data-scroll-top", content.scrollTop > 1);
+      frame.toggleAttribute("data-scroll-bottom", remaining > 1);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(content);
+    if (content.firstElementChild) observer.observe(content.firstElementChild);
+    content.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      content.removeEventListener("scroll", update);
+    };
+  }, [open, activeSectionId, searchQuery]);
 
   const { groups, currentGroupId, jumpToGroup } = useSettingsGroupNavigation(
     contentRef, open && !searching ? activeSection.id : null,
@@ -250,28 +271,30 @@ export const SettingsOverlay = ({
                 </button>
               ) : null}
             </div>
-            <div className="settings-content" ref={contentRef}>
-              {searchResults ? (
-                <div className="settings-search-results">
-                  {searchResults.length === 0 ? (
-                    <p className="settings-search-empty" role="status">No settings match your search.</p>
-                  ) : searchResults.map(({ section, matches }) => (
-                    <SettingsSearchMatches.Provider key={section.id} value={matches}>
-                      {section.render(renderContext)}
-                    </SettingsSearchMatches.Provider>
-                  ))}
-                </div>
-              ) : (
-                <div
-                  key={activeSection.id}
-                  id={`${activeSection.id}-panel`}
-                  role="region"
-                  aria-labelledby={`${activeSection.id}-category`}
-                  className="settings-category-panel"
-                >
-                  {activeSection.render(renderContext)}
-                </div>
-              )}
+            <div className="settings-content-frame" ref={contentFrameRef}>
+              <div className="settings-content" ref={contentRef}>
+                {searchResults ? (
+                  <div className="settings-search-results">
+                    {searchResults.length === 0 ? (
+                      <p className="settings-search-empty" role="status">No settings match your search.</p>
+                    ) : searchResults.map(({ section, matches }) => (
+                      <SettingsSearchMatches.Provider key={section.id} value={matches}>
+                        {section.render(renderContext)}
+                      </SettingsSearchMatches.Provider>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    key={activeSection.id}
+                    id={`${activeSection.id}-panel`}
+                    role="region"
+                    aria-labelledby={`${activeSection.id}-category`}
+                    className="settings-category-panel"
+                  >
+                    {activeSection.render(renderContext)}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

@@ -15,6 +15,8 @@ type UseAppFileViewPropsOptions = {
     | "loading"
     | "showLander"
     | "searchQuery"
+    | "unsupportedNameCount"
+    | "confirmedQueryKey"
     | "viewKey"
     | "scrollRestoreKey"
     | "scrollRestoreTop"
@@ -40,6 +42,7 @@ type UseAppFileViewPropsOptions = {
     | "onOpenPlace"
     | "onOpenPlaceNewTab"
     | "onGoUp"
+    | "onClearSearch"
     | "onOpenDir"
     | "onOpenDirNewTab"
     | "onOpenEntry"
@@ -63,6 +66,7 @@ type UseAppFileViewPropsOptions = {
     | "thumbnailsEnabled"
     | "thumbnails"
     | "onRequestThumbs"
+    | "setVisibleThumbnails"
     | "thumbnailFit"
     | "thumbnailAppIcons"
     | "thumbnailFolders"
@@ -86,6 +90,7 @@ type UseAppFileViewPropsOptions = {
   contextMenu: Pick<
     FileViewProps,
     "onContextMenu" | "onContextMenuDown" | "onEntryContextMenu" | "onEntryContextMenuDown"
+    | "folderMapCommands"
   >;
   dragDrop: Pick<
     FileViewProps,

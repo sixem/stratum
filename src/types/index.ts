@@ -1,4 +1,5 @@
 // Barrel exports for shared type definitions.
+export type { EntryDragHandler, EntryDragStart } from "./entryDrag";
 export type {
   IndexedDriveState,
   IndexedDriveStatus,
@@ -12,11 +13,13 @@ export type {
 } from "./indexedSearch";
 export type {
   CopyConflict,
+  CopyConflictChoice,
   CopyConflictKind,
   CopyOptions,
   CopyPlan,
   CopyReport,
   DeleteReport,
+  DirChildrenResult,
   MovedTransferEntry,
   DriveInfo,
   EntryMeta,
@@ -45,10 +48,12 @@ export type {
   DirChangedEvent,
   DirRenameEvent,
 } from "./fs";
+export type { EntryMetaSource, LookupSource, ThumbnailSource } from "./lookupSource";
 export type {
   ContextMenuItem,
   ContextMenuIcon,
   EntryContextTarget,
+  FolderMapCommands,
   PlaceContextSource,
   PlaceContextTarget,
 } from "./contextMenu";
@@ -83,8 +88,8 @@ export type { SortDir, SortKey, SortState } from "./sort";
 export type { Tab } from "./tabs";
 export type {
   RequestScopedThumbnails,
+  SetVisibleThumbnails,
   ThumbnailEvent,
-  ThumbnailFormat,
   ThumbnailHit,
   ThumbnailLookup,
   ThumbnailRequest,

@@ -2,19 +2,24 @@
 import { useCallback, useRef } from "react";
 import type { RefObject } from "react";
 import { copyEntries, createTrackedFolder, finishFileCut, planCopyEntries, removeCreatedFolderIfEmpty } from "@/api";
-import { folderPathKey, formatFailures, getParentPath, normalizeDropPath, toMessage } from "@/lib";
+import { folderPathKey, getParentPath, getPathName, normalizeDropPath, toMessage } from "@/lib";
 import { refreshFileClipboard, usePromptStore, useTransferStore } from "@/modules";
 import { captureMoveHistoryWorkspace } from "@/modules/recentMoveStore";
 import type { UndoMoveEntry } from "./fileManagerUndo";
 import type { CreatedFolder } from "@/types/fs";
 import type { BeginFileActivity } from "./useFileActivity";
 import { planDropTransfer, resolveDropTransferConflicts } from "./dropTransferPlanning";
-import { runDropTransfer } from "./runDropTransfer";
+import { runDropTransfer, showTransferResult } from "./runDropTransfer";
 import { resolveCopyConflicts } from "@/hooks/domain/filesystem/copyConflictResolution";
+import { activeCuts, readRemoteClipboard } from "@/modules/clipboardStore";
+import { pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
 import {
   getTransferErrorMessage,
   isTransferCancelledError,
 } from "@/hooks/domain/filesystem/transferJobErrors";
+
+const joinChild = (folder: string, name: string) =>
+  /[\\/]$/.test(folder) ? folder + name : `${folder}\\${name}`;
 
 type UseFileManagerCopyOptions = {
   beginFileActivity: BeginFileActivity;
@@ -37,9 +42,7 @@ export const useFileManagerCopy = ({
 }: UseFileManagerCopyOptions) => {
   // Keep Undo guarded while copy or move requests are preparing or running.
   const activeCopyRequestCountRef = useRef(0);
-  const activeCuts = useRef(new Set<number>());
   const registerTransferJob = useTransferStore((state) => state.registerFileJob);
-  const recordTransferJobOutcome = useTransferStore((state) => state.recordJobOutcome);
   const trackRequest = useCallback(() => {
     activeCopyRequestCountRef.current++;
     copyInFlightRef.current = true;
@@ -51,10 +54,9 @@ export const useFileManagerCopy = ({
 
   // Shared copy pipeline for duplicate, paste and pane transfers.
   const runCopyOperation = useCallback(
-    async (paths: string[], destination: string, operationLabel: string) => {
-      const target = destination.trim();
+    async (paths: string[], target: string, operationLabel: string) => {
       if (!target) return null;
-      const unique = Array.from(new Set(paths.map((path) => path.trim()).filter(Boolean)));
+      const unique = [...new Set(paths.filter(Boolean))];
       if (unique.length === 0) return null;
       log?.("%s entries: %d items -> %s", operationLabel, unique.length, target);
       const finishRequest = trackRequest();
@@ -63,11 +65,11 @@ export const useFileManagerCopy = ({
       const finishPreparing = beginFileActivity(`Preparing ${operationLabel.toLowerCase()} in ${target}`);
       try {
         const plan = await planCopyEntries(unique, target);
-        const conflictResolution = await resolveCopyConflicts(
+        const decisions = await resolveCopyConflicts(
           plan.conflicts,
           promptStore,
         );
-        if (conflictResolution.cancelled) {
+        if (!decisions) {
           return null;
         }
         finishPreparing();
@@ -79,45 +81,32 @@ export const useFileManagerCopy = ({
         const report = await copyEntries(
           unique,
           target,
-          {
-            overwritePaths: conflictResolution.overwritePaths,
-            skipPaths: conflictResolution.skipPaths,
-          },
+          { decisions, work: plan.work },
           job.id,
         );
-        if (report.failures.length > 0) {
-          promptStore.showPrompt({
-            title: `${operationLabel} completed with issues`,
-            content: formatFailures(report.failures),
-            confirmLabel: "OK",
-            cancelLabel: null,
-          });
-        }
-        if (report.copied > 0 && currentPathRef.current.trim() === target) {
+        showTransferResult(promptStore, operationLabel, report);
+        // Copies keep their names, so skipped conflicts are the only items that did not land.
+        const skipped = new Set(decisions.filter((choice) => choice.action === "skip").map((choice) => choice.sourcePath));
+        const destinations = report.published
+          ? unique.filter((path) => !skipped.has(path)).map((path) => joinChild(target, getPathName(path)))
+          : [];
+        if (report.published && currentPathRef.current === target) {
           await refreshAfterChange();
         }
-        if (report.copied > 0) {
+        if (report.published) {
           onDirectoryChildrenChanged?.([target]);
         }
-        recordTransferJobOutcome(job.id, {
-          copied: report.copied,
-          skipped: report.skipped,
-          failures: report.failures.length,
-        });
-        return report;
+        return { ...report, destinations };
       } catch (error) {
         if (isTransferCancelledError(error)) {
-          if (currentPathRef.current.trim() === target) {
+          if (currentPathRef.current === target) {
             await refreshAfterChange();
           }
           return null;
         }
-        if (job) {
-          recordTransferJobOutcome(job.id, { failures: 1 });
-        }
         const message = getTransferErrorMessage(
           error,
-          `Failed to ${operationLabel.toLowerCase()} selected items.`,
+          `Couldn't ${operationLabel.toLowerCase()} the selected items.`,
         );
         promptStore.showPrompt({
           title: `${operationLabel} failed`,
@@ -137,7 +126,6 @@ export const useFileManagerCopy = ({
       currentPathRef,
       log,
       onDirectoryChildrenChanged,
-      recordTransferJobOutcome,
       registerTransferJob,
       refreshAfterChange,
       trackRequest,
@@ -167,11 +155,7 @@ export const useFileManagerCopy = ({
     const plan = planDropTransfer(paths, destination, "move");
     if (!plan) return;
     const prompts = usePromptStore.getState();
-    // A new selection folder has no approved replacements, even if another
-    // process writes into it before the queued move runs.
-    const resolved = createdFolder
-      ? { ...plan, overwritePaths: [], skippedByPrompt: 0 }
-      : await resolveDropTransferConflicts(plan, prompts);
+    const resolved = await resolveDropTransferConflicts(plan, prompts, Boolean(createdFolder));
     if (!resolved) return;
     finishPreparing();
     return runDropTransfer({
@@ -182,13 +166,9 @@ export const useFileManagerCopy = ({
       currentPathKey: normalizeDropPath(currentPathRef.current),
       onRefresh: refreshAfterChange,
       onRecordMoveUndo: (entries) => onRecordMoveUndo(entries, createdFolder),
-      transferStore: {
-        registerTransferJob,
-        recordTransferJobOutcome,
-        updateTransferLabel: useTransferStore.getState().updateJobLabel,
-      },
+      registerTransferJob,
     });
-  }, [currentPathRef, onRecordMoveUndo, recordTransferJobOutcome, refreshAfterChange, registerTransferJob]);
+  }, [currentPathRef, onRecordMoveUndo, refreshAfterChange, registerTransferJob]);
 
   const moveEntriesInView = useCallback(async (paths: string[], destination: string) => {
     const moveHistoryWorkspace = captureMoveHistoryWorkspace();
@@ -199,7 +179,7 @@ export const useFileManagerCopy = ({
     } catch (error) {
       usePromptStore.getState().showPrompt({
         title: "Move failed",
-        content: getTransferErrorMessage(error, "Failed to move selected items."),
+        content: getTransferErrorMessage(error, "Couldn't move the selected items."),
         confirmLabel: "OK",
         cancelLabel: null,
       });
@@ -214,7 +194,7 @@ export const useFileManagerCopy = ({
   ) => {
     const parentKey = folderPathKey(parent);
     if (!parentKey || !paths.length || paths.some((path) =>
-      path !== path.trim() || folderPathKey(getParentPath(path) ?? "") !== parentKey)) {
+      folderPathKey(getParentPath(path) ?? "") !== parentKey)) {
       throw new Error("Choose items in the same folder with paths that Stratum can move.");
     }
     const finishRequest = trackRequest();
@@ -224,7 +204,7 @@ export const useFileManagerCopy = ({
       const folder = await createTrackedFolder(parent, name);
       onCreated();
       const report = await runMoveOperation(paths, folder.path, workspace, finishPreparing, folder);
-      if (report?.moved || report?.copied) return folder.path;
+      if (report?.published) return folder.path;
       try {
         await removeCreatedFolderIfEmpty(folder);
       } catch (error) {
@@ -246,10 +226,11 @@ export const useFileManagerCopy = ({
     }
   }, [beginFileActivity, currentPathRef, onDirectoryChildrenChanged, refreshAfterChange, runMoveOperation, trackRequest]);
 
+  // Resolves to the pasted items' new paths so the view can select them.
   const pasteEntriesInView = useCallback(
-    async (destination?: string) => {
-      const target = (destination ?? currentPathRef.current).trim();
-      if (!target) return;
+    async (destination?: string): Promise<string[]> => {
+      const target = destination ?? currentPathRef.current;
+      if (!target) return [];
       const prompts = usePromptStore.getState();
       const moveHistoryWorkspace = captureMoveHistoryWorkspace();
       let cutSequence: number | undefined;
@@ -257,12 +238,14 @@ export const useFileManagerCopy = ({
       let moved = false;
       const finishPreparing = beginFileActivity(`Preparing to paste into ${target}`);
       try {
+        const remote = await readRemoteClipboard();
+        if (remote) { await pasteRemoteClipboardToLocal(target, remote); return []; }
         const clipboard = await refreshFileClipboard();
-        if (!clipboard.paths.length) return;
-        if (clipboard.mode === "copy") return copyEntriesToFolder(clipboard.paths, target);
-        if (activeCuts.current.has(clipboard.sequence)) return;
+        if (!clipboard.paths.length) return [];
+        if (clipboard.mode === "copy") return (await copyEntriesToFolder(clipboard.paths, target))?.destinations ?? [];
+        if (activeCuts.has(clipboard.sequence)) return [];
         cutSequence = clipboard.sequence;
-        activeCuts.current.add(cutSequence);
+        activeCuts.add(cutSequence);
         finishRequest = trackRequest();
         const report = await runMoveOperation(clipboard.paths, target, moveHistoryWorkspace, finishPreparing);
         if (report?.movedEntries.length) {
@@ -270,7 +253,7 @@ export const useFileManagerCopy = ({
           await finishFileCut(cutSequence, report.movedEntries.map((entry) => entry.sourcePath));
           await refreshFileClipboard();
         }
-        return report;
+        return report?.movedEntries.map((entry) => entry.destinationPath) ?? [];
       } catch (error) {
         prompts.showPrompt({
           title: moved ? "Couldn't update the cut selection" : "Paste failed",
@@ -278,9 +261,10 @@ export const useFileManagerCopy = ({
           confirmLabel: "OK",
           cancelLabel: null,
         });
+        return [];
       } finally {
         finishPreparing();
-        if (cutSequence !== undefined) activeCuts.current.delete(cutSequence);
+        if (cutSequence !== undefined) activeCuts.delete(cutSequence);
         finishRequest?.();
       }
     },

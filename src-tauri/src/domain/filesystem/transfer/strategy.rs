@@ -1,21 +1,63 @@
 // Root-level transfer strategy classification.
 // This keeps cheap move/copy decisions separate from recursive manifest work so
 // simple same-volume moves do not pay a full tree walk up front.
-use super::common::{
-    check_transfer_control, inspect_path, path_exists, path_is_same_or_within, same_drive,
-    same_path,
-};
+use super::common::{check_transfer_control, inspect_path, path_exists, same_drive};
 use super::manifest::build_transfer_destination;
 use crate::domain::filesystem::{TransferControlCallback, TransferMode, TransferOptions};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub(crate) struct TransferRootStrategy {
+    pub kind: super::common::TransferEntryKind,
     pub source: PathBuf,
     pub destination: PathBuf,
     pub should_move: bool,
     pub overwrite: bool,
+    pub reviewed_version: Option<super::OverwriteVersion>,
     pub use_fast_move: bool,
+}
+
+// A queued plan may already contain two approvals for the original destination.
+// Resolve these before the first root executes, including for direct Work callers.
+pub(super) fn superseded_reviews(
+    paths: &[&str],
+    target: &Path,
+    options: Option<&TransferOptions>,
+) -> Result<HashSet<usize>, String> {
+    let mut skipped = HashSet::new();
+    let Some(reviews) = options
+        .and_then(|o| o.reviewed_overwrites.as_ref())
+        .filter(|r| r.len() > 1)
+    else {
+        return Ok(skipped);
+    };
+    let approved: Vec<_> = paths
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| {
+            let source = Path::new(path);
+            let name = source.file_name()?.to_str()?;
+            let review = reviews.get(source)?;
+            (review.destination_path.parent() == Some(target)
+                && review.destination_path.file_name() == source.file_name())
+            .then_some((index, name))
+        })
+        .collect();
+    let names = approved
+        .iter()
+        .map(|(_, name)| (*name).to_owned())
+        .collect();
+    let aliases = super::drop_names::equivalent(target, names)
+        .map_err(|err| format!("Could not compare names in {}: {err}", target.display()))?;
+    let mut last = HashMap::new();
+    for (index, name) in approved {
+        let key = aliases.get(name).map_or(name, String::as_str);
+        if let Some(earlier) = last.insert(key, index) {
+            skipped.insert(earlier);
+        }
+    }
+    Ok(skipped)
 }
 
 pub(crate) fn classify_transfer_root(
@@ -26,26 +68,17 @@ pub(crate) fn classify_transfer_root(
 ) -> Result<Option<TransferRootStrategy>, String> {
     check_transfer_control(on_control)?;
 
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
+    if raw_path.trim().is_empty() {
         return Ok(None);
     }
 
-    let source = PathBuf::from(trimmed);
+    let source = PathBuf::from(raw_path);
     let destination = match build_transfer_destination(&source, target_path) {
         Some(destination) => destination,
         None => return Ok(None),
     };
     let inspection = inspect_path(&source)?;
-    if same_path(&source, &destination) {
-        return Err("source and destination are the same".to_string());
-    }
-    if inspection.kind.is_traversable_directory() && path_is_same_or_within(&destination, &source) {
-        return Err("destination is inside source".to_string());
-    }
-    if path_is_same_or_within(&source, &destination) {
-        return Err("destination contains the source".to_string());
-    }
+    super::overlap::check(&source, inspection.kind, &destination)?;
 
     let should_move = match options
         .and_then(|value| value.mode)
@@ -55,20 +88,38 @@ pub(crate) fn classify_transfer_root(
         TransferMode::Move => true,
         TransferMode::Auto => same_drive(&source, target_path),
     };
-    // A list from the conflict prompt authorizes only destinations the user saw.
-    // Older callers can still explicitly request a whole-job overwrite.
-    let overwrite = match options.and_then(|value| value.overwrite_paths.as_ref()) {
-        Some(paths) => paths.contains(&destination),
-        None => options.and_then(|value| value.overwrite).unwrap_or(false),
+    // Each reviewed version belongs to a specific incoming source and destination.
+    let reviewed = options.and_then(|value| value.reviewed_overwrites.as_ref());
+    let reviewed_version = reviewed
+        .and_then(|choices| choices.get(&source))
+        .filter(|choice| choice.destination_path == destination)
+        .map(|choice| choice.destination_version.clone());
+    let overwrite = if reviewed.is_some() {
+        reviewed_version.is_some()
+    } else {
+        match options.and_then(|value| value.overwrite_paths.as_ref()) {
+            Some(paths) => paths.contains(&destination),
+            None => options.and_then(|value| value.overwrite).unwrap_or(false),
+        }
     };
-    let use_fast_move =
-        should_move && same_drive(&source, target_path) && !overwrite && !path_exists(&destination);
+    let use_fast_move = should_move
+        && if path_exists(&destination) {
+            // Moving the approved target aside is safe only when the source can be
+            // renamed on its volume. A mount point can cross a drive-letter boundary.
+            overwrite
+                && crate::domain::filesystem::file_identity::same_volume(&source, &destination)
+                    .unwrap_or(false)
+        } else {
+            same_drive(&source, target_path)
+        };
 
     Ok(Some(TransferRootStrategy {
+        kind: inspection.kind,
         source,
         destination,
         should_move,
         overwrite,
+        reviewed_version,
         use_fast_move,
     }))
 }
@@ -105,6 +156,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn paste_plans_conflicts_and_copies_the_exact_selected_name() {
+        use super::super::{execute::copy_entries, job_plan::plan_copy_job, plan_copy_entries};
+        let temp = TestDir::new();
+        let root = temp.path();
+        let name = "notes.txt\u{a0}";
+        let source = root.join(name);
+        let target = root.join("target\u{a0}");
+        let sibling_target = root.join("target");
+        fs::create_dir(&target).unwrap();
+        fs::create_dir(&sibling_target).unwrap();
+        fs::write(root.join("notes.txt"), b"unselected").unwrap();
+        fs::write(&source, b"selected").unwrap();
+        let paths = vec![source.to_str().unwrap().to_owned()];
+        let destination = target.to_str().unwrap().to_owned();
+        let existing = target.join(name);
+        fs::write(&existing, b"conflict").unwrap();
+        let preflight = plan_copy_entries(paths.clone(), destination.clone()).unwrap();
+        assert_eq!(preflight.work.byte_count, 8);
+        let [conflict] = preflight.conflicts.as_slice() else {
+            panic!("expected one conflict")
+        };
+        assert_eq!(Path::new(&conflict.source_path), source);
+        assert_eq!(Path::new(&conflict.destination_path), existing);
+        let work = plan_copy_job(&paths, &destination, None, None)
+            .unwrap()
+            .work;
+        assert_eq!(work.bytes_total, Some(8));
+        fs::remove_file(&existing).unwrap();
+        let report = copy_entries(paths, destination, None, None, None).unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert_eq!(fs::read(existing).unwrap(), b"selected");
+        assert_eq!(fs::read_dir(sibling_target).unwrap().count(), 0);
+        assert!(!target.join("notes.txt").exists());
     }
 
     #[test]

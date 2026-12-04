@@ -17,7 +17,10 @@ use crate::domain::indexed_search::{
     IndexedDriveState, IndexedDriveStatus, IndexedSearchServiceState, IndexedSearchServiceStatus,
 };
 
-use super::{catalog, profile_catalog, query_cache::QueryCache, state, work_queue::WorkQueue};
+use super::{
+    catalog, profile_catalog, query_cache::QueryCache, query_requests::QueryRequests, state,
+    work_queue::WorkQueue,
+};
 
 #[derive(Clone)]
 pub struct IndexedSearchHandle {
@@ -31,6 +34,7 @@ pub(super) struct IndexedSearchInner {
     pub(super) work_queue: Mutex<WorkQueue>,
     pub(super) work_available: Condvar,
     pub(super) query_cache: Mutex<QueryCache>,
+    pub(super) query_requests: Arc<QueryRequests>,
     pub(super) catalog_revision: AtomicU64,
     pub(super) enabled: AtomicBool,
     pub(super) work_generation: AtomicU64,
@@ -53,6 +57,7 @@ impl IndexedSearchHandle {
                 work_queue: Mutex::new(WorkQueue::default()),
                 work_available: Condvar::new(),
                 query_cache: Mutex::new(QueryCache::new()),
+                query_requests: Arc::default(),
                 catalog_revision: AtomicU64::new(0),
                 enabled: AtomicBool::new(false),
                 work_generation: AtomicU64::new(0),
@@ -166,7 +171,7 @@ impl IndexedSearchHandle {
         // Do not hold the queue lock while the cancelled worker unwinds.
         if let Some(thread) = thread {
             if thread.join().is_err() {
-                eprintln!("[indexed-search] indexing worker panicked");
+                crate::app_log!("[indexed-search] indexing worker panicked");
             }
         }
     }

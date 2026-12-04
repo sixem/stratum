@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::{
-    catalog::{IndexedCatalogStore, IndexedCatalogWriter},
+    catalog::{CatalogChange, IndexedCatalogStore, IndexedCatalogWriter},
     scan,
     volume_tracking::VolumeMount,
     work_queue::{coalesce_paths, normalize_path},
@@ -23,6 +23,7 @@ pub(super) enum ReconcileOutcome {
     NeedsRebuild,
     Committed {
         changed_paths: bool,
+        change: CatalogChange,
         #[cfg(test)]
         pending_renames: bool,
     },
@@ -117,9 +118,9 @@ fn apply_paths(
         None if paths.is_empty() => return Ok(ReconcileOutcome::Unchanged),
         None => catalog.begin_write()?,
     };
-    if !writer.remove_path_trees(&paths)? {
+    let Some(removed) = writer.remove_path_trees(&paths)? else {
         return Ok(ReconcileOutcome::NeedsRebuild);
-    }
+    };
 
     for path in &paths {
         if should_cancel() {
@@ -153,9 +154,10 @@ fn apply_paths(
     if should_cancel() {
         return Ok(ReconcileOutcome::Cancelled);
     }
-    writer.finish()?;
+    let change = writer.finish_incremental(&mount.drive_path, &mount.identity, removed)?;
     Ok(ReconcileOutcome::Committed {
         changed_paths: !paths.is_empty(),
+        change,
         #[cfg(test)]
         pending_renames: _pending_renames,
     })

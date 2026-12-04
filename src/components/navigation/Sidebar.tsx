@@ -1,31 +1,47 @@
 // Sidebar for ordered sections like places, recent jumps, and tips.
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { usePinnedPlaceDragDrop } from "@/hooks";
 import { useLocationDrag } from "@/hooks/ui/inputs/useLocationDrag";
+import { placeKey, type PlaceReference } from "@/lib/placeLocation";
+import { useRemoteHosts } from "@/modules/remoteHosts";
+import { openRemotePlace, remotePlaceSubtitle } from "@/modules/remotePlaces";
+import { getPaneSessionStore } from "@/modules/sessionStore";
+import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { folderPathKey, handleMiddleClick, tabLabel } from "@/lib";
-import type { SidebarSectionId } from "@/modules";
-import { normalizeSidebarHiddenSections, normalizeSidebarSectionOrder } from "@/modules";
+import type { PinShape, SidebarSectionId } from "@/modules";
+import { normalizeSidebarHiddenSections, normalizeSidebarSectionOrder, useSettingsStore } from "@/modules";
+import { PinShapeIcon } from "@/components/icons/PinShapeIcon";
+import { DropTargetSubmenu } from "@/components/overlay/DropTargetSubmenu";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
-import { PinIcon } from "@/components/icons";
 import { PressButton } from "@/components/primitives/PressButton";
 import { ScrollArea } from "@/components/primitives/ScrollArea";
 import { SidebarSection } from "./SidebarSection";
 import { SidebarTips, type SidebarTipsProps } from "./SidebarTips";
+import type { DropTarget, TabDropSubmenuState } from "@/lib";
 import type { Place, PlaceContextTarget } from "@/types";
+
+// The shared drag-drop menu state; it opens beside a sidebar folder held under a drag.
+export type SidebarDropMenu = {
+  state: TabDropSubmenuState;
+  dragPoint: { x: number; y: number } | null;
+  onHoverTargetChange: (target: DropTarget | null) => void;
+  onRequestClose: () => void;
+};
 
 type SidebarProps = {
   places: Place[];
   recentJumps: string[];
   activePath: string;
   dropTargetPath?: string | null;
+  dropMenu?: SidebarDropMenu;
   sectionOrder: SidebarSectionId[];
   hiddenSections: SidebarSectionId[];
   onSelect: (path: string) => void;
   onSelectRecent: (path: string) => void;
   onSelectNewTab?: (path: string) => void;
-  onReorderPinnedPlace?: (fromPath: string, toPath: string, position: "before" | "after") => void;
+  onReorderPinnedPlace?: (fromPath: PlaceReference, toPath: PlaceReference, position: "before" | "after") => void;
   onPlaceContextMenu?: (event: ReactPointerEvent, target: PlaceContextTarget) => void;
   onPlaceContextMenuDown?: (event: ReactPointerEvent, target: PlaceContextTarget) => void;
   onRecentContextMenu?: (event: ReactPointerEvent, target: PlaceContextTarget) => void;
@@ -34,6 +50,8 @@ type SidebarProps = {
 };
 
 type SidebarItemProps = {
+  hostId?: string;
+  reorderKey?: string;
   path: string;
   title: string;
   subtitle: string;
@@ -41,6 +59,8 @@ type SidebarItemProps = {
   isDropTarget: boolean;
   isRecent?: boolean;
   isPinned?: boolean;
+  pinColor?: string;
+  pinShape?: PinShape;
   isDragging?: boolean;
   pinnedDropPosition?: "before" | "after" | null;
   onReorderPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>, path: string) => void;
@@ -52,6 +72,8 @@ type SidebarItemProps = {
 };
 
 const SidebarItem = ({
+  hostId,
+  reorderKey,
   path,
   title,
   subtitle,
@@ -59,6 +81,8 @@ const SidebarItem = ({
   isDropTarget,
   isRecent = false,
   isPinned = false,
+  pinColor,
+  pinShape = "circle",
   isDragging = false,
   pinnedDropPosition = null,
   onReorderPointerDown,
@@ -77,7 +101,9 @@ const SidebarItem = ({
     event.stopPropagation();
   };
   const source: PlaceContextTarget["source"] = isRecent ? "sidebar-recent" : "sidebar-place";
-  const menuTarget: PlaceContextTarget = { name: title, path, source };
+  const menuTarget: PlaceContextTarget = { name: title, path, source, hostId };
+  // Unique per row, since a folder can be both a place and a recent jump.
+  const dropHostId = hostId ? undefined : `sidebar:${source}:${folderPathKey(path)}`;
   const canReorder = isPinned && !isRecent && Boolean(onReorderPointerDown);
 
   return (
@@ -88,9 +114,13 @@ const SidebarItem = ({
       data-place-kind={isPinned && !isRecent ? "pinned" : isRecent ? "recent" : "place"}
       data-context-place={source}
       data-context-name={title}
-      data-is-dir="true"
-      data-path={path}
-      data-location-path={canReorder ? undefined : path}
+      data-place-host={hostId}
+      data-place-key={reorderKey}
+      data-remote-place-path={hostId ? path : undefined}
+      data-is-dir={hostId ? undefined : "true"}
+      data-path={hostId ? undefined : path}
+      data-drop-host-id={dropHostId}
+      data-location-path={hostId || canReorder ? undefined : path}
       data-drop-target={isDropTarget ? "true" : "false"}
       data-pinned-drop={pinnedDropPosition ? "true" : "false"}
       data-pinned-drop-position={pinnedDropPosition ?? undefined}
@@ -104,7 +134,7 @@ const SidebarItem = ({
       }}
       onPointerDownCapture={(event) => {
         if (!canReorder || event.button !== 0) return;
-        onReorderPointerDown?.(event, path);
+        if (reorderKey) onReorderPointerDown?.(event, reorderKey);
       }}
       draggable={false}
       onPointerUp={(event) => {
@@ -117,8 +147,8 @@ const SidebarItem = ({
         <span className="place-name">{title}</span>
         {isPinned ? (
           <TooltipWrapper text="Pinned place">
-            <span className="place-pin" aria-hidden="true">
-              <PinIcon className="place-pin-icon" />
+            <span className="place-pin" style={pinColor ? { color: pinColor } : undefined}>
+              <PinShapeIcon shape={pinShape} />
             </span>
           </TooltipWrapper>
         ) : null}
@@ -133,6 +163,7 @@ export const Sidebar = ({
   recentJumps,
   activePath,
   dropTargetPath,
+  dropMenu,
   sectionOrder,
   hiddenSections,
   onSelect,
@@ -145,10 +176,26 @@ export const Sidebar = ({
   onRecentContextMenuDown,
   onOpenTipsMenu,
 }: SidebarProps) => {
+  const pinShape = useSettingsStore((state) => state.pinShape);
   const [placesOpen, setPlacesOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const placesListRef = useRef<HTMLDivElement | null>(null);
-  const activeKey = folderPathKey(activePath);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const [dropMenuAnchor, setDropMenuAnchor] = useState<HTMLElement | null>(null);
+  const dropMenuHost = dropMenu?.state.hostTabId ?? null;
+  // Find the hovered folder row; tab hosts live in the tab bars instead.
+  useLayoutEffect(() => {
+    const anchor = dropMenuHost?.startsWith("sidebar:")
+      ? Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-drop-host-id]") ?? [])
+        .find((row) => row.dataset.dropHostId === dropMenuHost) ?? null
+      : null;
+    setDropMenuAnchor((previous) => (previous === anchor ? previous : anchor));
+  }, [dropMenuHost, places, recentJumps]);
+  const profiles = useRemoteHosts(state => state.profiles);
+  const pane = useBottomPaneStore(state => state.active ? "bottom" : "main");
+  const activeTab = getPaneSessionStore(pane)(state => state.tabs.find(tab => tab.id === state.activeTabId));
+  const activeRemote = activeTab?.kind === "remote" ? activeTab.remote : undefined;
+  const activeKey = activeRemote ? null : folderPathKey(pane === "bottom" ? activeTab?.path ?? "" : activePath);
   const dropTargetKey = dropTargetPath ? folderPathKey(dropTargetPath) : null;
   const orderedSections = normalizeSidebarSectionOrder(sectionOrder);
   const hiddenSectionIds = normalizeSidebarHiddenSections(hiddenSections);
@@ -157,7 +204,9 @@ export const Sidebar = ({
   const { draggingPath, dropTarget, handlePointerDown, handleSuppressClick } =
     usePinnedPlaceDragDrop({
       onReorder: (fromPath, toPath, position) => {
-        onReorderPinnedPlace?.(fromPath, toPath, position);
+        const from = places.find(place => placeKey(place) === fromPath);
+        const to = places.find(place => placeKey(place) === toPath);
+        if (from && to) onReorderPinnedPlace?.(from, to, position);
       },
       containerRef: placesListRef,
     });
@@ -175,35 +224,43 @@ export const Sidebar = ({
               <div className="place is-empty">No places found</div>
             ) : (
               <div className="sidebar-places-list" ref={placesListRef}>
-                {places.map((place) => (
-                  <SidebarItem
-                    key={place.path}
-                    path={place.path}
-                    title={place.name}
-                    subtitle={place.path}
-                    isActive={activeKey === folderPathKey(place.path)}
-                    isDropTarget={dropTargetKey === folderPathKey(place.path)}
-                    isPinned={place.pinned === true}
-                    isDragging={draggingPath === place.path}
-                    pinnedDropPosition={
-                      dropTarget?.path === place.path ? dropTarget.position : null
-                    }
-                    onReorderPointerDown={
-                      place.pinned === true && onReorderPinnedPlace
-                        ? handlePointerDown
-                        : undefined
-                    }
-                    onSuppressClick={
-                      place.pinned === true && onReorderPinnedPlace
-                        ? handleSuppressClick
-                        : undefined
-                    }
-                    onSelect={onSelect}
-                    onSelectNewTab={onSelectNewTab}
-                    onContextMenu={onPlaceContextMenu}
-                    onContextMenuDown={onPlaceContextMenuDown}
-                  />
-                ))}
+                {places.map((place) => {
+                  const key = placeKey(place)!;
+                  const remote = place.hostId ? { hostId: place.hostId, path: place.path } : undefined;
+                  return (
+                    <SidebarItem
+                      key={key}
+                      reorderKey={key}
+                      hostId={place.hostId}
+                      path={place.path}
+                      title={place.name}
+                      subtitle={remote ? remotePlaceSubtitle(place.path, profiles.find(profile => profile.id === remote.hostId)) : place.path}
+                      isActive={remote ? activeRemote?.hostId === remote.hostId && activeRemote.path === remote.path : activeKey === folderPathKey(place.path)}
+                      isDropTarget={!remote && dropTargetKey === folderPathKey(place.path)}
+                      isPinned={place.pinned === true}
+                      pinColor={place.pinColor}
+                      pinShape={pinShape}
+                      isDragging={draggingPath === key}
+                      pinnedDropPosition={
+                        dropTarget?.path === key ? dropTarget.position : null
+                      }
+                      onReorderPointerDown={
+                        place.pinned === true && onReorderPinnedPlace
+                          ? handlePointerDown
+                          : undefined
+                      }
+                      onSuppressClick={
+                        place.pinned === true && onReorderPinnedPlace
+                          ? handleSuppressClick
+                          : undefined
+                      }
+                      onSelect={remote ? () => openRemotePlace(remote, pane) : onSelect}
+                      onSelectNewTab={remote ? () => openRemotePlace(remote, pane, true) : onSelectNewTab}
+                      onContextMenu={onPlaceContextMenu}
+                      onContextMenuDown={onPlaceContextMenuDown}
+                    />
+                  );
+                })}
               </div>
             )}
           </SidebarSection>
@@ -252,7 +309,7 @@ export const Sidebar = ({
   }, []);
 
   return (
-    <aside id="app-sidebar" className="sidebar" {...locationDrag}>
+    <aside id="app-sidebar" className="sidebar" ref={sidebarRef} {...locationDrag}>
       <ScrollArea
         className="sidebar-scroll"
         viewportClassName="sidebar-viewport"
@@ -265,6 +322,22 @@ export const Sidebar = ({
           renderedSections
         )}
       </ScrollArea>
+      {dropMenu ? (
+        <DropTargetSubmenu
+          open={Boolean(dropMenuAnchor && (dropMenu.state.loading || dropMenu.state.error || dropMenu.state.items.length > 0))}
+          anchorElement={dropMenuAnchor}
+          placement="right"
+          hostTabId={dropMenuHost}
+          hostPath={dropMenu.state.hostPath}
+          items={dropMenu.state.items}
+          loading={dropMenu.state.loading}
+          error={dropMenu.state.error}
+          activePath={dropTargetPath}
+          dragPoint={dropMenu.dragPoint}
+          onHoverTargetChange={dropMenu.onHoverTargetChange}
+          onRequestClose={dropMenu.onRequestClose}
+        />
+      ) : null}
     </aside>
   );
 };

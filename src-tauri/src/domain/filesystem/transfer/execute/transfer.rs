@@ -1,15 +1,17 @@
 // Move and cross-drive transfer execution.
-// This layer coordinates overwrite handling and move-vs-copy policy once the
-// manifest has already been built.
-use super::super::common::{check_transfer_control, same_drive};
-use super::super::manifest::TransferManifestRoot;
+// Replacing by rename needs only the root. Build a manifest when bytes must be copied.
+use super::super::common::{check_transfer_control, existing_entry_kind};
+use super::super::manifest::{build_manifest_root, TransferManifestRoot};
+use super::super::overwrite::{approved_version, BatchOutput};
+use super::super::strategy::TransferRootStrategy;
 use super::move_source::{pin_expected_source, remove_manifest_source, SourceSnapshot};
-use super::paths::existing_entry_kind;
-use super::progress::emit_manifest_move_completion;
+use super::progress::emit_path_progress;
 use super::staging::TransferStage;
 use crate::domain::filesystem::file_identity::{rename_verified, ObservedEntry};
 use crate::domain::filesystem::staging::rename_new;
-use crate::domain::filesystem::{EntryIdentity, TransferControlCallback, TransferProgressCallback};
+use crate::domain::filesystem::{
+    EntryIdentity, TransferControlCallback, TransferProgressCallback, TransferReport,
+};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -84,55 +86,84 @@ fn execute_transfer_manifest_root(
 }
 
 pub(super) fn execute_transfer_root(
-    root: &TransferManifestRoot,
-    overwrite: bool,
-    should_move: bool,
+    journal: &super::super::recovery::OverwriteJournal,
+    strategy: &TransferRootStrategy,
     expected: Option<&EntryIdentity>,
     processed: usize,
     total: usize,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
-    cleanup_failures: &mut Vec<String>,
+    report: &mut TransferReport,
 ) -> Result<TransferOutcome, String> {
     check_transfer_control(on_control)?;
 
-    if expected.is_some() && (!should_move || overwrite) {
+    let should_move = strategy.should_move;
+    if expected.is_some() && (!should_move || strategy.overwrite) {
         return Err("Undo requires moving without replacing the destination.".into());
     }
-    let existing = existing_entry_kind(&root.destination)?;
-    if existing.is_some() && !overwrite {
+    let existing = existing_entry_kind(&strategy.destination).map_err(|err| err.to_string())?;
+    if existing.is_some() && !strategy.overwrite {
         return Err("destination already exists".to_string());
     }
+    let mut previous = if strategy.overwrite {
+        approved_version(
+            &strategy.destination,
+            existing.is_some(),
+            strategy.reviewed_version.as_ref(),
+        )?
+    } else {
+        None
+    };
 
-    let mut stage = TransferStage::new(&root.destination)?;
-    if expected.is_none() && should_move && same_drive(&root.source, &root.destination) {
+    if strategy.use_fast_move && strategy.overwrite {
+        emit_path_progress(&strategy.source, processed, total, on_progress);
         check_transfer_control(on_control)?;
-        let original = ObservedEntry::capture(&root.source);
+        let original = ObservedEntry::capture(&strategy.source);
+        // A failed cross-device publication can roll the target back under its original
+        // name, changing its timestamps. Bind any fallback to that same protected entry.
+        let rollback = previous
+            .as_ref()
+            .and_then(|_| BatchOutput::observe(&strategy.destination, Path::new("")).ok());
+        let mut stage = TransferStage::new(
+            journal,
+            &strategy.source,
+            strategy.kind,
+            &strategy.destination,
+        )?;
         match stage.publish(
-            &root.source,
-            &root.destination,
-            root.kind,
-            existing,
-            cleanup_failures,
+            &strategy.source,
+            previous.as_ref(),
+            &mut report.failures,
+            &mut report.folder_backups,
         ) {
             Ok(()) => {
-                emit_manifest_move_completion(root, processed, total, on_progress);
                 return Ok(TransferOutcome::Moved(
-                    original.and_then(|entry| entry.published(&root.destination)),
+                    original.and_then(|entry| entry.published(&strategy.destination)),
                 ));
             }
-            Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
+            Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+                if previous.is_some() {
+                    previous = Some(
+                        rollback
+                            .ok_or("Could not verify the restored destination.")?
+                            .published()
+                            .map_err(|err| err.to_string())?,
+                    );
+                }
+            }
             Err(error) => return Err(error.to_string()),
         }
     }
 
+    let root = build_manifest_root(&strategy.source, &strategy.destination, on_control)?;
+    let mut stage = TransferStage::new(journal, &root.source, root.kind, &root.destination)?;
     let verified_root = expected
         .map(|expected| pin_expected_source(&root.source, expected))
         .transpose()
         .map_err(|error| error.to_string())?;
     let incoming = stage.payload()?;
     let snapshots = execute_transfer_manifest_root(
-        root,
+        &root,
         &incoming,
         should_move,
         processed,
@@ -149,17 +180,16 @@ pub(super) fn execute_transfer_root(
     stage
         .publish(
             &incoming,
-            &root.destination,
-            root.kind,
-            existing,
-            cleanup_failures,
+            previous.as_ref(),
+            &mut report.failures,
+            &mut report.folder_backups,
         )
         .map_err(|err| err.to_string())?;
     let published = staged_entry.and_then(|entry| entry.published(&root.destination));
     drop(verified_root);
     if should_move {
-        if let Err(warning) = remove_manifest_source(root, &snapshots) {
-            cleanup_failures.push(warning);
+        if let Err(warning) = remove_manifest_source(&root, &snapshots) {
+            report.failures.push(warning);
             return Ok(TransferOutcome::Copied);
         }
         return Ok(TransferOutcome::Moved(published));

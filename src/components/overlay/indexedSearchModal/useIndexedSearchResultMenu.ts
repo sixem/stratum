@@ -5,11 +5,13 @@ import { appendWindowsMenuItem } from "@/hooks/ui/menus/appendWindowsMenuItem";
 import { showEntryRenamePrompt } from "@/hooks/ui/menus/showEntryRenamePrompt";
 import { useEntryMenuItems } from "@/hooks/ui/menus/useEntryMenuItems";
 import { useWindowsContextMenu } from "@/hooks/ui/menus/useWindowsContextMenu";
-import { getParentPath, isPreviewableEntry } from "@/lib";
+import { isPreviewableEntry } from "@/lib";
+import type { OpenNewTabOptions } from "@/hooks/domain/session/useTabSession";
 import { applyContextMenuVisibility } from "@/lib/contextMenuVisibility";
 import { useSettingsStore } from "@/modules";
 import { showBottomPane } from "@/modules/bottomPaneStore";
 import type { ContextMenuItem, EntryContextTarget, IndexedPathMatch } from "@/types";
+import { indexedResultLocations } from "./indexedResultLocations";
 
 export type IndexedSearchMenuActions = Pick<Parameters<typeof useEntryMenuItems>[0],
   "confirmDelete" | "menuShowConvert" | "onDeleteEntries" | "onPasteEntries" |
@@ -19,7 +21,7 @@ export type IndexedSearchMenuActions = Pick<Parameters<typeof useEntryMenuItems>
   beginFileActivity: BeginFileActivity;
   onShellCommand: () => void;
   onOpenFolder: (path: string) => void;
-  onOpenFolderNewTab: (path: string) => void;
+  onOpenFolderNewTab: (path: string, options?: OpenNewTabOptions) => void;
   onRename: (path: string, name: string) => Promise<unknown>;
 };
 
@@ -90,14 +92,27 @@ export const useIndexedSearchResultMenu = ({
         onSelect: () => { closeSearch(); actions.onOpenFolder(result.path); },
       }];
     }
-    const parent = result.parentPath || getParentPath(result.path);
-    return parent ? [{
+    const locations = indexedResultLocations(result, results, copyPaths);
+    if (!locations.length) return [];
+    const plural = locations.length > 1;
+    const openLocations = (background: boolean) => {
+      if (!background) closeSearch();
+      locations.forEach(({ folder, paths }, index) => {
+        actions.onOpenFolderNewTab(folder, { revealPath: paths, background: background || index > 0 });
+      });
+    };
+    return [{
       id: "indexed-open-containing-folder",
-      label: "Open containing folder",
+      label: plural ? "Open containing folders" : "Open containing folder",
       icon: "open-folder",
-      onSelect: () => { closeSearch(); actions.onOpenFolderNewTab(parent); },
-    }] : [];
-  }, [actions.onOpenFolder, actions.onOpenFolderNewTab, closeSearch, result]);
+      onSelect: () => openLocations(false),
+    }, {
+      id: "indexed-open-containing-folder-background",
+      label: plural ? "Open containing folders in background" : "Open containing folder in background",
+      icon: "open-new-tab",
+      onSelect: () => openLocations(true),
+    }];
+  }, [actions.onOpenFolder, actions.onOpenFolderNewTab, closeSearch, copyPaths, result, results]);
 
   const openTarget = () => { if (result) openResult(result); };
   const items = useEntryMenuItems({

@@ -3,13 +3,18 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { getIndexingLaunchPreferences } from "@/api/system";
 import { PerfProfiler } from "@/components";
+import { AppCrashScreen } from "@/components/app/AppCrashScreen";
+import { ErrorBoundary } from "@/components/app/ErrorBoundary";
 import { initDebug } from "@/lib";
+import { installGlobalErrorReporting } from "@/lib/errorReporting";
 import { hasStoredIndexingPreference, useSettingsStore } from "@/modules/settings.store";
 import { applyStartupSession } from "@/modules/startupSession";
 import { shouldShowWelcomeOnFirstLaunch } from "@/modules/welcome";
+import { restoreWindowSize } from "@/hooks/perf/resize/useWindowSize";
 
 // Initialize debug logging before the app renders.
 initDebug();
+installGlobalErrorReporting();
 
 if (import.meta.hot) {
   const HMR_RELOAD_MATCHERS = [
@@ -31,6 +36,13 @@ if (import.meta.hot) {
 }
 
 const startApp = async () => {
+  // Do not let an unresponsive window request prevent the app from rendering.
+  let sizeTimeout: number | undefined;
+  await Promise.race([
+    restoreWindowSize(),
+    new Promise<void>((resolve) => { sizeTimeout = window.setTimeout(resolve, 1500); }),
+  ]);
+  if (sizeTimeout !== undefined) window.clearTimeout(sizeTimeout);
   // Import the old launch file only if the settings store has no saved choice.
   if ("__TAURI_INTERNALS__" in window && !hasStoredIndexingPreference()) {
     try {
@@ -51,9 +63,11 @@ const startApp = async () => {
 
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <PerfProfiler id="app">
-        <App showWelcome={showWelcome} />
-      </PerfProfiler>
+      <ErrorBoundary name="App" fallback={(error) => <AppCrashScreen error={error} />}>
+        <PerfProfiler id="app">
+          <App showWelcome={showWelcome} />
+        </PerfProfiler>
+      </ErrorBoundary>
     </React.StrictMode>,
   );
 };

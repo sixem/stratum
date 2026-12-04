@@ -8,7 +8,7 @@ import type {
 import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type { GridNameEllipsis } from "@/modules";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RenameCommitReason, SortState } from "@/types";
+import type { EntryMeta, EntryMetaSource, FileEntry, RenameCommitReason, SortState } from "@/types";
 
 export type FileListEntryContextTarget = {
   name: string;
@@ -17,12 +17,17 @@ export type FileListEntryContextTarget = {
 };
 
 export type FileListViewProps = {
+  remote?: boolean;
+  remoteProfileId?: string;
   currentPath: string;
   entryByPath: Map<string, FileEntry>;
   items: EntryItem[];
   indexMap?: Map<string, number>;
   loading: boolean;
   searchQuery: string;
+  unsupportedNameCount?: number;
+  removalScope: string;
+  sortState: SortState;
   viewKey: string;
   scrollRestoreKey: string;
   scrollRestoreTop: number;
@@ -30,6 +35,7 @@ export type FileListViewProps = {
   smoothScroll: boolean;
   canGoUp?: boolean;
   onGoUp?: () => void;
+  onClearSearch?: () => void;
 };
 
 export type FileListSelectionProps = {
@@ -44,6 +50,7 @@ export type FileListSelectionProps = {
 export type FileListNavigationProps = {
   onOpenDir: (path: string) => void;
   onOpenDirNewTab?: (path: string) => void;
+  canBrowseEntry?: (path: string) => boolean;
   onOpenEntry: (path: string) => void;
 };
 
@@ -55,13 +62,14 @@ export type FileListRenameProps = {
   onRenameCancel: () => void;
 };
 
+// A stable source: FileList subscribes so metadata loading re-renders only the list.
 export type FileListMetadataProps = {
-  entryMeta: EntryMetaLookup;
+  entryMeta: EntryMetaSource;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
 };
 
 export type FileListListProps = {
-  sortState: SortState;
+  onVisibleEntries?: (entries: FileEntry[]) => void;
   onSortChange: (next: SortState) => void;
   categoryTinting: boolean;
   nameEllipsis: GridNameEllipsis;
@@ -89,10 +97,11 @@ export type FileListPreviewProps = {
 
 export type FileListDragDropProps = {
   dropTargetPath?: string | null;
-  onStartDragOut?: (paths: string[], folderPath?: string) => void;
+  onStartDragOut?: import("@/types").EntryDragHandler;
 };
 
 export type FileListCreationProps = {
+  preserveWhitespace?: boolean;
   onCreateFolder: (parentPath: string, name: string) => Promise<unknown> | void;
   onCreateFolderAndGo?: (parentPath: string, name: string) => Promise<unknown> | void;
   onCreateFile: (parentPath: string, name: string) => Promise<unknown> | void;
@@ -108,5 +117,5 @@ export type FileListProps = {
   contextMenu: FileListContextMenuProps;
   preview: FileListPreviewProps;
   dragDrop: FileListDragDropProps;
-  creation: FileListCreationProps;
+  creation?: FileListCreationProps;
 };

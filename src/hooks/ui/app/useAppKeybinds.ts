@@ -107,13 +107,14 @@ export const useAppKeybinds = ({
     [modalOpen, contextMenuOpen],
   );
 
+  const remote = tabs.some(tab => tab.id === activeTabId && tab.kind === "remote");
   const canHandleViewKeybind = useCallback(() => {
     if (!canHandleGlobalKeybind()) return false;
-    if (blockReveal || useBottomPaneStore.getState().active) return false;
+    if (remote || blockReveal || useBottomPaneStore.getState().active) return false;
     const active = document.activeElement;
     if (isEditableElement(active)) return false;
     return true;
-  }, [blockReveal, canHandleGlobalKeybind]);
+  }, [remote, blockReveal, canHandleGlobalKeybind]);
 
   const canHandlePaneCommand = useCallback((event: KeyboardEvent) =>
     !event.isComposing && canHandleViewKeybind() && getFileCommandFocus(mainRef.current) === "view",
@@ -188,9 +189,10 @@ export const useAppKeybinds = ({
     }
     const label = formatDeleteLabel(selectionTargets);
     usePromptStore.getState().showPrompt({
-      title: selectionTargets.length === 1 ? "Delete item?" : "Delete items?",
-      content: `Delete ${label}? Items may be moved to the Recycle Bin when available.`,
-      confirmLabel: "Delete",
+      title: "Move to Recycle Bin?",
+      content: `Move ${label} to the Recycle Bin? You can undo with Ctrl+Z.`,
+      confirmLabel: "Move to Recycle Bin",
+      confirmTone: "danger",
       cancelLabel: "Cancel",
       onConfirm: runDelete,
     });
@@ -282,9 +284,10 @@ export const useAppKeybinds = ({
 
   const handleRefreshKeybind = useCallback((_event: KeyboardEvent) => {
     if (!canHandleGlobalKeybind()) return false;
+    if (remote) return false;
     onRefresh();
     return true;
-  }, [canHandleGlobalKeybind, onRefresh]);
+  }, [canHandleGlobalKeybind, onRefresh, remote]);
 
   const handleOpenIndexedSearchKeybind = useCallback((_event: KeyboardEvent) => {
     if (!indexedSearchEnabled) {
@@ -319,7 +322,8 @@ export const useAppKeybinds = ({
       moveToOtherPane: (event: KeyboardEvent) => canHandlePaneCommand(event) && paneFileCommands.transfer("move", selectionTargets),
       selectSameExtension: (event: KeyboardEvent) => canHandlePaneCommand(event) && paneFileCommands.selectSameExtension(getSelectionTarget()?.path),
       invertSelection: (event: KeyboardEvent) => canHandlePaneCommand(event) && paneFileCommands.invertSelection(),
-      focusOtherPane: (event: KeyboardEvent) => !event.isComposing && canHandleViewKeybind() && focusOtherFilePane("main"),
+      focusOtherPane: (event: KeyboardEvent) => !event.isComposing && canHandleGlobalKeybind() &&
+        !useBottomPaneStore.getState().active && !isEditableElement(document.activeElement) && focusOtherFilePane("main"),
       focusSplitTerminal: (event: KeyboardEvent) => !event.isComposing && canHandleGlobalKeybind() &&
         !useBottomPaneStore.getState().active && !isEditableElement(document.activeElement) && focusSplitTerminal(mainRef.current),
       previewItem: handlePreviewItemKeybind,
@@ -327,6 +331,10 @@ export const useAppKeybinds = ({
       nextTab: () => !isEditableElement(document.activeElement) && handleAdjacentTab(1),
       increaseThumbnailSize: () => resizeGrid(1),
       decreaseThumbnailSize: () => resizeGrid(-1),
+      // The folder map handles its own zoom keys while it has focus.
+      zoomMapIn: () => false,
+      zoomMapOut: () => false,
+      fitMap: () => false,
     }),
     [
       canHandleGlobalKeybind,

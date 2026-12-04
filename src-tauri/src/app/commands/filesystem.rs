@@ -1,6 +1,7 @@
 // Filesystem-centric command handlers.
 use crate::domain::filesystem as fs;
 use crate::services::indexed_search;
+use crate::services::operation_events::{EntryKind, OperationEvents};
 use crate::services::transfer_manager;
 use crate::services::watch;
 use std::path::Path;
@@ -12,7 +13,7 @@ fn queue_indexed_search_reconcile(
     context: &'static str,
 ) {
     if let Err(error) = indexed_search.queue_reconcile_paths(paths) {
-        eprintln!("Indexed-search queue failed after {context}: {error}");
+        crate::app_log!("Indexed-search queue failed after {context}: {error}");
     }
 }
 
@@ -136,11 +137,11 @@ where
 }
 
 fn build_expected_destination_paths(paths: &[String], destination: &str) -> Vec<String> {
-    let destination_path = Path::new(destination.trim());
+    let destination_path = Path::new(destination);
     paths
         .iter()
         .filter_map(|path| {
-            let source_path = Path::new(path.trim());
+            let source_path = Path::new(path);
             let name = source_path.file_name()?;
             Some(destination_path.join(name).to_string_lossy().to_string())
         })
@@ -169,10 +170,10 @@ pub async fn list_drives() -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn list_drive_info() -> Vec<fs::DriveInfo> {
-    tauri::async_runtime::spawn_blocking(fs::list_drive_info)
+pub async fn drive_info(path: String) -> Result<fs::DriveInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || fs::drive_info(path))
         .await
-        .unwrap_or_default()
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -193,27 +194,31 @@ pub async fn ensure_dir(
 
 #[tauri::command]
 pub async fn create_folder(
+    events: tauri::State<'_, OperationEvents>,
     indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     path: String,
 ) -> Result<(), String> {
+    let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
     let reconcile_path = path.clone();
     run_reconcile_after_create_command(
         indexed_search,
         vec![reconcile_path],
         "create_folder",
-        move || fs::create_folder(path),
+        move || events.create_entry(path, EntryKind::Directory),
     )
     .await
 }
 
 #[tauri::command]
 pub async fn create_tracked_folder(
+    events: tauri::State<'_, OperationEvents>,
     indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     parent: String,
     name: String,
 ) -> Result<fs::CreatedFolder, String> {
-    let path = std::path::Path::new(parent.trim())
+    let events = events.inner().clone();
+    let path = std::path::Path::new(&parent)
         .join(&name)
         .to_string_lossy()
         .into_owned();
@@ -221,37 +226,41 @@ pub async fn create_tracked_folder(
         indexed_search.inner().clone(),
         vec![path],
         "create_tracked_folder",
-        move || fs::create_tracked_folder(parent, name),
+        move || events.create_tracked_folder(parent, name),
     )
     .await
 }
 
 #[tauri::command]
 pub async fn remove_created_folder_if_empty(
+    events: tauri::State<'_, OperationEvents>,
     indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     folder: fs::CreatedFolder,
 ) -> Result<bool, String> {
+    let events = events.inner().clone();
     run_reconcile_after_delete_command(
         indexed_search.inner().clone(),
         vec![folder.path.clone()],
         "remove_created_folder_if_empty",
-        move || fs::remove_created_folder_if_empty(folder),
+        move || events.remove_created_folder(folder),
     )
     .await
 }
 
 #[tauri::command]
 pub async fn create_file(
+    events: tauri::State<'_, OperationEvents>,
     indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     path: String,
 ) -> Result<(), String> {
+    let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
     let reconcile_path = path.clone();
     run_reconcile_after_create_command(
         indexed_search,
         vec![reconcile_path],
         "create_file",
-        move || fs::create_file(path),
+        move || events.create_entry(path, EntryKind::File),
     )
     .await
 }
@@ -284,6 +293,19 @@ pub async fn stat_entries(paths: Vec<String>) -> Vec<fs::EntryMeta> {
 }
 
 #[tauri::command]
+pub async fn stat_dir_children(
+    folder: String,
+    paths: Vec<String>,
+    show_hidden: Option<bool>,
+) -> Result<fs::DirChildrenResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::stat_dir_children(folder, paths, show_hidden.unwrap_or(true))
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn list_folder_thumb_samples_batch(
     folder_paths: Vec<String>,
     options: Option<fs::FolderThumbSampleBatchOptions>,
@@ -300,6 +322,65 @@ pub async fn parent_dir(path: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || fs::parent_dir(path))
         .await
         .unwrap_or(None)
+}
+
+#[tauri::command]
+pub async fn matching_drop_paths(
+    destination: std::path::PathBuf,
+    paths: Vec<std::path::PathBuf>,
+    allow_missing: Option<bool>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::file_identity::matching_drop_paths(&destination, paths, allow_missing.unwrap_or(false))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn equivalent_drop_names(
+    directory: std::path::PathBuf,
+    names: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::transfer::drop_names::equivalent(&directory, names)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn local_overwrite_recovery(
+    journal: tauri::State<'_, fs::transfer::recovery::OverwriteJournal>,
+) -> Result<Vec<fs::transfer::recovery::OverwriteNotice>, String> {
+    let journal = journal.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || journal.recover())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn acknowledge_local_overwrite(
+    journal: tauri::State<'_, fs::transfer::recovery::OverwriteJournal>,
+    id: String,
+) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let journal = journal.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || journal.acknowledge(id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn inspect_overwrite_targets(
+    paths: Vec<std::path::PathBuf>,
+) -> Result<fs::transfer::OverwriteTargets, String> {
+    tauri::async_runtime::spawn_blocking(move || fs::transfer::inspect_overwrite_targets(paths))
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -351,8 +432,8 @@ pub async fn transfer_entries(
     #[cfg(windows)]
     let stage = drop_stage
         .map(|id| {
-            use crate::platform::windows::dragdrop::{
-                staged_path_spelling_supported, IncomingDrops,
+            use crate::platform::windows::{
+                dragdrop::IncomingDrops, file_names::has_ambiguous_trailing_space,
             };
             use tauri::Manager;
 
@@ -362,9 +443,9 @@ pub async fn transfer_entries(
             ) {
                 return Err("Temporary dropped files must be copied.".into());
             }
-            if !staged_path_spelling_supported(&destination) {
+            if has_ambiguous_trailing_space(&destination) {
                 return Err(
-                    "Choose a destination folder whose name does not end in whitespace.".into(),
+                    "Windows cannot preserve the space at the end of this destination path.".into(),
                 );
             }
             webview
@@ -441,6 +522,7 @@ pub async fn delete_entries(
     window: tauri::Window,
     paths: Vec<String>,
     transfer_id: Option<String>,
+    expected_identities: Option<fs::DeleteIdentities>,
 ) -> Result<fs::DeleteReport, String> {
     let manager = transfer_manager.inner().clone();
     let indexed_search = indexed_search.inner().clone();
@@ -449,7 +531,7 @@ pub async fn delete_entries(
         indexed_search,
         reconcile_paths,
         "delete_entries",
-        move || manager.delete_entries(window, paths, transfer_id),
+        move || manager.delete_entries(window, paths, transfer_id, expected_identities),
     )
     .await
 }
@@ -476,12 +558,14 @@ pub async fn trash_entries(
 
 #[tauri::command]
 pub async fn restore_recycle_items(
+    events: tauri::State<'_, OperationEvents>,
     indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     receipt_id: String,
 ) -> Result<fs::RestoreRecycleReport, String> {
+    let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
     let report =
-        tauri::async_runtime::spawn_blocking(move || fs::restore_recycle_items(receipt_id))
+        tauri::async_runtime::spawn_blocking(move || events.restore_recycle_items(receipt_id))
             .await
             .map_err(|err| err.to_string())??;
     queue_reconcile_after_create(
@@ -503,18 +587,21 @@ pub async fn validate_batch_rename(
 
 #[tauri::command]
 pub async fn rename_entry(
+    events: tauri::State<'_, OperationEvents>,
     indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     path: String,
     new_name: String,
     expected_identity: Option<fs::EntryIdentity>,
+    operation_id: Option<String>,
 ) -> Result<fs::RenamedEntry, String> {
+    let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
     let reconcile_source = path.clone();
     let renamed = tauri::async_runtime::spawn_blocking(move || {
-        fs::rename_entry(path, new_name, expected_identity)
+        events.rename(operation_id.as_deref(), path, new_name, expected_identity)
     })
-        .await
-        .map_err(|err| err.to_string())??;
+    .await
+    .map_err(|err| err.to_string())??;
     queue_reconcile_after_move_paths(
         indexed_search,
         vec![reconcile_source],
@@ -533,8 +620,7 @@ pub async fn start_dir_watch(
     restart: Option<bool>,
     state: tauri::State<'_, watch::DirWatchHandle>,
 ) -> Result<(), String> {
-    let path = path.trim();
-    let target = (!path.is_empty()).then(|| path.to_string());
+    let target = (!path.trim().is_empty()).then_some(path);
     update_dir_watch(
         app,
         state.inner().clone(),
@@ -576,7 +662,7 @@ async fn update_dir_watch(
         if let Some(path) = target.filter(|_| installed) {
             if let Some(index) = app.try_state::<indexed_search::IndexedSearchHandle>() {
                 if let Err(error) = index.queue_visited_folder(path) {
-                    eprintln!("[indexed-search] Could not queue a visited folder: {error}");
+                    crate::app_log!("[indexed-search] Could not queue a visited folder: {error}");
                 }
             }
         }

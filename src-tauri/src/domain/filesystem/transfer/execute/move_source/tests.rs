@@ -84,6 +84,99 @@ fn move_cleanup_finishes_an_unchanged_tree() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn directory_streams_prevent_staging_and_preserve_late_changes_at_cleanup() {
+    let temp = TestDir::new(&std::env::temp_dir());
+    let (manifest, snapshots) = copy_fixture(&temp.0);
+    let nested = manifest.source.join("nested");
+    let stream = format!("{}:notes", nested.display());
+    fs::write(&stream, b"directory metadata").unwrap();
+
+    let entry = manifest
+        .entries
+        .iter()
+        .find(|e| e.source == nested)
+        .unwrap();
+    let error = SourceSnapshot::copy(entry, || panic!("must reject the folder before copying it"))
+        .err()
+        .expect("the directory has a named data stream");
+    assert!(error.contains("named data streams"), "{error}");
+    assert!(error.contains(nested.to_str().unwrap()), "{error}");
+
+    let error = remove_manifest_source(&manifest, &snapshots).unwrap_err();
+    assert!(error.contains("named data streams"), "{error}");
+    assert!(error.contains(nested.to_str().unwrap()), "{error}");
+    assert_eq!(fs::read(&stream).unwrap(), b"directory metadata");
+    assert_eq!(fs::read(nested.join("copied.txt")).unwrap(), b"old file");
+    assert_eq!(
+        fs::read(manifest.destination.join("nested/copied.txt")).unwrap(),
+        b"old file"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn directory_stream_created_through_an_open_cleanup_handle_cancels_deletion() {
+    use std::io::Write;
+
+    let temp = TestDir::new(&std::env::temp_dir());
+    let folder = temp.0.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let directory = SourceFile::open(&folder, true).unwrap();
+    directory.ensure_directory_copyable().unwrap();
+
+    // std opens with FILE_SHARE_DELETE. A stream writer can arrive after the
+    // last check and stay live while the directory is marked for deletion.
+    let stream = format!("{}:notes", folder.display());
+    let mut writer = fs::File::create(&stream).unwrap();
+    writer.write_all(b"first").unwrap();
+    let error = directory.remove_checked_directory().unwrap_err();
+    assert!(error.to_string().contains("named data streams"), "{error}");
+    drop(directory);
+    writer.write_all(b" edit").unwrap();
+    drop(writer);
+    assert_eq!(fs::read(&stream).unwrap(), b"first edit");
+
+    fs::remove_file(&stream).unwrap();
+    let directory = SourceFile::open(&folder, true).unwrap();
+    directory.remove_checked_directory().unwrap();
+    assert!(fs::write(&stream, b"too late").is_err());
+    drop(directory);
+    assert!(!folder.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn same_volume_directory_move_preserves_named_streams() {
+    use crate::domain::filesystem::transfer::execute::transfer_entries;
+    use crate::domain::filesystem::{TransferMode, TransferOptions};
+
+    let temp = TestDir::new(&std::env::temp_dir());
+    let folder = temp.0.join("folder");
+    let target = temp.0.join("target");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(format!("{}:notes", folder.display()), b"keep").unwrap();
+
+    let report = transfer_entries(
+        vec![folder.to_str().unwrap().into()],
+        target.to_str().unwrap().into(),
+        Some(TransferOptions {
+            mode: Some(TransferMode::Move),
+            ..Default::default()
+        }),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(report.moved, 1);
+    assert_eq!(report.moved_entries.len(), 1);
+    assert!(!folder.exists());
+    assert_eq!(fs::read(target.join("folder:notes")).unwrap(), b"keep");
+}
+
 #[test]
 fn move_cleanup_preserves_a_same_name_replacement() {
     let temp = TestDir::new(&std::env::temp_dir());
@@ -239,6 +332,64 @@ fn cross_volume_test_dirs() -> (TestDir, TestDir) {
 #[cfg(windows)]
 #[test]
 #[ignore = "requires STRATUM_TEST_MOVE_DESTINATION on a second volume"]
+fn cross_volume_replacement_walks_once_when_a_root_rename_cannot_publish() {
+    use super::super::transfer::{execute_transfer_root, TransferOutcome};
+    use crate::domain::filesystem::{
+        transfer::{
+            manifest::DIRECTORY_WALKS, recovery::OverwriteJournal, strategy::classify_transfer_root,
+        },
+        TransferMode, TransferOptions, TransferReport,
+    };
+    let (temp, target) = cross_volume_test_dirs();
+    let source = temp.0.join("folder");
+    let destination = target.0.join("folder");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&destination).unwrap();
+    fs::write(source.join("incoming"), b"new").unwrap();
+    fs::write(destination.join("old"), b"old").unwrap();
+    let options = TransferOptions {
+        mode: Some(TransferMode::Move),
+        overwrite: Some(true),
+        ..Default::default()
+    };
+    let mut strategy = classify_transfer_root(
+        source.to_str().unwrap(),
+        &target.0,
+        Some(&options),
+        &mut None,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!strategy.use_fast_move);
+    // Simulate a mount or redirector that reports the same volume but rejects the rename.
+    strategy.use_fast_move = true;
+    let mut report = TransferReport::default();
+    DIRECTORY_WALKS.set(0);
+    let result = execute_transfer_root(
+        &OverwriteJournal::new(temp.0.join("journal")),
+        &strategy,
+        None,
+        0,
+        1,
+        &mut None,
+        &mut None,
+        &mut report,
+    )
+    .unwrap();
+    assert!(matches!(result, TransferOutcome::Moved(_)));
+    assert!(report.failures.is_empty());
+    assert_eq!(DIRECTORY_WALKS.get(), 1);
+    assert!(!source.exists());
+    assert_eq!(fs::read(destination.join("incoming")).unwrap(), b"new");
+    assert_eq!(
+        fs::read(report.folder_backups[0].join("old")).unwrap(),
+        b"old"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires STRATUM_TEST_MOVE_DESTINATION on a second volume"]
 fn cross_volume_move_retains_new_source_files() {
     use crate::domain::filesystem::transfer::execute::transfer_entries;
     use crate::domain::filesystem::{TransferMode, TransferOptions, TransferProgressUpdate};
@@ -267,7 +418,12 @@ fn cross_volume_move_retains_new_source_files() {
     )
     .unwrap();
     assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
-    assert_eq!(report.copied, 1);
+    assert_eq!(
+        report.status,
+        crate::domain::filesystem::transfer::outcome::TransferOutcome::Failed
+    );
+    assert!(report.published);
+    assert_eq!(report.copied, 0);
     assert_eq!(report.moved, 0);
     assert!(report.moved_entries.is_empty());
     assert_eq!(

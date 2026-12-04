@@ -1,7 +1,6 @@
 // Offer recent folders for the current selection, using the same path rules
 // as drag-and-drop to identify no-op moves and overlapping folders.
 import { getPathName } from "@/lib";
-import { createMoveDestinationGuard } from "@/lib/moveDestination";
 import type { ContextMenuItem } from "@/types";
 
 type Options = {
@@ -10,13 +9,13 @@ type Options = {
   onMoveEntries: (paths: string[], destination: string) => void;
   onQuickMove?: (paths: string[]) => void;
   onClear: () => void;
+  isDestinationDisabled: (path: string) => boolean;
 };
 
 export const buildEntryMoveItems = ({
-  destinations, actionTargets, onMoveEntries, onQuickMove, onClear,
+  destinations, actionTargets, onMoveEntries, onQuickMove, onClear, isDestinationDisabled,
 }: Options): ContextMenuItem[] => {
   if ((!destinations.length && !onQuickMove) || !actionTargets.length) return [];
-  const isDestinationDisabled = createMoveDestinationGuard(actionTargets);
 
   const items: ContextMenuItem[] = [];
   if (onQuickMove) {

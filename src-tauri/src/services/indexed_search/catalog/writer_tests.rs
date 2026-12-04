@@ -22,6 +22,20 @@ const CHECKPOINT: JournalCheckpoint = JournalCheckpoint {
 
 struct TestDirectory(PathBuf);
 
+#[cfg(windows)]
+#[test]
+fn indexed_paths_require_exact_names_for_every_component() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let native = PathBuf::from(DRIVE).join(OsString::from_wide(&[0xd800]));
+    for path in [native.clone(), native.join("child.txt")] {
+        assert!(CatalogEntryRecord::from_path(&path, IndexedEntryKind::File, None).is_none());
+    }
+    let literal = PathBuf::from(DRIVE).join("�");
+    let record = CatalogEntryRecord::from_path(&literal, IndexedEntryKind::File, None).unwrap();
+    assert_eq!(record.path, literal.to_str().unwrap());
+}
+
 impl TestDirectory {
     fn new() -> Self {
         // Parallel tests can observe the same Windows clock tick.
@@ -370,6 +384,7 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
     let directory = TestDirectory::new();
     let store = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();
     let retained = [
+        r"C:\Parent\notes.txt",
         r"C:\Parent\Item-Other",
         r"C:\Parent\Item-Other\child",
         r"C:\Parent\ItemAB",
@@ -381,6 +396,7 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
     insert_test_paths(
         &store,
         &[
+            "C:\\Parent\\notes.txt\u{a0}",
             r"C:\Parent\Item_%",
             r"c:\Parent\Item_%\older-lowercase-drive",
             r"C:\Parent\Item_%\One",
@@ -392,10 +408,12 @@ fn indexed_reconciliation_keeps_case_distinct_siblings_and_subtree_boundaries() 
     let mut writer = store.begin_write().unwrap();
     assert!(writer
         .remove_path_trees(&[
+            "C:\\Parent\\notes.txt\u{a0}".to_owned(),
             r"C:\Parent\Item_%".to_owned(),
             r"c:\OldSpelling.txt".to_owned()
         ])
-        .unwrap());
+        .unwrap()
+        .is_some());
     // A case-only rename with a known old spelling replaces only that entry.
     writer.insert_batch(&[record("oldspelling.txt")]).unwrap();
     writer.finish().unwrap();
@@ -420,7 +438,8 @@ fn uncertain_path_casing_rolls_back_the_whole_reconcile_batch() {
     let mut writer = store.begin_write().unwrap();
     assert!(!writer
         .remove_path_trees(&[r"C:\Earlier.txt".to_owned(), r"C:\mixed\CASE_%".to_owned()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     drop(writer);
 
     let mut expected = retained.to_vec();
@@ -430,7 +449,8 @@ fn uncertain_path_casing_rolls_back_the_whole_reconcile_batch() {
     let mut no_alias = store.begin_write().unwrap();
     assert!(no_alias
         .remove_path_trees(&[r"C:\MiXeD\CASE".to_owned()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     no_alias.finish().unwrap();
     assert_eq!(installed_paths(&store), expected);
 }
@@ -444,12 +464,18 @@ fn watched_reconciliation_rolls_back_when_a_subtree_exceeds_its_delete_budget() 
 
     let subtree = [r"C:\folder".to_owned()];
     let mut over_budget = store.begin_write().unwrap();
-    assert!(!over_budget.remove_watched_path_trees(&subtree, 2).unwrap());
+    assert_eq!(
+        over_budget.remove_bounded_path_trees(&subtree, 2).unwrap(),
+        None
+    );
     drop(over_budget);
     assert_eq!(installed_paths(&store), paths);
 
     let mut bounded = store.begin_write().unwrap();
-    assert!(bounded.remove_watched_path_trees(&subtree, 3).unwrap());
+    assert_eq!(
+        bounded.remove_bounded_path_trees(&subtree, 3).unwrap(),
+        Some(3)
+    );
     bounded.finish().unwrap();
     assert!(installed_paths(&store).is_empty());
 }
@@ -512,9 +538,12 @@ fn watched_subtree_comparison_detects_kind_spelling_and_name_changes() {
         .begin_watched_write_if_changed(folder, &replacement, 1)
         .unwrap()
         .unwrap();
-    assert!(writer
-        .remove_watched_path_trees(&[folder.into()], 1)
-        .unwrap());
+    assert_eq!(
+        writer
+            .remove_bounded_path_trees(&[folder.into()], 1)
+            .unwrap(),
+        Some(1)
+    );
     writer.insert_batch(&replacement).unwrap();
     writer.finish().unwrap();
     assert_eq!(installed_paths(&store), [r"C:\folder\Child"]);
@@ -533,13 +562,15 @@ fn new_paths_need_a_consistent_indexed_ancestor_spelling() {
     let mut ambiguous = store.begin_write().unwrap();
     assert!(!ambiguous
         .remove_path_trees(&[r"C:\pArEnT\new\leaf.txt".into()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     drop(ambiguous);
 
     let mut canonical = store.begin_write().unwrap();
     assert!(canonical
         .remove_path_trees(&[r"C:\Parent\new\leaf.txt".into()])
-        .unwrap());
+        .unwrap()
+        .is_some());
     canonical.finish().unwrap();
     assert_eq!(installed_paths(&store), [r"D:\pArEnT", r"c:\Parent"]);
 }
@@ -591,5 +622,76 @@ fn reconciliation_statements_use_the_path_index() {
                 .all(|detail| !detail.contains("SCAN indexed_entries")),
             "{plan:?}",
         );
+    }
+}
+
+#[test]
+fn grouped_inserts_count_only_new_rows_and_keep_search_in_sync() {
+    let directory = TestDirectory::new();
+    let catalog = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();
+    let rows: Vec<_> = (0..43).map(|i| record(&format!("needle-{i}"))).collect();
+    let mut connection = catalog.connect().unwrap();
+    let tx = connection.transaction().unwrap();
+    assert_eq!(insert_records(&tx, &rows[..7], true).unwrap(), 7);
+    assert_eq!(insert_records(&tx, &rows, true).unwrap(), 36);
+    assert!(insert_records(&tx, &rows, false).is_err());
+    let hits: usize = tx
+        .query_row(
+            "SELECT COUNT(*) FROM indexed_entry_fts WHERE indexed_entry_fts MATCH 'nee'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(hits, rows.len());
+    tx.rollback().unwrap();
+    assert_eq!(
+        connection
+            .query_row("SELECT COUNT(*) FROM indexed_entries", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+#[ignore = "times single-row and grouped inserts on disposable search catalogs"]
+fn benchmark_catalog_insert_batches() {
+    let rows: Vec<_> = (0..32768)
+        .map(|i| record(&format!("holiday-photo-{i:05}.jpg")))
+        .collect();
+    for trial in 0..5 {
+        for grouped in [trial % 2 == 0, trial % 2 != 0] {
+            let directory = TestDirectory::new();
+            let catalog = IndexedCatalogStore::open(directory.0.join("catalog.db")).unwrap();
+            let mut connection = catalog.connect().unwrap();
+            let start = std::time::Instant::now();
+            let tx = connection.transaction().unwrap();
+            for batch in rows.chunks(2048) {
+                if grouped {
+                    assert_eq!(
+                        insert_records(&tx, batch, false).unwrap(),
+                        batch.len()
+                    );
+                } else {
+                    let mut insert = tx.prepare_cached("INSERT INTO indexed_entries(path,normalized_name,kind,size_bytes) VALUES(?,?,?,?)").unwrap();
+                    for entry in batch {
+                        insert
+                            .execute(rusqlite::params![
+                                entry.path,
+                                entry.normalized_name,
+                                kind_to_int(entry.kind),
+                                entry.size_bytes
+                            ])
+                            .unwrap();
+                    }
+                }
+            }
+            tx.commit().unwrap();
+            eprintln!(
+                "grouped={grouped} rows={} elapsed_ms={}",
+                rows.len(),
+                start.elapsed().as_millis()
+            );
+        }
     }
 }

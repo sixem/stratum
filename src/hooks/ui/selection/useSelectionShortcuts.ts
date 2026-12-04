@@ -87,6 +87,10 @@ export const useSelectionShortcuts = ({
       ArrowDown: handleArrow,
       ArrowLeft: handleArrow,
       ArrowRight: handleArrow,
+      "Shift+ArrowUp": handleArrow,
+      "Shift+ArrowDown": handleArrow,
+      "Shift+ArrowLeft": handleArrow,
+      "Shift+ArrowRight": handleArrow,
     });
 
     return () => unsubscribe();
@@ -140,7 +144,7 @@ export const useSelectionShortcuts = ({
       if (event.repeat || event.isComposing) return;
       if (settingsOpen || contextMenuOpen || searchOverlayOpen) return;
       if (previewOpen) return;
-      if (loading) return;
+      if (loading || blockReveal) return;
 
       const active = document.activeElement;
       if (isEditableElement(active)) return;
@@ -169,6 +173,7 @@ export const useSelectionShortcuts = ({
   }, [
     contextMenuOpen,
     getSelectionTarget,
+    blockReveal,
     loading,
     mainRef,
     onOpenDir,

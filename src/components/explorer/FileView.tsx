@@ -1,5 +1,5 @@
 // Switches between list and grid file views.
-import { Suspense, lazy, useCallback, useEffect, useRef } from "react";
+import { Suspense, useCallback, useEffect, useRef } from "react";
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -9,24 +9,25 @@ import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type {
   EntryMeta,
-  EntryMetaLookup,
+  EntryMetaSource,
   FileEntry,
   DriveInfo,
   RenameCommitReason,
   SortState,
   RequestScopedThumbnails,
-  ThumbnailLookup,
+  SetVisibleThumbnails,
+  ThumbnailSource,
   ViewMode,
   Place,
+  FolderMapCommands,
 } from "@/types";
 import { LoadingIndicator } from "@/components/primitives/LoadingIndicator";
 import { PerfProfiler } from "@/components/diagnostics/PerfProfiler";
 import { StartLander } from "./StartLander";
 
-const loadFileList = () => import("./FileList");
-const loadFileGrid = () => import("./FileGrid");
-const FileList = lazy(loadFileList);
-const FileGrid = lazy(loadFileGrid);
+import { FileList, FileGrid, FolderMap, loadFileList, loadFileGrid } from "./folderRenderers";
+import { getPaneSessionStore } from "@/modules/sessionStore";
+import { folderPathKey } from "@/lib/paths";
 
 type FileViewProps = {
   pane?: "main" | "bottom";
@@ -51,7 +52,10 @@ type FileViewProps = {
   onOpenPlaceNewTab?: (path: string) => void;
   canGoUp: boolean;
   onGoUp: () => void;
+  onClearSearch?: () => void;
   searchQuery: string;
+  unsupportedNameCount?: number;
+  confirmedQueryKey?: string | null;
   viewKey: string;
   scrollRestoreKey: string;
   scrollRestoreTop: number;
@@ -63,7 +67,7 @@ type FileViewProps = {
   onSortChange: (next: SortState) => void;
   selectedPaths: Set<string>;
   onSetSelection: (paths: string[], anchor?: string) => void;
-  onOpenDir: (path: string) => void;
+  onOpenDir: (path: string, intent?: "listing") => void;
   onOpenDirNewTab?: (path: string) => void;
   onOpenEntry: (path: string) => void;
   onSelectItem: (path: string, index: number, event: ReactMouseEvent) => void;
@@ -76,11 +80,14 @@ type FileViewProps = {
   onRenameChange: (value: string) => void;
   onRenameCommit: (reason: RenameCommitReason) => void;
   onRenameCancel: () => void;
-  entryMeta: EntryMetaLookup;
+  // Stable sources: the grid and list subscribe to them so that loading
+  // metadata and thumbnails re-renders only the visible view.
+  entryMeta: EntryMetaSource;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   thumbnailsEnabled: boolean;
-  thumbnails: ThumbnailLookup;
+  thumbnails: ThumbnailSource;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbnailFit: ThumbnailFit;
   thumbnailAppIcons: boolean;
   thumbnailFolders: boolean;
@@ -108,10 +115,19 @@ type FileViewProps = {
     event: ReactPointerEvent,
     target: { name: string; path: string; isDir: boolean },
   ) => void;
+  // Folder map nodes open the shared folder menu, with the map's own commands on top.
+  folderMapCommands?: FolderMapCommands;
   onEntryPreviewPress?: (path: string) => boolean;
   onEntryPreviewRelease?: (path: string) => boolean;
   dropTargetPath?: string | null;
-  onStartDragOut?: (paths: string[], folderPath?: string) => void;
+  onStartDragOut?: import("@/types").EntryDragHandler;
+};
+
+// The most recently selected folder in the list or grid, which the map opens on.
+const selectedFolder = (selected: Set<string>, entries: Map<string, FileEntry>) => {
+  let folder: string | undefined;
+  for (const path of selected) if (entries.get(path)?.isDir) folder = path;
+  return folder;
 };
 
 export const FileView = ({
@@ -133,9 +149,11 @@ export const FileView = ({
   onOpenPlaceNewTab,
   canGoUp,
   onGoUp,
+  onClearSearch,
   thumbnailsEnabled,
   thumbnails,
   onRequestThumbs,
+  setVisibleThumbnails,
   thumbnailFit,
   thumbnailAppIcons,
   thumbnailFolders,
@@ -170,6 +188,9 @@ export const FileView = ({
   onCreateFile,
   ...viewProps
 }: FileViewProps) => {
+  const useSession = getPaneSessionStore(pane);
+  const visit = useSession(s => s.tabs.find(tab => tab.id === s.activeTabId)?.mapVisit);
+  const removalScope = JSON.stringify([viewProps.viewKey, viewProps.confirmedQueryKey, viewProps.searchQuery, sortState.key, sortState.dir]);
   // Cache the last stable auto-grid width so we can avoid a layout jump
   // when the new-tab lander temporarily unmounts the grid.
   const autoGridViewportWidthRef = useRef<number | null>(null);
@@ -186,6 +207,7 @@ export const FileView = ({
   if (showLander) {
     return (
       <StartLander
+        pane={pane}
         recentJumps={recentJumps}
         onOpenRecent={onOpenRecent}
         onOpenRecentNewTab={onOpenRecentNewTab}
@@ -201,6 +223,9 @@ export const FileView = ({
       />
     );
   }
+  if (visit && viewProps.loading && folderPathKey(visit.path) === folderPathKey(currentPath)) {
+    return <div className="loading-splash"><LoadingIndicator /></div>;
+  }
   return (
     <Suspense
       fallback={
@@ -209,15 +234,22 @@ export const FileView = ({
         </div>
       }
     >
-      {viewMode === "thumbs" ? (
+      {visit && folderPathKey(visit.path) === folderPathKey(currentPath) ? (
+        <FolderMap key={visit.id} visit={visit} entries={viewProps.entryByPath} onBrowse={viewProps.onOpenDir} pane={pane}
+          onOpenNewTab={viewProps.onOpenDirNewTab} commands={viewProps.folderMapCommands}
+          focus={selectedFolder(viewProps.selectedPaths, viewProps.entryByPath)} />
+      ) : viewMode === "thumbs" ? (
         <PerfProfiler id="file-grid">
           <FileGrid
             view={{
               ...viewProps,
+              removalScope,
+              sortState,
               currentPath,
               smoothScroll,
               canGoUp,
               onGoUp,
+              onClearSearch,
             }}
             selection={{
               pendingDeletePaths,
@@ -247,6 +279,7 @@ export const FileView = ({
               thumbnailsEnabled,
               thumbnails,
               onRequestThumbs,
+              setVisibleThumbnails,
               thumbnailFit,
               thumbnailAppIcons,
               thumbnailFolders,
@@ -296,10 +329,13 @@ export const FileView = ({
           <FileList
             view={{
               ...viewProps,
+              removalScope,
+              sortState,
               currentPath,
               smoothScroll,
               canGoUp,
               onGoUp,
+              onClearSearch,
             }}
             selection={{
               pendingDeletePaths,
@@ -326,7 +362,6 @@ export const FileView = ({
               onRequestMeta: viewProps.onRequestMeta,
             }}
             list={{
-              sortState,
               onSortChange,
               categoryTinting,
               nameEllipsis: gridNameEllipsis,

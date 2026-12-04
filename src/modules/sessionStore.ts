@@ -1,3 +1,4 @@
+import { resolveCrumbTrailPath } from "@/lib/crumbTrail";
 // Persistent session state for tabs and view settings.
 import { createWithEqualityFn } from "zustand/traditional";
 import type { SortDir, SortKey, SortState, Tab, ViewMode } from "@/types";
@@ -87,6 +88,7 @@ export const prepareSessionRestore = (layout: SessionState, gridSize: TabGridSiz
       const id = createTab(tab.path).id;
       const copy = { id, sort: { ...tab.sort } };
       if (tab.kind === "terminal") return { ...tab, ...copy, terminal: { ...tab.terminal, key: shells?.get(tab.terminal) ?? id } };
+      if (tab.kind === "remote") return { ...tab, ...copy, remoteHistory: undefined };
       const split = tab.split && { ...tab.split, terminal: { ...tab.split.terminal, key: shells?.get(tab.split.terminal) ?? id } };
       return { ...tab, ...copy, split };
     });
@@ -161,13 +163,13 @@ const coerceTabs = (value: unknown) => {
       if (typeof tab.id !== "string" || typeof tab.path !== "string") return null;
       const content = readTabContent(tab, tab.id);
       if (!content) return null;
-      const path = content.kind === "terminal" ? "" : tab.path;
+      const path = content.kind !== "folder" ? "" : tab.path;
       return {
         id: tab.id,
         ...content,
         path,
         anchored: tab.anchored === true ? true : undefined,
-        crumbTrailPath: content.kind === "terminal" ? "" : coerceCrumbTrailPath(tab.crumbTrailPath, path),
+        crumbTrailPath: content.kind === "remote" ? resolveCrumbTrailPath(content.remote.path, typeof tab.crumbTrailPath === "string" ? tab.crumbTrailPath : "", true) : content.kind !== "folder" ? "" : coerceCrumbTrailPath(tab.crumbTrailPath, path),
         viewMode: coerceViewMode(tab.viewMode),
         gridSize: coerceTabGridSize(tab.gridSize),
         gridAutoColumns: coerceTabAutoColumns(tab.gridAutoColumns),
@@ -255,6 +257,36 @@ const writeStoredSession = (key: string, session: SessionState) => {
   }
 };
 
+// Recently closed tabs are kept beside the session, without their back/forward history.
+const CLOSED_TABS_STORED = 10;
+const closedTabsKey = (key: string) => `${key}.closed`;
+
+const readClosedTabs = (key: string): ClosedTab[] => {
+  try {
+    if (!("localStorage" in globalThis)) return [];
+    const raw = globalThis.localStorage.getItem(closedTabsKey(key));
+    const stored = raw ? JSON.parse(raw) as unknown : null;
+    if (!Array.isArray(stored)) return [];
+    return stored.flatMap((entry: { tab?: unknown; index?: unknown }) => {
+      const [tab] = coerceTabs([entry?.tab]);
+      const index = typeof entry?.index === "number" && entry.index >= 0 ? Math.floor(entry.index) : 0;
+      return tab ? [{ tab, index }] : [];
+    }).slice(0, CLOSED_TABS_STORED);
+  } catch {
+    return [];
+  }
+};
+
+const writeClosedTabs = (key: string, closedTabs: ClosedTab[]) => {
+  try {
+    if (!("localStorage" in globalThis)) return;
+    const stored = closedTabs.slice(0, CLOSED_TABS_STORED).map(({ tab, index }) => ({ tab, index }));
+    globalThis.localStorage.setItem(closedTabsKey(key), JSON.stringify(stored));
+  } catch {
+    // Ignore storage errors.
+  }
+};
+
 const applyUpdater = <T,>(value: T, updater: T | ((prev: T) => T)) => {
   return typeof updater === "function" ? (updater as (prev: T) => T)(value) : updater;
 };
@@ -277,8 +309,8 @@ const createSessionStore = (key: string) => {
 
   const store = createWithEqualityFn<SessionStore>((set) => ({
     ...readStoredSession(key),
-    // Keep undo history for this pane even if its view unmounts.
-    closedTabs: [],
+    // Keep undo history for this pane even if its view unmounts, and across restarts.
+    closedTabs: readClosedTabs(key),
     restoreRevision: 0,
     setTabs: (updater) =>
       set((state) => {
@@ -328,6 +360,7 @@ const createSessionStore = (key: string) => {
   }));
 
   store.subscribe((state, previous) => {
+    if (state.closedTabs !== previous.closedTabs) writeClosedTabs(key, state.closedTabs);
     if (state.tabs === previous.tabs && state.activeTabId === previous.activeTabId &&
         state.recentJumps === previous.recentJumps) return;
 

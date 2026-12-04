@@ -1,5 +1,6 @@
 // Returns focus to the surrounding view without changing the field's value.
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 
 const textInputTypes = new Set(["text", "search", "number", "email", "password", "tel", "url"]);
 
@@ -36,4 +37,11 @@ export const focusFilePaneBackground = (event: ReactPointerEvent<HTMLElement>) =
   if (!(event.target instanceof Element) || event.target.closest(fileViewControls)) return;
   // Marquee selection prevents the pointer event's native focus change.
   event.currentTarget.focus({ preventScroll: true });
+};
+
+// Focus the file pane the user last worked in, so keyboard navigation keeps working.
+export const focusActiveFilePane = () => {
+  const layout = useBottomPaneStore.getState();
+  const pane = layout.open && layout.active ? "bottom" : "main";
+  document.querySelector<HTMLElement>(`[data-file-pane="${pane}"]`)?.focus({ preventScroll: true });
 };

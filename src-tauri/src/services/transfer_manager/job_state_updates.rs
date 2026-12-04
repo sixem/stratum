@@ -143,6 +143,7 @@ pub(super) fn mark_queued_job_finished(
         let mut guard = inner.state.lock().ok()?;
         let mut queued = guard.remove_queued_job(job_id)?;
         queued.request.snapshot.status = status;
+        queued.request.snapshot.counts = queued.request.operation.unstarted_counts();
         queued.request.snapshot.phase = TransferJobPhase::Finalizing;
         guard.push_completed_job(queued.request.snapshot.clone());
         let snapshot = snapshot_from_state(&mut guard);
@@ -179,6 +180,7 @@ pub(super) fn mark_job_finished(
         active.snapshot.status = status;
         active.snapshot.phase = TransferJobPhase::Finalizing;
         active.snapshot.destination = destination;
+        active.snapshot.counts = outcome.counts;
         guard.push_completed_job(active.snapshot);
         snapshot_from_state(&mut guard)
     };

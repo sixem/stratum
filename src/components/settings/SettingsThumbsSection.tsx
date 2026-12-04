@@ -1,10 +1,11 @@
 // Thumbnail generation and preview tuning.
+import { SettingsPills } from "./SettingsPills";
 import { shallow } from "zustand/shallow";
 import { PressButton } from "@/components/primitives/PressButton";
 import { useSettingsStore } from "@/modules";
 import { useDeferredRange } from "./useDeferredRange";
 
-import { SettingsItem } from "./SettingsItem";
+import { SettingsGroup, SettingsItem } from "./SettingsItem";
 import type { SettingsItemText } from "./SettingsItem";
 
 export const THUMBS_SETTINGS_ITEMS = {
@@ -16,14 +17,10 @@ export const THUMBS_SETTINGS_ITEMS = {
     label: "Thumbnail size",
     description: "Max edge size for generated previews.",
   },
-  imageFormat: {
-    label: "Thumbnail format",
-    description: "Choose the image format used to store thumbnails.",
-    keywords: "image format WebP JPEG cache",
-  },
   quality: {
-    label: "Quality (JPEG)",
-    description: "Balance size against visual detail.",
+    label: "Thumbnail quality",
+    description: "Balance size against visual detail. Transparent images are always stored losslessly.",
+    keywords: "JPEG WebP format cache",
   },
   folderPreviews: {
     label: "Folder previews",
@@ -63,7 +60,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
     thumbnailsEnabled,
     thumbnailSize,
     thumbnailQuality,
-    thumbnailFormat,
     thumbnailFolders,
     thumbnailVideos,
     thumbnailSvgs,
@@ -75,7 +71,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       thumbnailsEnabled: state.thumbnailsEnabled,
       thumbnailSize: state.thumbnailSize,
       thumbnailQuality: state.thumbnailQuality,
-      thumbnailFormat: state.thumbnailFormat,
       thumbnailFolders: state.thumbnailFolders,
       thumbnailVideos: state.thumbnailVideos,
       thumbnailSvgs: state.thumbnailSvgs,
@@ -86,7 +81,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
     shallow,
   );
   const isThumbsDisabled = !thumbnailsEnabled;
-  const canAdjustQuality = !isThumbsDisabled && thumbnailFormat === "jpeg";
   const sizeRange = useDeferredRange({
     value: thumbnailSize,
     onCommit: (value) => updateSettings({ thumbnailSize: value }),
@@ -95,15 +89,13 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
     value: thumbnailQuality,
     onCommit: (value) => updateSettings({ thumbnailQuality: value }),
   });
-  const qualityLabel =
-    thumbnailFormat === "jpeg" ? `${qualityRange.draft}%` : "Lossless";
 
   return (
-    <section className="settings-section" id={sectionId}>
-      <div className="settings-section-title">Thumbnails</div>
+    <SettingsGroup id={sectionId} title="Thumbnails" items={Object.values(THUMBS_SETTINGS_ITEMS)}>
       <SettingsItem item={THUMBS_SETTINGS_ITEMS.enable}>
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.enable.label}
             type="checkbox"
             checked={thumbnailsEnabled}
             onChange={(event) =>
@@ -118,6 +110,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
           <input
             type="range"
             className="ui-range"
+            aria-label={THUMBS_SETTINGS_ITEMS.size.label}
             min={SIZE_MIN}
             max={SIZE_MAX}
             step={SIZE_STEP}
@@ -128,25 +121,6 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
         </div>
       </SettingsItem>
       <SettingsItem
-        item={THUMBS_SETTINGS_ITEMS.imageFormat}
-        className={isThumbsDisabled ? "is-disabled" : undefined}
-      >
-        <div className="settings-pills" role="group" aria-label={THUMBS_SETTINGS_ITEMS.imageFormat.label}>
-          {(["webp", "jpeg"] as const).map((format) => (
-            <PressButton
-              key={format}
-              type="button"
-              aria-pressed={thumbnailFormat === format}
-              className={`settings-pill${thumbnailFormat === format ? " is-active" : ""}`}
-              disabled={isThumbsDisabled}
-              onClick={() => updateSettings({ thumbnailFormat: format })}
-            >
-              {format === "webp" ? "WebP" : "JPEG"}
-            </PressButton>
-          ))}
-        </div>
-      </SettingsItem>
-      <SettingsItem
         item={THUMBS_SETTINGS_ITEMS.quality}
         className={isThumbsDisabled ? "is-disabled" : undefined}
       >
@@ -154,13 +128,14 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
           <input
             type="range"
             className="ui-range"
+            aria-label={THUMBS_SETTINGS_ITEMS.quality.label}
             min={QUALITY_MIN}
             max={QUALITY_MAX}
             step={QUALITY_STEP}
-            disabled={!canAdjustQuality}
+            disabled={isThumbsDisabled}
             {...qualityRange.bind}
           />
-          <span className="settings-value">{qualityLabel}</span>
+          <span className="settings-value">{qualityRange.draft}%</span>
         </div>
       </SettingsItem>
       <SettingsItem
@@ -169,6 +144,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       >
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.folderPreviews.label}
             type="checkbox"
             checked={thumbnailFolders}
             disabled={isThumbsDisabled}
@@ -185,6 +161,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       >
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.videoPreviews.label}
             type="checkbox"
             checked={thumbnailVideos}
             disabled={isThumbsDisabled}
@@ -201,6 +178,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       >
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.svgPreviews.label}
             type="checkbox"
             checked={thumbnailSvgs}
             disabled={isThumbsDisabled}
@@ -214,6 +192,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
       <SettingsItem item={THUMBS_SETTINGS_ITEMS.appIcons}>
         <label className="settings-toggle">
           <input
+            aria-label={THUMBS_SETTINGS_ITEMS.appIcons.label}
             type="checkbox"
             checked={thumbnailAppIcons}
             onChange={(event) =>
@@ -227,7 +206,7 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
         item={THUMBS_SETTINGS_ITEMS.display}
         className={isThumbsDisabled ? "is-disabled" : undefined}
       >
-        <div className="settings-pills" role="group" aria-label="Thumbnail display">
+        <SettingsPills aria-label="Thumbnail display">
           <PressButton
             type="button"
             disabled={isThumbsDisabled}
@@ -244,8 +223,8 @@ export const SettingsThumbsSection = ({ sectionId }: SettingsThumbsSectionProps)
           >
             Fit
           </PressButton>
-        </div>
+        </SettingsPills>
       </SettingsItem>
-    </section>
+    </SettingsGroup>
   );
 };

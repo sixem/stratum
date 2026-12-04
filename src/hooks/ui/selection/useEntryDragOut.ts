@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { DragEvent, MouseEvent, PointerEvent } from "react";
 import { DRAG_THRESHOLD_PX } from "@/constants";
+import type { EntryDragHandler } from "@/types";
 
 type EntryDragOptions = {
   selected: Set<string>;
   onSetSelection: (paths: string[], anchor?: string) => void;
-  onStartDrag?: (paths: string[], folderPath?: string) => void;
+  onStartDrag?: EntryDragHandler;
   loading: boolean;
 };
 
@@ -54,8 +55,8 @@ export const useEntryDragOut = ({ selected, onSetSelection, onStartDrag, loading
     const source = event.target;
     if (loading || !onStartDrag || !(source instanceof Element)) return;
     const entry = source.closest<HTMLElement>('[data-drag-source="true"]');
-    const path = entry?.dataset.path;
-    if (!path) return;
+    const path = entry?.dataset.remotePath ?? entry?.dataset.path;
+    if (!entry || !path) return;
 
     // Capture on the original child so a fast exit still delivers movement and
     // ordinary clicks, double-clicks and row selection keep their original target.
@@ -83,7 +84,9 @@ export const useEntryDragOut = ({ selected, onSetSelection, onStartDrag, loading
     release();
     suppressClick.current = true;
     if (selection !== selected || !selected.has(start.path)) onSetSelection(paths, start.path);
-    onStartDrag(paths, start.isFolder ? start.path : undefined);
+    onStartDrag(paths, start.isFolder ? start.path : undefined, {
+      x: event.clientX, y: event.clientY, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey,
+    });
   };
 
   const endPress = (event: PointerEvent) => {

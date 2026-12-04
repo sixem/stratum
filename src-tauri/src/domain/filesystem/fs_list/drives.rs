@@ -98,18 +98,18 @@ fn drive_label(_path: &str) -> Option<String> {
     None
 }
 
-pub fn list_drive_info() -> Vec<DriveInfo> {
-    list_drives()
-        .into_iter()
-        .map(|path| {
-            let (free, total) = drive_space(&path);
-            let label = drive_label(&path);
-            DriveInfo {
-                path,
-                free,
-                total,
-                label,
-            }
-        })
-        .collect()
+// Space and label for one drive root such as "C:\". Each drive is asked separately,
+// because a slow drive (often a network share) can take seconds to answer.
+pub fn drive_info(path: String) -> Result<DriveInfo, String> {
+    if !list_drives().contains(&path) {
+        return Err(format!("{path} is not a drive"));
+    }
+    let (free, total) = drive_space(&path);
+    let label = drive_label(&path);
+    Ok(DriveInfo {
+        path,
+        free,
+        total,
+        label,
+    })
 }

@@ -15,7 +15,7 @@ pub struct FileEntry {
     pub modified: Option<u64>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
     Name,
@@ -23,7 +23,7 @@ pub enum SortKey {
     Modified,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SortDir {
     Asc,
@@ -45,7 +45,7 @@ pub enum FilePane {
     Bottom,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListDirOptions {
     pub sort: Option<SortState>,
@@ -54,6 +54,11 @@ pub struct ListDirOptions {
     pub include_meta: Option<bool>,
     // Generation counter from the UI; newer generations cancel older scans.
     pub generation: Option<u64>,
+    // The generation of a complete name-sorted listing that may be reused.
+    pub snapshot_generation: Option<u64>,
+    pub capture_name_snapshot: Option<bool>,
+    // False leaves out items Windows marks hidden. Missing means show everything.
+    pub show_hidden: Option<bool>,
     #[serde(default)]
     pub pane: FilePane,
 }
@@ -63,6 +68,17 @@ pub struct ListDirOptions {
 pub struct ListDirResult {
     pub entries: Vec<FileEntry>,
     pub total_count: usize,
+    pub unsupported_name_count: usize,
+}
+
+/// Fresh listing rows for entries a folder watch reported as changed.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirChildrenResult {
+    pub entries: Vec<FileEntry>,
+    /// An existing entry has a name the listing hides, so only a full listing
+    /// can keep the folder counts right.
+    pub unsupported: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -70,6 +86,7 @@ pub struct ListDirResult {
 pub struct ListDirWithParentResult {
     pub entries: Vec<FileEntry>,
     pub total_count: usize,
+    pub unsupported_name_count: usize,
     pub parent_path: Option<String>,
 }
 
@@ -120,11 +137,34 @@ pub struct DriveInfo {
     pub label: Option<String>,
 }
 
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CopyOptions {
+    #[serde(default)]
+    pub decisions: Vec<CopyConflictChoice>,
+    pub work: Option<super::transfer::TransferManifestWork>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CopyOptions {
-    pub overwrite_paths: Option<Vec<String>>,
-    pub skip_paths: Option<Vec<String>>,
+pub struct CopyConflictChoice {
+    pub source_path: PathBuf,
+    pub destination_path: PathBuf,
+    #[serde(flatten)]
+    pub action: CopyAction,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CopyAction {
+    Skip,
+    Overwrite {
+        destination_version: Option<super::transfer::OverwriteVersion>,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -138,10 +178,21 @@ pub enum TransferMode {
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferOptions {
+    // The conflict picker omits these roots before submitting a Work job.
+    #[serde(default)]
+    pub skipped_by_prompt: usize,
     pub mode: Option<TransferMode>,
     pub overwrite: Option<bool>,
     pub overwrite_paths: Option<HashSet<PathBuf>>,
+    pub reviewed_overwrites: Option<std::collections::HashMap<PathBuf, ReviewedDestination>>,
     pub protected_folder: Option<super::CreatedFolder>,
     // Undo requires an identity for every requested source.
     pub expected_sources: Option<std::collections::HashMap<String, super::EntryIdentity>>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewedDestination {
+    pub destination_path: PathBuf,
+    pub destination_version: super::transfer::OverwriteVersion,
 }

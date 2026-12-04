@@ -1,5 +1,6 @@
 // Pure geometry and selection helpers for drag-selection.
 // The hook owns DOM events and measurements, while this module keeps the math testable.
+import type { EntryItem } from "@/lib/entryItems";
 
 export type SelectionBox = {
   left: number;
@@ -8,22 +9,17 @@ export type SelectionBox = {
   height: number;
 };
 
-export type SelectionLayoutItem = {
-  path: string;
-  selectable: boolean;
-};
-
 export type SelectionLayout =
   | {
       kind: "list";
-      items: SelectionLayoutItem[];
+      items: EntryItem[];
       itemHeight: number;
       rowHeight: number;
       insetTop?: number;
     }
   | {
       kind: "grid";
-      items: SelectionLayoutItem[];
+      items: EntryItem[];
       columnCount: number;
       columnWidth: number;
       rowHeight: number;
@@ -55,7 +51,7 @@ export type CachedSelectionItem = {
 
 type ListLayoutSnapshot = {
   kind: "list";
-  items: SelectionLayoutItem[];
+  items: EntryItem[];
   itemHeight: number;
   rowHeight: number;
   insetTop: number;
@@ -63,7 +59,7 @@ type ListLayoutSnapshot = {
 
 type GridLayoutSnapshot = {
   kind: "grid";
-  items: SelectionLayoutItem[];
+  items: EntryItem[];
   columnCount: number;
   columnWidth: number;
   rowHeight: number;
@@ -241,6 +237,13 @@ export const computeDragSelectionGeometry = ({
   };
 };
 
+// Resolve only rows intersecting the drag. The list also permits selecting its parent row.
+const selectablePath = (item: EntryItem, kind: SelectionLayout["kind"]) => {
+  if (item.presence === "removed" || item.presence === "pending-removal") return null;
+  if (item.type === "parent") return kind === "list" ? item.path : null;
+  return item.entry.path;
+};
+
 const selectFromListLayout = (layout: ListLayoutSnapshot, rect: ContentRect, canSelectPath: (path: string) => boolean) => {
   const orderedPaths: string[] = [];
   const { items, itemHeight, rowHeight, insetTop } = layout;
@@ -260,9 +263,8 @@ const selectFromListLayout = (layout: ListLayoutSnapshot, rect: ContentRect, can
     const rowTop = insetTop + index * itemHeight;
     const rowBottom = rowTop + rowHeight;
     if (rowBottom < top || rowTop > bottom) continue;
-    const item = items[index];
-    if (!item?.selectable || !canSelectPath(item.path)) continue;
-    orderedPaths.push(item.path);
+    const path = selectablePath(items[index], "list");
+    if (path !== null && canSelectPath(path)) orderedPaths.push(path);
   }
 
   return orderedPaths;
@@ -319,9 +321,8 @@ const selectFromGridLayout = (layout: GridLayoutSnapshot, rect: ContentRect, can
       if (itemRight < rectLeft || itemLeft > rectRight) continue;
       const index = rowIndex + col;
       if (index >= items.length) continue;
-      const item = items[index];
-      if (!item.selectable || !canSelectPath(item.path)) continue;
-      orderedPaths.push(item.path);
+      const path = selectablePath(items[index], "grid");
+      if (path !== null && canSelectPath(path)) orderedPaths.push(path);
     }
   }
 

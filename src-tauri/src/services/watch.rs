@@ -1,4 +1,7 @@
 // Directory watch state and event emission for lightweight refresh signals.
+// Native notifications are merged per watch in `batch` before they reach the UI.
+mod batch;
+
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +15,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::indexed_search::IndexedSearchHandle;
+use batch::{spawn_watch_batcher, WatchBatch, WatchSignal};
 
 #[derive(Clone, Default)]
 pub struct DirWatchHandle {
@@ -30,13 +34,30 @@ struct DirWatchState {
 #[serde(rename_all = "camelCase")]
 struct DirChangedPayload {
     path: String,
+    /// Entries that were created, removed or otherwise changed.
     paths: Vec<String>,
+    /// Entries that were only written to, so only their size or date changed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    written_paths: Vec<String>,
+    /// Too many entries changed to list; the folder should be listed again.
+    #[serde(skip_serializing_if = "is_false")]
+    overflow: bool,
     #[serde(skip_serializing_if = "is_false")]
     rescan: bool,
     #[serde(skip_serializing_if = "is_false")]
     watch_failed: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    writing: bool,
+}
+
+impl DirChangedPayload {
+    fn from_batch(path: &str, batch: WatchBatch) -> Self {
+        Self {
+            path: path.to_owned(),
+            paths: batch.structural.into_iter().collect(),
+            written_paths: batch.written.into_iter().collect(),
+            overflow: batch.overflow,
+            ..Self::default()
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -133,7 +154,9 @@ enum WatchIssue {
 
 fn watch_issue(target: &Path, result: &notify::Result<Event>) -> Option<WatchIssue> {
     match result {
-        Ok(event) if event.need_rescan() => Some(WatchIssue::Rescan),
+        Ok(event) if event.need_rescan() || event.paths.iter().any(|p| p.to_str().is_none()) => {
+            Some(WatchIssue::Rescan)
+        }
         Ok(event)
             if matches!(event.kind, EventKind::Remove(_))
                 && event.paths.iter().any(|path| path == target) =>
@@ -187,6 +210,14 @@ pub fn open_dir_watch(
     let indexed_search = app_handle
         .try_state::<IndexedSearchHandle>()
         .map(|state| state.inner().clone());
+    let batches = spawn_watch_batcher(active.clone(), {
+        let app_handle = app_handle.clone();
+        let target_path = target_path.clone();
+        let indexed_search = indexed_search.clone();
+        move |batch: WatchBatch| {
+            deliver_watch_batch(&app_handle, &target_path, indexed_search.as_ref(), batch)
+        }
+    })?;
     let mut pending_rename: Option<String> = None;
     let mut watcher = RecommendedWatcher::new(
         move |result: Result<Event, notify::Error>| {
@@ -200,19 +231,25 @@ pub fn open_dir_watch(
                 else {
                     return;
                 };
-                let watch_failed = payload.watch_failed;
-                let _ = app_handle.emit("dir_changed", payload);
-                if !watch_failed {
+                if !payload.watch_failed {
                     if let Some(index) = indexed_search.as_ref() {
                         if let Err(error) = index.queue_visited_folder(&target_path) {
-                            eprintln!("[indexed-search] Could not queue a watcher rescan: {error}");
+                            crate::app_log!(
+                                "[indexed-search] Could not queue a watcher rescan: {error}"
+                            );
                         }
                     }
-                } else {
-                    if let Err(error) = &result {
-                        eprintln!("[watch] Directory watch stopped: {error}");
-                    }
+                } else if let Err(error) = &result {
+                    crate::app_log!("[watch] Directory watch stopped: {error}");
                 }
+                // The rescan covers every change still waiting in the batch.
+                let app_handle = app_handle.clone();
+                let _ = batches.send(WatchSignal::Immediate {
+                    flush: Box::new(move || {
+                        let _ = app_handle.emit("dir_changed", payload);
+                    }),
+                    discard_pending: true,
+                });
                 return;
             }
             let Ok(event) = result else {
@@ -222,65 +259,69 @@ pub fn open_dir_watch(
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
             }
-            if let Some(index) = indexed_search.as_ref().filter(|index| index.is_enabled()) {
-                let paths = indexed_watch_paths(target, &event);
-                if !paths.is_empty() {
-                    if let Err(error) =
-                        index.queue_watched_paths(&paths, indexed_size_change(&event))
-                    {
-                        eprintln!(
-                            "[indexed-search] Could not queue a folder notification: {error}"
-                        );
-                    }
-                }
-            }
             let event_paths: Vec<String> = event
                 .paths
                 .iter()
-                .map(|path| path.to_string_lossy().to_string())
+                .filter_map(|path| path.to_str().map(str::to_owned))
                 .collect();
             if let EventKind::Modify(ModifyKind::Name(mode)) = event.kind {
-                match mode {
-                    RenameMode::From => {
-                        pending_rename = event_paths.first().cloned();
-                        // A move out of the folder can arrive without a To event.
-                    }
-                    RenameMode::To => {
-                        if let (Some(from), Some(to)) = (pending_rename.take(), event_paths.first())
-                        {
-                            let payload = DirRenamePayload {
+                let rename =
+                    match mode {
+                        RenameMode::From => {
+                            pending_rename = event_paths.first().cloned();
+                            // A move out of the folder can arrive without a To event.
+                            None
+                        }
+                        RenameMode::To => pending_rename
+                            .take()
+                            .zip(event_paths.first().cloned())
+                            .map(|(from, to)| DirRenamePayload {
                                 path: target_path.clone(),
                                 from: from.clone(),
                                 to: to.clone(),
-                                paths: vec![from, to.clone()],
-                            };
-                            let _ = app_handle.emit("dir_rename", payload);
-                            return;
+                                paths: vec![from, to],
+                            }),
+                        RenameMode::Both => {
+                            pending_rename = None;
+                            match event_paths.as_slice() {
+                                [from, to, ..] => Some(DirRenamePayload {
+                                    path: target_path.clone(),
+                                    from: from.clone(),
+                                    to: to.clone(),
+                                    paths: event_paths.clone(),
+                                }),
+                                _ => None,
+                            }
                         }
-                    }
-                    RenameMode::Both => {
-                        pending_rename = None;
-                        if event.paths.len() >= 2 {
-                            let payload = DirRenamePayload {
-                                path: target_path.clone(),
-                                from: event.paths[0].to_string_lossy().to_string(),
-                                to: event.paths[1].to_string_lossy().to_string(),
-                                paths: event_paths.clone(),
-                            };
+                        _ => None,
+                    };
+                if let Some(payload) = rename {
+                    queue_indexed_rename(indexed_search.as_ref(), target, &event);
+                    let app_handle = app_handle.clone();
+                    let _ = batches.send(WatchSignal::Immediate {
+                        flush: Box::new(move || {
                             let _ = app_handle.emit("dir_rename", payload);
-                            return;
-                        }
-                    }
-                    _ => {}
+                        }),
+                        discard_pending: false,
+                    });
+                    return;
                 }
             }
-            let payload = DirChangedPayload {
-                path: target_path.clone(),
+            let indexed = indexed_search
+                .as_ref()
+                .filter(|index| index.is_enabled())
+                .map(|_| {
+                    indexed_watch_paths(target, &event)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let _ = batches.send(WatchSignal::Changed {
                 paths: event_paths,
-                writing: indexed_size_change(&event),
-                ..DirChangedPayload::default()
-            };
-            let _ = app_handle.emit("dir_changed", payload);
+                written: indexed_size_change(&event),
+                indexed,
+            });
         },
         notify::Config::default(),
     )
@@ -291,6 +332,53 @@ pub fn open_dir_watch(
         .map_err(|error| error.to_string())?;
 
     Ok(watcher)
+}
+
+// Renames skip the batch so the UI sees them in order. Their indexed-search
+// update is small, so it is queued right away.
+fn queue_indexed_rename(
+    indexed_search: Option<&IndexedSearchHandle>,
+    target: &Path,
+    event: &Event,
+) {
+    let Some(index) = indexed_search.filter(|index| index.is_enabled()) else {
+        return;
+    };
+    let paths = indexed_watch_paths(target, event);
+    if paths.is_empty() {
+        return;
+    }
+    if let Err(error) = index.queue_watched_paths(&paths, false) {
+        crate::app_log!("[indexed-search] Could not queue a folder notification: {error}");
+    }
+}
+
+// Sends one merged update to the UI and queues its paths for indexed search.
+fn deliver_watch_batch(
+    app_handle: &AppHandle,
+    target_path: &str,
+    indexed_search: Option<&IndexedSearchHandle>,
+    mut batch: WatchBatch,
+) {
+    if let Some(index) = indexed_search.filter(|index| index.is_enabled()) {
+        let structural = std::mem::take(&mut batch.indexed_structural);
+        let written = std::mem::take(&mut batch.indexed_written);
+        for (paths, size_only) in [(structural, false), (written, true)] {
+            if paths.is_empty() {
+                continue;
+            }
+            let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+            if let Err(error) = index.queue_watched_paths(&paths, size_only) {
+                crate::app_log!("[indexed-search] Could not queue a folder notification: {error}");
+            }
+        }
+    }
+    if batch.has_ui_changes() {
+        let _ = app_handle.emit(
+            "dir_changed",
+            DirChangedPayload::from_batch(target_path, batch),
+        );
+    }
 }
 
 fn indexed_watch_paths<'a>(target: &Path, event: &'a Event) -> Vec<&'a str> {

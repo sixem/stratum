@@ -1,15 +1,17 @@
 // Dedicated bar for the path and search inputs.
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
 import { FileFilterHint } from "@/components/primitives/FileFilterHint";
 import { PressButton } from "@/components/primitives/PressButton";
-import { FilterIcon, LibraryIcon, RefreshIcon } from "@/components/icons";
+import { FilterIcon, LibraryIcon, RefreshIcon, TabCloseIcon } from "@/components/icons";
+import type { useFilterResultSelection } from "@/hooks/ui/selection/useFilterResultSelection";
 import { useIndexedSearchUiStore } from "@/modules";
 
 type PathInputsBarProps = {
   path: string;
   search: string;
   indexedSearchEnabled: boolean;
+  filterSelectionKeys?: ReturnType<typeof useFilterResultSelection>;
   onPathChange: (value: string) => void;
   onSearchChange: (value: string) => void;
   onSubmit: () => void;
@@ -22,6 +24,7 @@ export const PathInputsBar = ({
   path,
   search,
   indexedSearchEnabled,
+  filterSelectionKeys,
   onPathChange,
   onSearchChange,
   onSubmit,
@@ -31,6 +34,22 @@ export const PathInputsBar = ({
 }: PathInputsBarProps) => {
   const openIndexedSearch = useIndexedSearchUiStore((state) => state.openModal);
   const filterHintId = useId();
+  const [refreshCooldown, setRefreshCooldown] = useState(false);
+  const refreshTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+  }, []);
+
+  const handleRefresh = () => {
+    if (refreshTimer.current !== null) return;
+    setRefreshCooldown(true);
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = null;
+      setRefreshCooldown(false);
+    }, 500);
+    onRefresh();
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -59,8 +78,9 @@ export const PathInputsBar = ({
       <PressButton
         type="button"
         className="inputbar-refresh"
-        onClick={onRefresh}
-        disabled={loading}
+        onClick={handleRefresh}
+        pressOnPointerDown={false}
+        disabled={loading || refreshCooldown}
         aria-label="Refresh"
       >
         <RefreshIcon className="btn-icon" />
@@ -72,17 +92,28 @@ export const PathInputsBar = ({
           ref={searchInputRef}
           value={search}
           onChange={(event) => onSearchChange(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-            }
-          }}
+          {...filterSelectionKeys}
           placeholder="Search"
           aria-label="Search current folder"
           aria-describedby={filterHintId}
           spellCheck={false}
           autoComplete="off"
         />
+        {search ? (
+          // Clear the filter and keep typing in the same field.
+          <PressButton
+            type="button"
+            className="inputbar-filter-clear"
+            pressOnPointerDown={false}
+            onClick={() => {
+              onSearchChange("");
+              searchInputRef?.current?.focus();
+            }}
+            aria-label="Clear search"
+          >
+            <TabCloseIcon />
+          </PressButton>
+        ) : null}
         {indexedSearchEnabled ? (
           <PressButton
             type="button"

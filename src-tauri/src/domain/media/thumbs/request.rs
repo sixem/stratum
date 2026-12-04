@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::cache;
-use super::{ThumbFormat, ThumbHit, ThumbOptions, ThumbRequest, ThumbScope};
+use super::{ThumbHit, ThumbOptions, ThumbRequest, ThumbScope};
 use super::{ThumbJob, ThumbKind, ThumbMeta, ThumbnailState};
 
 pub(super) fn request_thumbnails(
@@ -29,6 +29,15 @@ pub(super) fn request_thumbnails(
     let cache_key = build_render_cache_key(&options);
 
     for request in requests.into_iter().rev() {
+        // A scrolled-away view should not keep reading metadata for its old rows.
+        if !state
+            .queue
+            .lock()
+            .expect("thumb queue lock")
+            .is_current(scope)
+        {
+            break;
+        }
         let trimmed = request.path.trim();
         if trimmed.is_empty() {
             continue;
@@ -42,7 +51,7 @@ pub(super) fn request_thumbnails(
         };
         let signature = resolve_request_signature(trimmed, &request, &key);
 
-        let (thumb_path, thumb_id) = build_thumb_path(
+        let (cache_stem, thumb_id) = build_cache_stem(
             &state.cache_dir,
             &input_path,
             &meta,
@@ -50,7 +59,7 @@ pub(super) fn request_thumbnails(
             &options,
             &kind,
         );
-        if cache::has_thumbnail(&thumb_path) {
+        if let Some(thumb_path) = cache::cached_thumbnail(&cache_stem) {
             hits.push(ThumbHit {
                 path: trimmed.to_string(),
                 thumb_path: thumb_path.to_string_lossy().to_string(),
@@ -62,13 +71,16 @@ pub(super) fn request_thumbnails(
 
         enqueue_thumbnail_job(
             state,
-            scope,
+            super::queue::Requester {
+                scope,
+                path: trimmed.into(),
+                key: key.clone(),
+                signature,
+            },
             ThumbJob {
                 id: thumb_id,
                 path: input_path,
-                thumb_path,
-                key: key.clone(),
-                signature,
+                cache_stem,
                 options: options.clone(),
                 kind,
             },
@@ -78,9 +90,13 @@ pub(super) fn request_thumbnails(
     hits
 }
 
-fn enqueue_thumbnail_job(state: &ThumbnailState, scope: ThumbScope, job: ThumbJob) {
+fn enqueue_thumbnail_job(
+    state: &ThumbnailState,
+    requester: super::queue::Requester,
+    job: ThumbJob,
+) {
     let mut queue = state.queue.lock().expect("thumb queue lock");
-    if queue.enqueue(scope, job) {
+    if queue.enqueue(requester, job) {
         state.condvar.notify_one();
     }
 }
@@ -118,7 +134,8 @@ fn resolve_request_signature(path: &str, request: &ThumbRequest, key: &str) -> S
     format!("{key}:{path}:{size}:{modified}")
 }
 
-fn build_thumb_path(
+// The cache file for one source and set of options, before its extension is known.
+fn build_cache_stem(
     cache_dir: &Path,
     input_path: &Path,
     meta: &ThumbMeta,
@@ -138,24 +155,21 @@ fn build_thumb_path(
         "self-contained-svg".hash(&mut hasher);
         if options.dark_svg_previews {
             "dark-svg-adaptive-backdrop".hash(&mut hasher);
+        } else {
+            // Light previews previously encoded premultiplied RGB as straight RGBA.
+            "light-svg-straight-alpha".hash(&mut hasher);
         }
     }
     let hash = hasher.finish();
     let shard = format!("{:02x}", hash & 0xff);
-    let extension = match options.format_for(*kind) {
-        ThumbFormat::Webp => "webp",
-        ThumbFormat::Jpeg => "jpg",
-    };
-    let file_name = format!("{:x}.{}", hash, extension);
-    (cache_dir.join(shard).join(&file_name), file_name)
+    let file_stem = format!("{hash:x}");
+    (cache_dir.join(shard).join(&file_stem), file_stem)
 }
 
 fn build_render_cache_key(options: &ThumbOptions) -> String {
-    // Keep existing cache paths and append the theme only when hashing SVGs.
-    let encoding = match options.format {
-        ThumbFormat::Webp => "webp:lossless".to_owned(),
-        ThumbFormat::Jpeg => format!("jpeg:{}", options.quality),
-    };
+    // Matches the key of the former JPEG setting, so those cached thumbnails stay
+    // valid. The theme is appended only when hashing SVGs.
+    let encoding = format!("jpeg:{}", options.quality);
     let video = if options.allow_videos {
         "video"
     } else {

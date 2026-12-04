@@ -23,11 +23,14 @@ export {
   cancelTransferJob,
   getDrives,
   getHome,
+  inspectOverwriteTargets,
+  equivalentDropNames,
+  matchingDropPaths,
   getPlaces,
   listTransferJobs,
   listDir,
   listDirWithParent,
-  listDriveInfo,
+  loadDriveInfo,
   listFolderThumbSamplesBatch,
   parentDir,
   pauseTransferJob,
@@ -40,6 +43,7 @@ export {
   validateBatchRename,
   startDirWatch,
   statEntries,
+  statDirChildren,
   stopDirWatch,
   trashEntries,
 } from "./fs";
@@ -51,6 +55,7 @@ export {
   openPathWithHandler,
 } from "./opener";
 export { getImageInfo } from "./images";
+export { getLogFolder, logFrontendError } from "./diagnostics";
 export { convertMediaEntries } from "./conversion";
 export { getFileIcons, toFileIconUrl } from "./fileIcons";
 export {

@@ -8,7 +8,7 @@ import {
   getPathName,
   splitNameExtension,
 } from "@/lib";
-import type { EntryMeta, ThumbnailLookup } from "@/types";
+import type { EntryMeta } from "@/types";
 
 export type QuickPreviewLoadState = "loading" | "ready" | "error";
 export type PreviewMediaKind = "image" | "video" | "audio";
@@ -19,7 +19,6 @@ type BuildQuickPreviewDerivedStateParams = {
   src: string;
   kind: PreviewMediaKind;
   meta?: EntryMeta | null;
-  thumbnails: ThumbnailLookup;
   zoom: number;
   loadState: QuickPreviewLoadState;
   loadedSrc: string | null;
@@ -40,7 +39,6 @@ export const buildQuickPreviewDerivedState = ({
   src,
   kind,
   meta,
-  thumbnails,
   zoom,
   loadState,
   loadedSrc,
@@ -61,9 +59,8 @@ export const buildQuickPreviewDerivedState = ({
   const modifiedLabel = meta?.modified == null ? "-" : formatDate(meta.modified);
   const dimensionLabel = mediaSize
     ? `${formatCount(mediaSize.width)} x ${formatCount(mediaSize.height)}`
-    : "...";
+    : "…";
   const zoomLabel = `${Math.round(zoom * 100)}%`;
-  const videoPoster = kind === "video" && path ? thumbnails.get(path) : undefined;
   const volumeLabel = `${Math.round(mediaVolume * 100)}%`;
   const titleText = name || kindLabel;
   const volumeProgress = clamp(mediaVolume * 100, 0, 100);
@@ -94,7 +91,6 @@ export const buildQuickPreviewDerivedState = ({
     modifiedLabel,
     dimensionLabel,
     zoomLabel,
-    videoPoster,
     volumeLabel,
     volumeStyle,
     mediaStyle,

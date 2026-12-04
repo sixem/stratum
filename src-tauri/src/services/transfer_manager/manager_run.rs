@@ -87,7 +87,14 @@ fn run_planning_job(inner: &Arc<TransferManagerInner>, job: TransferJobRequest) 
                 terminal_status,
                 &job.event_emitter,
             ) {
-                let _ = request.completion_tx.send(Err(error));
+                super::manager_events::finish_unstarted(
+                    &inner.events,
+                    &request.snapshot.id,
+                    &request.operation,
+                    terminal_status,
+                );
+                let result = super::manager_events::unstarted_result(&request.operation, error);
+                let _ = request.completion_tx.send(result);
             }
         }
     }
@@ -127,10 +134,16 @@ fn run_job(inner: &Arc<TransferManagerInner>, job: TransferJobRequest, plan: Pla
             operation,
         ),
         Err(error) => {
-            drop(operation);
+            super::manager_events::finish_unstarted(
+                &inner.events,
+                &snapshot.id,
+                &operation,
+                terminal_status_for_error(&error),
+            );
             TransferOperationOutcome {
+                counts: operation.unstarted_counts(),
                 terminal_status: terminal_status_for_error(&error),
-                result: Err(error),
+                result: super::manager_events::unstarted_result(&operation, error),
             }
         }
     };

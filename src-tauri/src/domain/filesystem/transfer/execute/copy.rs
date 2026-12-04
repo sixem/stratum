@@ -1,15 +1,14 @@
 // Merge copy manifests one conflict at a time. Each new file or subtree is
 // complete before its final destination name is published.
 use super::super::common::{
-    check_transfer_control, path_is_same_or_within, should_overwrite_copy_destination,
-    should_skip_copy_destination, CopyDecisionSets, CopyExecution, TransferEntryKind,
+    check_transfer_control, existing_entry_kind, CopyDecisions, CopyExecution, TransferEntryKind,
 };
 use super::super::manifest::{TransferManifestEntry, TransferManifestRoot};
-use super::paths::existing_entry_kind;
+use super::super::overwrite::{verify_version, BatchOutput};
 use super::progress::{emit_file_bytes, emit_file_start, emit_path_progress};
 use super::staging::TransferStage;
 use crate::domain::filesystem::{
-    CompletedFileWork, TransferControlCallback, TransferProgressCallback,
+    CompletedFileWork, CopyAction, CopyReport, TransferControlCallback, TransferProgressCallback,
 };
 use std::fs;
 use std::path::Path;
@@ -115,24 +114,44 @@ pub(super) fn copy_staged_entry(
 }
 
 pub(super) fn execute_copy_manifest_root(
+    journal: &super::super::recovery::OverwriteJournal,
     root: &TransferManifestRoot,
     processed: usize,
     total: usize,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
-    decisions: &CopyDecisionSets,
-    cleanup_failures: &mut Vec<String>,
+    decisions: &mut CopyDecisions,
+    report: &mut CopyReport,
+    on_skip: &mut dyn FnMut(),
 ) -> Result<CopyExecution, String> {
     let mut outcome = CopyExecution {
         copied_root: true,
-        skipped: 0,
+        skipped_any: false,
     };
     let mut remaining = root.entries.as_slice();
     while let Some((entry, rest)) = remaining.split_first() {
         check_transfer_control(on_control)?;
-        let existing = existing_entry_kind(&entry.destination)?;
+        let existing = existing_entry_kind(&entry.destination).map_err(|err| err.to_string())?;
+        let action = decisions.take(&entry.source, &entry.destination);
+        let skip = matches!(action, Some(CopyAction::Skip));
+        let expected = if let Some(CopyAction::Overwrite {
+            destination_version,
+        }) = action
+        {
+            verify_version(
+                &entry.destination,
+                existing.is_some(),
+                decisions
+                    .published
+                    .get(&entry.destination)
+                    .or(destination_version.as_ref()),
+            )?
+        } else {
+            None
+        };
         if entry.kind == TransferEntryKind::Directory
             && existing == Some(TransferEntryKind::Directory)
+            && !skip
         {
             remaining = rest;
             continue;
@@ -148,28 +167,38 @@ pub(super) fn execute_copy_manifest_root(
         };
         let (subtree, next) = remaining.split_at(descendants + 1);
         remaining = next;
-        if existing.is_some() {
-            if should_skip_copy_destination(&entry.destination, decisions) {
-                outcome.skipped += 1;
-                if entry.source == root.source {
-                    outcome.copied_root = false;
-                }
-                continue;
+        if skip {
+            on_skip();
+            outcome.skipped_any = true;
+            if entry.source == root.source {
+                outcome.copied_root = false;
             }
-            if !should_overwrite_copy_destination(&entry.destination, decisions) {
+            continue;
+        }
+        if existing.is_some() {
+            if expected.is_none() {
                 return Err("destination already exists".to_string());
             }
-            if existing == Some(TransferEntryKind::Directory)
-                && (path_is_same_or_within(&root.source, &entry.destination)
-                    || path_is_same_or_within(&entry.destination, &root.source))
-            {
-                return Err("destination contains the source".to_string());
+            if existing == Some(TransferEntryKind::Directory) {
+                super::super::overlap::check(&root.source, root.kind, &entry.destination)?;
             }
         }
 
-        let mut stage = TransferStage::new(&entry.destination)?;
+        let mut stage = TransferStage::new(journal, &root.source, root.kind, &entry.destination)?;
         let incoming = stage.payload()?;
         for child in subtree {
+            // Descendant decisions require a merge. A reviewed parent disappeared
+            // or changed kind if its whole subtree is now being published at once.
+            if decisions
+                .by_destination
+                .get(&child.destination)
+                .is_some_and(|sources| sources.contains_key(&child.source))
+            {
+                return Err(format!(
+                    "{} changed after conflict review. Review it again.",
+                    entry.destination.display()
+                ));
+            }
             copy_staged_entry(
                 child,
                 &entry.destination,
@@ -181,15 +210,43 @@ pub(super) fn execute_copy_manifest_root(
             )?;
         }
         check_transfer_control(on_control)?;
+        let mut batch_outputs = Vec::new();
+        if processed + 1 < total && !decisions.by_destination.is_empty() {
+            for child in subtree.iter().filter(|child| {
+                decisions
+                    .by_destination
+                    .get(&child.destination)
+                    .is_some_and(|sources| {
+                        sources
+                            .values()
+                            .any(|a| matches!(a, CopyAction::Overwrite { .. }))
+                    })
+            }) {
+                let relative = child
+                    .destination
+                    .strip_prefix(&entry.destination)
+                    .map_err(|err| err.to_string())?;
+                let observed =
+                    BatchOutput::observe(&incoming, relative).map_err(|err| err.to_string())?;
+                batch_outputs.push((&child.destination, observed));
+            }
+        }
         stage
             .publish(
                 &incoming,
-                &entry.destination,
-                entry.kind,
-                existing,
-                cleanup_failures,
+                expected.as_ref(),
+                &mut report.failures,
+                &mut report.folder_backups,
             )
             .map_err(|err| err.to_string())?;
+        report.published = true;
+        for (path, observed) in batch_outputs {
+            if let Ok(version) = observed.published() {
+                decisions.published.insert(path.clone(), version);
+            } else {
+                decisions.published.remove(path);
+            }
+        }
     }
     Ok(outcome)
 }

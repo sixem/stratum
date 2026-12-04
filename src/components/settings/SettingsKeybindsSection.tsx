@@ -37,7 +37,9 @@ export const KEYBINDS_SETTINGS_ITEMS = {
 
 const tabShortcuts = KEYBIND_DEFINITIONS.filter(({ id }) => id === "prevTab" || id === "nextTab");
 const thumbnailShortcuts = KEYBIND_DEFINITIONS.filter(({ id }) => id === "increaseThumbnailSize" || id === "decreaseThumbnailSize");
-const generalShortcuts = KEYBIND_DEFINITIONS.filter(item => !tabShortcuts.includes(item) && !thumbnailShortcuts.includes(item));
+const mapShortcuts = KEYBIND_DEFINITIONS.filter(({ id }) => id === "zoomMapIn" || id === "zoomMapOut" || id === "fitMap");
+const generalShortcuts = KEYBIND_DEFINITIONS.filter(item =>
+  !tabShortcuts.includes(item) && !thumbnailShortcuts.includes(item) && !mapShortcuts.includes(item));
 const generalItems = [KEYBINDS_SETTINGS_ITEMS.customShortcuts, KEYBINDS_SETTINGS_ITEMS.smartTabJump, ...generalShortcuts];
 const tabItems = [KEYBINDS_SETTINGS_ITEMS.terminalTabNavigation, ...tabShortcuts];
 
@@ -255,6 +257,9 @@ export const SettingsKeybindsSection = ({
       </SettingsGroup>
       <SettingsGroup id={`${sectionId}-thumbnails`} title="Thumbnail size" items={thumbnailShortcuts}>
         {thumbnailShortcuts.map(renderShortcut)}
+      </SettingsGroup>
+      <SettingsGroup id={`${sectionId}-map`} title="Folder map" items={mapShortcuts}>
+        {mapShortcuts.map(renderShortcut)}
       </SettingsGroup>
     </>
   );

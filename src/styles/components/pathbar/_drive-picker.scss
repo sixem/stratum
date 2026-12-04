@@ -55,7 +55,7 @@
     border-radius: 3px;
     border: 1px solid transparent;
     background: transparent;
-    @include control.eyebrow-label(var(--font-size-2xs), 0.08em);
+    @include control.eyebrow-label(var(--font-size-xs), 0.08em);
     cursor: pointer;
     white-space: nowrap;
     height: 100%;
@@ -174,6 +174,40 @@
     @include control.eyebrow-label(var(--font-size-xs), 0.08em, 600, var(--text));
     white-space: nowrap;
     cursor: pointer;
+  }
+
+  // Volume name, quieter than the letter and in normal case.
+  .drive-picker-item-detail {
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--muted);
+  }
+
+  // A faint fill behind the chip shows how full the drive is; exact sizes are in the tooltip.
+  .drive-picker-item[data-usage] {
+    position: relative;
+    isolation: isolate;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: 0;
+      z-index: -1;
+      width: calc(var(--drive-used, 0) * 100%);
+      border-radius: inherit;
+      background: rgba(231, 236, 244, 0.06);
+      pointer-events: none;
+    }
+  }
+
+  .drive-picker-item[data-usage="filling"]::before {
+    background: rgba(240, 201, 107, 0.14);
+  }
+
+  .drive-picker-item[data-usage="full"]::before {
+    background: rgba(225, 76, 76, 0.2);
   }
 
   .drive-picker-list[data-window-drag-ignore="true"] {

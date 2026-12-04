@@ -1,14 +1,17 @@
 // Inspect an import completely before preparing any changes to the running app.
+import { isRemoteLocation } from "@/lib/tabRestore";
 import { SETTINGS_STORAGE_VERSION } from "@/constants";
 import { clampVolume, DEFAULT_PREVIEW_VOLUME } from "@/lib/previewVolume";
 import { readBatchRenamePresets } from "../batchRenamePresetStore";
 import { coerceQuickMovePreferences } from "../quickMovePreferences";
 import { coerceRememberedViewMode, coerceSettings, normalizeLegacySettings } from "../settings.normalize";
+import { portableSettings } from "../settings.preferences";
 import type { Settings } from "../settings.types";
 import { readWorkspaceLayout } from "../workspaceStore";
 import type { WorkspaceLayout } from "../workspaceStore";
 import { BACKUP_FORMAT, BACKUP_VERSION } from "./types";
 import type { BackupProfile, BackupWorkspace, StratumBackup } from "./types";
+import type { RemoteProfile } from "../remoteProfiles";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -17,6 +20,23 @@ const shellDescriptor = (value: unknown) => isRecord(value) && pathString(value.
 
 const invalidBackup = (): never => {
   throw new Error("This file doesn't contain a valid Stratum backup.");
+};
+
+const importRemoteHosts = (value: unknown): RemoteProfile[] | undefined => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 100_000) return invalidBackup();
+  const ids = new Set<string>();
+  const destinations = new Set<string>();
+  return value.map((item): RemoteProfile => {
+    if (!isRecord(item) || typeof item.id !== "string" || !/^[\da-f-]{36}$/i.test(item.id) || ids.has(item.id) ||
+      typeof item.destination !== "string" || item.destination.length > 255 || !/^[a-z\d._@:%\[\]-]+$/i.test(item.destination) ||
+      item.destination.startsWith("-") || destinations.has(item.destination) ||
+      typeof item.name !== "string" || item.name.length > 80 || item.name.includes("\0") ||
+      typeof item.startPath !== "string" || item.startPath.length > 8192 || item.startPath.includes("\0")) return invalidBackup();
+    ids.add(item.id);
+    destinations.add(item.destination);
+    return { id: item.id, destination: item.destination, name: item.name, startPath: item.startPath };
+  });
 };
 
 const pathList = (value: unknown): string[] => {
@@ -42,6 +62,7 @@ const checkSession = (value: unknown) => {
       !pathString(tab.path) || (tab.crumbTrailPath !== undefined && !pathString(tab.crumbTrailPath))) {
       return invalidBackup();
     }
+    if (tab.kind === "remote" && !isRemoteLocation(tab.remote)) return invalidBackup();
     if ((tab.kind === "terminal" || tab.terminal !== undefined) && !shellDescriptor(tab.terminal)) return invalidBackup();
     if (tab.split !== undefined && (!isRecord(tab.split) || !shellDescriptor(tab.split.terminal))) return invalidBackup();
     ids.add(tab.id);
@@ -57,6 +78,7 @@ const importLayout = (value: unknown): WorkspaceLayout => {
   checkSession(value.bottom);
   for (const place of value.places.places) {
     if (!isRecord(place) || !pathString(place.path)) return invalidBackup();
+    if (place.hostId !== undefined && !isRemoteLocation(place)) return invalidBackup();
   }
   const link = value.pane.link;
   if (link != null && (!isRecord(link) || !pathString(link.mainRootPath) || !pathString(link.bottomRootPath))) {
@@ -84,13 +106,13 @@ const importProfile = (value: unknown, ids: ReadonlySet<string>): BackupProfile 
   const rawVolume = previewPreferences.volume;
   const audioVolume = previewPreferences.audioVolume;
   const storedSettings = normalizeLegacySettings(value.settings as Partial<Settings>, settingsVersion);
-  const { ffmpegPath: _toolPath, ...settings } = coerceSettings({
+  const settings = portableSettings(coerceSettings({
     ...storedSettings,
     // Older backups saved their remembered view with the lower pane preferences.
     lastUsedViewMode: storedSettings.lastUsedViewMode === undefined
       ? coerceRememberedViewMode(panePreferences.defaultViewMode)
       : storedSettings.lastUsedViewMode,
-  });
+  }));
   return {
     settings,
     settingsVersion: SETTINGS_STORAGE_VERSION,
@@ -105,6 +127,7 @@ const importProfile = (value: unknown, ids: ReadonlySet<string>): BackupProfile 
     previewPreferences: {
       volume: typeof rawVolume === "number" && Number.isFinite(rawVolume) ? clampVolume(rawVolume) : DEFAULT_PREVIEW_VOLUME,
       audioVolume: typeof audioVolume === "number" && Number.isFinite(audioVolume) ? clampVolume(audioVolume) : undefined,
+      muted: previewPreferences.muted === true,
       stripOpen: previewPreferences.stripOpen !== false,
     },
   };
@@ -143,7 +166,8 @@ export const readStratumBackup = (data: string): StratumBackup => {
       quickMove: importQuickMove(entry.quickMove),
     };
   });
-  const header = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: value.createdAt, workspaces } as const;
+  const header = { format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: value.createdAt, workspaces,
+    remoteHosts: importRemoteHosts(value.remoteHosts) } as const;
   if (value.scope === "full") return { ...header, scope: "full", profile: importProfile(value.profile, ids) };
   if (value.scope === "workspaces" && workspaces.length) return { ...header, scope: "workspaces" };
   return invalidBackup();

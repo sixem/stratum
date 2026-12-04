@@ -89,7 +89,7 @@ export const buildEntryConvertItems = ({
   if (canOpenConvertModal && conversionRequest) {
     convertItems.push({
       id: "entry-convert-open",
-      label: "Convert...",
+      label: "Convert…",
       icon: "convert",
       onSelect: () => {
         onOpenConvertModal(conversionRequest);

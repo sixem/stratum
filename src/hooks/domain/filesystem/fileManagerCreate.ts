@@ -22,9 +22,8 @@ export const useFileManagerCreate = ({
   onDirectoryChildrenChanged,
 }: UseFileManagerCreateOptions) => {
   const createEntryInView = useCallback(
-    async (parentPath: string, name: string, kind: "folder" | "file") => {
+    async (parent: string, name: string, kind: "folder" | "file") => {
       if (createInFlightRef.current) return null;
-      const parent = parentPath.trim();
       const trimmedName = name.trim();
       if (!parent || !trimmedName) return null;
       const targetPath = joinPath(parent, trimmedName);
@@ -42,7 +41,7 @@ export const useFileManagerCreate = ({
         onDirectoryChildrenChanged?.([parent]);
         return targetPath;
       } catch (error) {
-        const message = toMessage(error, `Failed to create ${kind}.`);
+        const message = toMessage(error, `Couldn't create the ${kind}.`);
         usePromptStore.getState().showPrompt({
           title: kind === "folder" ? "Create folder failed" : "Create file failed",
           content: message,

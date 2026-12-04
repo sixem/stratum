@@ -5,6 +5,8 @@
 // in focused modules under catalog/.
 #[path = "catalog/pagination.rs"]
 mod pagination;
+#[path = "catalog/parent_match.rs"]
+mod parent_match;
 #[path = "catalog/query.rs"]
 mod query;
 #[path = "catalog/ranking.rs"]
@@ -67,6 +69,14 @@ pub(super) struct CatalogChild {
     pub(super) size_bytes: Option<i64>,
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) struct CatalogChange {
+    pub drive: String,
+    pub volume_id: String,
+    pub delta: i64,
+    pub entry_count: Option<usize>,
+}
+
 pub(super) struct IndexedCatalogWriter {
     connection: Connection,
     finished: bool,
@@ -81,6 +91,16 @@ pub(super) struct CatalogQueryHit {
 }
 
 impl CatalogQueryHit {
+    // Catalogs written by older versions may contain an ambiguous filename or ancestor.
+    fn is_actionable(&self) -> bool {
+        #[cfg(windows)]
+        return !crate::platform::windows::file_names::has_unsupported_component(Path::new(
+            &self.path,
+        ));
+        #[cfg(not(windows))]
+        true
+    }
+
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             path: row.get(0)?,
@@ -102,6 +122,8 @@ pub(super) struct QueryPlan {
     limit: usize,
     fetch_limit: usize,
     has_wildcards: bool,
+    // Every typed word, lowercased, in order.
+    tokens: Vec<String>,
 }
 
 impl IndexedCatalogStore {
@@ -123,6 +145,7 @@ impl IndexedCatalogStore {
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| format!("Failed to configure indexed-search catalog: {error}"))?;
+        schema::register_folder_parent(&connection)?;
         Ok(connection)
     }
 }

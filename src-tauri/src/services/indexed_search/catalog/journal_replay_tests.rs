@@ -101,6 +101,7 @@ fn assert_committed(outcome: ReconcileOutcome, paths: bool, pending: bool) {
     let ReconcileOutcome::Committed {
         changed_paths,
         pending_renames,
+        ..
     } = outcome
     else {
         panic!("expected a committed journal batch")

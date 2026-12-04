@@ -78,7 +78,7 @@ export const runManagedTrashMoveDelete = async ({
         showDeleteError(
           context.promptStore,
           error,
-          "Failed to delete selected items.",
+          "Couldn't delete the selected items.",
         );
         return null;
       }
@@ -163,7 +163,7 @@ export const runManagedTrashMoveDelete = async ({
           showDeleteError(
             context.promptStore,
             error,
-            "Failed to delete selected items.",
+            "Couldn't delete the selected items.",
           );
           return buildDeleteReport(
             movedCount,

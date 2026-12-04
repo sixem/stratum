@@ -1,5 +1,7 @@
 // Inline rename input with Explorer-like selection behavior.
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useRenameErrorStore } from "@/modules/renameErrorStore";
 import type { RenameCommitReason } from "@/types";
 import { splitNameExtension } from "@/lib";
 
@@ -34,6 +36,18 @@ export const RenameField = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const canceledRef = useRef(false);
   const committedRef = useRef(false);
+  const error = useRenameErrorStore((state) => state.message);
+  const [errorAt, setErrorAt] = useState<{ left: number; top: number } | null>(null);
+
+  // A rejected name keeps editing: allow another commit and return focus to the field.
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!error || !input) { setErrorAt(null); return; }
+    committedRef.current = false;
+    input.focus();
+    const rect = input.getBoundingClientRect();
+    setErrorAt({ left: rect.left, top: rect.bottom + 4 });
+  }, [error]);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -61,8 +75,9 @@ export const RenameField = ({
     onCancel();
   };
 
-  return (
+  return (<>
     <input
+      aria-invalid={error ? true : undefined}
       ref={inputRef}
       value={value}
       className={className ?? "rename-input"}
@@ -84,5 +99,9 @@ export const RenameField = ({
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     />
-  );
+    {error && errorAt ? createPortal(
+      <div className="rename-error" role="alert" style={{ left: errorAt.left, top: errorAt.top }}>{error}</div>,
+      document.body,
+    ) : null}
+  </>);
 };

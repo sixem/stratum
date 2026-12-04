@@ -8,6 +8,7 @@ import {
 import { coerceKeybinds, DEFAULT_KEYBINDS } from "./keybinds";
 import { DEFAULT_SETTINGS, DEFAULT_VIEW_MODE } from "./settings.defaults";
 import { coerceRememberedViewMode, coerceSettings, normalizeLegacySettings } from "./settings.normalize";
+import { persistedSettings } from "./settings.preferences";
 import type { Settings } from "./settings.types";
 
 type SettingsStore = Settings & {
@@ -68,7 +69,7 @@ const readStoredSettings = () => {
       if (remembered) {
         settings.lastUsedViewMode = remembered;
         // Leave an unset indexing preference available for its own migration.
-        writeStoredSettings({ ...settings, indexedSearchEnabled: normalized.indexedSearchEnabled });
+        writeStoredSettings(settings, typeof normalized.indexedSearchEnabled !== "boolean");
       }
     }
     return settings;
@@ -77,15 +78,18 @@ const readStoredSettings = () => {
   }
 };
 
-export const serializeSettings = (settings: Partial<Settings>) => {
-  const payload: StoredSettings = { version: STORAGE_VERSION, settings };
-  return [STORAGE_KEY, JSON.stringify(payload)] as const;
-};
+const storageRecord = (settings: Settings | (Omit<Settings, "indexedSearchEnabled"> & { indexedSearchEnabled: undefined })) =>
+  [STORAGE_KEY, JSON.stringify({ version: STORAGE_VERSION, settings })] as const;
 
-const writeStoredSettings = (settings: Partial<Settings>) => {
+export const serializeSettings = (settings: Settings) => storageRecord(persistedSettings(settings));
+
+const writeStoredSettings = (settings: Settings, omitUnsetIndexing = false) => {
   try {
     if (!("localStorage" in globalThis)) return;
-    globalThis.localStorage.setItem(...serializeSettings(settings));
+    const record = omitUnsetIndexing
+      ? storageRecord({ ...persistedSettings(settings), indexedSearchEnabled: undefined })
+      : serializeSettings(settings);
+    globalThis.localStorage.setItem(...record);
   } catch {
     // Ignore storage errors (private mode, denied, etc.).
   }
@@ -104,90 +108,4 @@ export const useSettingsStore = createWithEqualityFn<SettingsStore>((set) => ({
   resetSettings: () => set({ ...DEFAULT_SETTINGS, keybinds: DEFAULT_KEYBINDS }),
 }));
 
-useSettingsStore.subscribe((state) => {
-  writeStoredSettings({
-    autoCheckUpdates: state.autoCheckUpdates,
-    updateDelayHours: state.updateDelayHours,
-    sidebarOpen: state.sidebarOpen,
-    sidebarWidth: state.sidebarWidth,
-    sidebarRecentLimit: state.sidebarRecentLimit,
-    sidebarSectionOrder: state.sidebarSectionOrder,
-    sidebarHiddenSections: state.sidebarHiddenSections,
-    defaultViewMode: state.defaultViewMode,
-    lastUsedViewMode: state.lastUsedViewMode,
-    startupMode: state.startupMode,
-    startupWorkspaceId: state.startupWorkspaceId,
-    newTabSort: state.newTabSort,
-    rememberRecentLocations: state.rememberRecentLocations,
-    showTabNumbers: state.showTabNumbers,
-    fixedWidthTabs: state.fixedWidthTabs,
-    animateTabChanges: state.animateTabChanges,
-    wrapTabNavigation: state.wrapTabNavigation,
-    tabDropSubfolders: state.tabDropSubfolders,
-    tabDropParentFolder: state.tabDropParentFolder,
-    showRecycleBinButton: state.showRecycleBinButton,
-    showDriveToggle: state.showDriveToggle,
-    collapseDrivePickerOnBlur: state.collapseDrivePickerOnBlur,
-    showTopbarFolderChevrons: state.showTopbarFolderChevrons,
-    showWorkProgressFill: state.showWorkProgressFill,
-    smoothScroll: state.smoothScroll,
-    smartTabJump: state.smartTabJump,
-    terminalTabNavigation: state.terminalTabNavigation,
-    accentTheme: state.accentTheme,
-    terminalTheme: state.terminalTheme,
-    terminalFontFamily: state.terminalFontFamily,
-    terminalFontSize: state.terminalFontSize,
-    terminalFontWeight: state.terminalFontWeight,
-    terminalCursorStyle: state.terminalCursorStyle,
-    terminalScrollback: state.terminalScrollback,
-    darkMode: state.darkMode,
-    categoryTinting: state.categoryTinting,
-    showParentEntry: state.showParentEntry,
-    keepFilterOnNavigation: state.keepFilterOnNavigation,
-    confirmDelete: state.confirmDelete,
-    confirmClose: state.confirmClose,
-    warnOnUnsavedWorkspaces: state.warnOnUnsavedWorkspaces,
-    ambientBackground: state.ambientBackground,
-    blurOverlays: state.blurOverlays,
-    showTooltips: state.showTooltips,
-    keybinds: state.keybinds,
-    gridSize: state.gridSize,
-    rememberTabGridSize: state.rememberTabGridSize,
-    gridAutoColumns: state.gridAutoColumns,
-    gridGap: state.gridGap,
-    gridRounded: state.gridRounded,
-    gridCentered: state.gridCentered,
-    gridShowSize: state.gridShowSize,
-    gridShowExtension: state.gridShowExtension,
-    gridNameEllipsis: state.gridNameEllipsis,
-    gridNameHideExtension: state.gridNameHideExtension,
-    listDensity: state.listDensity,
-    listShowSize: state.listShowSize,
-    listShowModified: state.listShowModified,
-    menuUseWindowsForItems: state.menuUseWindowsForItems,
-    menuOpenPwsh: state.menuOpenPwsh,
-    menuOpenWsl: state.menuOpenWsl,
-    menuShowConvert: state.menuShowConvert,
-    menuPaneTransfers: state.menuPaneTransfers,
-    menuSelectionActions: state.menuSelectionActions,
-    menuOpenBackgroundTab: state.menuOpenBackgroundTab,
-    hiddenContextMenuActions: state.hiddenContextMenuActions,
-    rememberMoveDestinations: state.rememberMoveDestinations,
-    recentMoveLimit: state.recentMoveLimit,
-    indexedSearchEnabled: state.indexedSearchEnabled,
-    excludedIndexedDrives: state.excludedIndexedDrives,
-    thumbnailsEnabled: state.thumbnailsEnabled,
-    thumbnailSize: state.thumbnailSize,
-    thumbnailQuality: state.thumbnailQuality,
-    thumbnailFormat: state.thumbnailFormat,
-    thumbnailFolders: state.thumbnailFolders,
-    thumbnailVideos: state.thumbnailVideos,
-    thumbnailSvgs: state.thumbnailSvgs,
-    thumbnailCacheMb: state.thumbnailCacheMb,
-    thumbnailFit: state.thumbnailFit,
-    thumbnailAppIcons: state.thumbnailAppIcons,
-    videoAutoplay: state.videoAutoplay,
-    galleryAudio: state.galleryAudio,
-    ffmpegPath: state.ffmpegPath,
-  });
-});
+useSettingsStore.subscribe(state => writeStoredSettings(state));

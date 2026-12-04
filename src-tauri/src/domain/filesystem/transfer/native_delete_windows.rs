@@ -2,45 +2,100 @@
 // Uses IFileOperation on an STA-initialized worker thread so the app keeps
 // ownership of queue state, cancellation, and fallback prompts while still
 // getting Explorer-like delete semantics.
-use super::common::normalize_path_key;
 use super::delete_discovery::{DeleteDiscoveryPlan, DeleteDiscoveryRoot};
 use crate::domain::filesystem::fs_recycle_windows::{
-    can_use_recycle_bin, current_user_sid, RecycleEntry,
+    can_use_recycle_bin, current_user_sid, recycle_source_identity, FileIdentity, RecycleEntry,
 };
-use crate::domain::filesystem::{TransferControlCallback, TransferProgressCallback};
+use crate::domain::filesystem::{
+    DeleteIdentities, TransferControlCallback, TransferProgressCallback,
+};
 use crate::platform::windows::com::StaComGuard;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 mod file_operation;
 mod progress_sink;
+mod retry;
 mod shell_items;
 
 use self::file_operation::{create_file_operation, file_operation_flags};
-use self::progress_sink::{create_progress_sink, DeleteOperationState};
-use self::shell_items::shell_item_from_path;
+use self::progress_sink::{create_progress_sink, root_key, DeleteOperationState, SelectedRoot};
+use self::shell_items::{read_shell_item_path, shell_item_from_path};
 use windows::Win32::Foundation::{E_ABORT, HWND};
-use windows::Win32::UI::Shell::IFileOperationProgressSink;
+use windows::Win32::UI::Shell::{IFileOperationProgressSink, IShellItem};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellDeleteMode {
-    Recycle,
+#[derive(Clone, Copy)]
+pub(crate) enum ShellDeleteMode<'a> {
+    Recycle(&'a DeleteIdentities),
     Permanent,
 }
 
 #[derive(Default)]
 pub(crate) struct ShellDeleteReport {
+    pub removed_roots: Vec<crate::domain::filesystem::RemovedRoot>,
     pub completed_paths: Vec<String>,
     pub recycled_items: Vec<RecycleEntry>,
     pub remaining_paths: Vec<String>,
     pub cancelled: bool,
     pub failures: Vec<String>,
+    pub stopped_for_identity: bool,
+    // Roots a refused recycle stopped the Shell from reaching. Never reported as failed.
+    pub retry_paths: Vec<String>,
+}
+
+fn prepare_root(
+    path: &str,
+    mode: ShellDeleteMode<'_>,
+) -> Result<(IShellItem, String, Option<FileIdentity>), String> {
+    if matches!(mode, ShellDeleteMode::Recycle(_)) && !can_use_recycle_bin(Path::new(path)) {
+        return Err("Recycle Bin unavailable".into());
+    }
+    let item = shell_item_from_path(path)?;
+    let shell_path = read_shell_item_path(&item);
+    let identity = if let ShellDeleteMode::Recycle(identities) = mode {
+        let expected = identities
+            .get(path)
+            .ok_or("The original item could not be identified.")?;
+        let shell_path = shell_path
+            .as_deref()
+            .ok_or("The Shell item could not be identified.")?;
+        let actual =
+            recycle_source_identity(Path::new(shell_path)).map_err(|err| err.to_string())?;
+        if &actual.fallback_id() != expected {
+            return Err("The original item was replaced. The current item was kept.".into());
+        }
+        Some(actual)
+    } else {
+        None
+    };
+    Ok((item, shell_path.unwrap_or_else(|| path.into()), identity))
 }
 
 pub(crate) fn shell_delete_entries(
     discovery: Option<&DeleteDiscoveryPlan>,
     paths: Vec<String>,
-    mode: ShellDeleteMode,
+    mode: ShellDeleteMode<'_>,
+    on_progress: &mut Option<&mut TransferProgressCallback>,
+    on_control: &mut Option<&mut TransferControlCallback>,
+) -> Result<ShellDeleteReport, String> {
+    let mut report = shell_delete_pass(discovery, paths, mode, on_progress, on_control)?;
+    // A root the Recycle Bin refuses stops the whole Shell batch. Recycle the roots
+    // it never reached in another pass, so only refused roots need a permanent delete.
+    while !report.retry_paths.is_empty() && !report.cancelled && !report.stopped_for_identity {
+        let paths = std::mem::take(&mut report.retry_paths);
+        let plan = discovery.map(|plan| retry::discovery_for(plan, &paths));
+        let pass = shell_delete_pass(plan.as_ref(), paths.clone(), mode, on_progress, on_control)?;
+        retry::merge_pass(&mut report, pass, &paths);
+    }
+    retry::give_up_on_retries(&mut report);
+    Ok(report)
+}
+
+// Queue the roots in one IFileOperation and report what each root ended as.
+fn shell_delete_pass(
+    discovery: Option<&DeleteDiscoveryPlan>,
+    paths: Vec<String>,
+    mode: ShellDeleteMode<'_>,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<ShellDeleteReport, String> {
@@ -72,16 +127,28 @@ pub(crate) fn shell_delete_entries(
         current_path: None,
         on_progress: progress_ptr,
         on_control: control_ptr,
-        roots: discovery.roots.clone(),
-        pending_roots: discovery
+        roots: discovery
             .roots
             .iter()
-            .map(|root| (normalize_path_key(Path::new(&root.path)), root.path.clone()))
+            .map(|root| {
+                (
+                    root_key(Path::new(&root.path)),
+                    SelectedRoot {
+                        path: root.path.clone(),
+                        kind: None,
+                        processed: false,
+                        recycle_identity: None,
+                    },
+                )
+            })
             .collect(),
+        successful_posts: Vec::new(),
         root_failures: HashMap::new(),
-        recycle_source_ids: (mode == ShellDeleteMode::Recycle).then(HashMap::new),
+        recycle_source_ids: matches!(mode, ShellDeleteMode::Recycle(_)).then(HashMap::new),
+        identity_failure: None,
         recycled_items: Vec::new(),
         aborted: false,
+        recycle_refused: false,
     }));
     let sink: IFileOperationProgressSink = create_progress_sink(Arc::clone(&sink_state));
     let cookie = unsafe { file_operation.Advise(&sink) }.map_err(|err| err.to_string())?;
@@ -105,29 +172,28 @@ pub(crate) fn shell_delete_entries(
             }
         }
 
-        if mode == ShellDeleteMode::Recycle && !can_use_recycle_bin(Path::new(&root.path)) {
-            report.remaining_paths.push(root.path.clone());
-            report
-                .failures
-                .push(format!("{}: Recycle Bin unavailable", root.path));
-            if let Ok(mut state) = sink_state.lock() {
-                state.mark_processed(Some(root.path.clone()), false);
-            }
-            continue;
-        }
-
-        let item = match shell_item_from_path(&root.path) {
+        let (item, shell_path, identity) = match prepare_root(&root.path, mode) {
             Ok(item) => item,
             Err(error) => {
                 report.remaining_paths.push(root.path.clone());
                 report.failures.push(format!("{}: {}", root.path, error));
                 if let Ok(mut state) = sink_state.lock() {
-                    state.mark_processed(Some(root.path.clone()), false);
+                    state.mark_processed(Some(root.path.clone()), false, None);
                 }
                 continue;
             }
         };
 
+        {
+            // Shell callbacks can expand an 8.3 path supplied by the caller.
+            let mut state = sink_state.lock().expect("delete progress lock");
+            if let Some(mut selected) = state.roots.remove(&root_key(Path::new(&root.path))) {
+                selected.recycle_identity = identity;
+                state
+                    .roots
+                    .insert(root_key(Path::new(&shell_path)), selected);
+            }
+        }
         if let Err(error) =
             unsafe { file_operation.DeleteItem(&item, None::<&IFileOperationProgressSink>) }
         {
@@ -151,19 +217,37 @@ pub(crate) fn shell_delete_entries(
     let mut sink_state = sink_state
         .lock()
         .map_err(|_| "delete progress lock".to_string())?;
-    report.cancelled = any_aborted
-        || sink_state.aborted
-        || perform_error
-            .as_ref()
-            .map(|error| error.code() == E_ABORT)
-            .unwrap_or(false);
+    report.stopped_for_identity = sink_state.identity_failure.is_some();
+    // A refused recycle stops the Shell on purpose. Its roots report their own reason
+    // and stay available for a permanent delete the person confirms.
+    let recycle_refused = sink_state.recycle_refused;
+    report.cancelled = !report.stopped_for_identity
+        && !recycle_refused
+        && (any_aborted
+            || sink_state.aborted
+            || perform_error
+                .as_ref()
+                .map(|error| error.code() == E_ABORT)
+                .unwrap_or(false));
 
-    if let Some(error) = perform_error.as_ref() {
-        if error.code() != E_ABORT {
+    if let Some(message) = sink_state.identity_failure.take() {
+        report.failures.push(message);
+    } else if let Some(error) = perform_error.as_ref() {
+        if error.code() != E_ABORT && !recycle_refused {
             report.failures.push(error.to_string());
         }
     }
     let recycled_items = std::mem::take(&mut sink_state.recycled_items);
+    report.removed_roots = std::mem::take(&mut sink_state.successful_posts)
+        .into_iter()
+        .filter(|post| {
+            !sink_state.root_failures.contains_key(&post.removed.path)
+                && (post.source_removed_at_post
+                    || std::fs::symlink_metadata(&post.removed.path)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
+        })
+        .map(|post| post.removed)
+        .collect();
     if !recycled_items.is_empty() {
         if let Some(sid) = current_user_sid() {
             report.recycled_items = recycled_items
@@ -180,22 +264,39 @@ pub(crate) fn shell_delete_entries(
         }
     }
 
+    // A successful Shell post can precede another process recreating the same name.
+    // A dangling link still at that name counts as an existing entry.
+    let removed: HashSet<&str> = report
+        .removed_roots
+        .iter()
+        .map(|root| root.path.as_str())
+        .collect();
     for root in queued_roots {
-        if Path::new(&root).exists() {
-            report.remaining_paths.push(root.clone());
-            if let Some(message) = sink_state.root_failures.remove(&root) {
-                report.failures.push(message);
-            } else if !report
+        if removed.contains(root.as_str())
+            || (!report.stopped_for_identity
+                && std::fs::symlink_metadata(&root)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound))
+        {
+            report.completed_paths.push(root);
+        } else if let Some(message) = sink_state.root_failures.remove(&root) {
+            report.remaining_paths.push(root);
+            report.failures.push(message);
+        } else {
+            let reported = report
                 .failures
                 .iter()
-                .any(|message| message.starts_with(&format!("{root}:")))
-            {
+                .any(|message| message.starts_with(&format!("{root}:")));
+            if recycle_refused && !reported {
+                // The Shell stopped at another root before it reached this one.
+                report.retry_paths.push(root);
+                continue;
+            }
+            report.remaining_paths.push(root.clone());
+            if !reported {
                 report
                     .failures
                     .push(format!("{root}: Delete did not complete"));
             }
-        } else {
-            report.completed_paths.push(root);
         }
     }
 

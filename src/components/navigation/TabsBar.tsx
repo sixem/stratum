@@ -1,5 +1,6 @@
 // Tab strip for open folders with drag reordering and pane moves.
-import { SquareTerminalIcon } from "@/components/icons/SquareTerminalIcon";
+import { FolderNetworkIcon } from "@/components/icons/FolderNetworkIcon";
+import { TerminalIcon } from "@/components/icons/TerminalIcon";
 import type { MouseEvent as ReactMouseEvent, PointerEvent, ReactNode } from "react";
 import {
   Fragment,
@@ -20,7 +21,11 @@ import { PlusIcon, TabCloseIcon } from "@/components/icons";
 import { HorizontalChevronButton, PressButton } from "@/components/primitives";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { formatKeybind, useSettingsStore } from "@/modules";
+import { REOPEN_CLOSED_TAB_KEYBIND } from "@/constants";
 import { cancelSplitPicker, canPairFolder, pairWithFolder, useSplitPicker } from "@/modules/terminalSplit";
+import { useRemoteHosts } from "@/modules/remoteHosts";
+import { useRemoteDrag } from "@/modules/remoteDrag";
+import { getPaneSessionStore } from "@/modules/sessionStore";
 import type { LinkedPane } from "@/lib/paneLink";
 
 type TabsBarProps = {
@@ -44,7 +49,9 @@ type TabsBarProps = {
   onReceiveTab: (transfer: TabTransfer, toIndex: number) => boolean;
   onSubmenuHoverTargetChange?: (target: DropTarget | null) => void;
   onSubmenuCloseRequest?: () => void;
-  onStripContextMenu: (event: ReactMouseEvent<HTMLDivElement>, items: ContextMenuItem[]) => void;
+  onStripContextMenu: (event: ReactMouseEvent, items: ContextMenuItem[]) => void;
+  // Reopens the closed tab at this position in the pane's recently closed list.
+  onReopenClosed?: (which: number) => void;
   onTabContextMenu?: (event: PointerEvent<HTMLDivElement>, target: PlaceContextTarget) => void;
   onTabContextMenuDown?: (
     event: PointerEvent<HTMLDivElement>,
@@ -53,6 +60,7 @@ type TabsBarProps = {
 };
 
 type TabItemProps = {
+  remoteHost?: string;
   choosing: boolean;
   onPick?: () => void;
   tab: Tab;
@@ -74,8 +82,19 @@ type TabItemProps = {
   ) => void;
 };
 
+// The visible name of a tab, shared by the strip and the recently closed list.
+const tabTitle = (tab: Tab) => {
+  const location = tab.terminal?.directory.trim() ?? tab.path;
+  if (tab.kind === "remote") return tab.remote.path.split("/").filter(Boolean).pop() || "/";
+  if (tab.terminal && !location) return "PowerShell";
+  return tabLabel(location) || location || "New tab";
+};
+
+const CLOSED_TABS_SHOWN = 10;
+
 const TabItem = ({
   choosing,
+  remoteHost,
   onPick,
   tab,
   isActive,
@@ -93,14 +112,16 @@ const TabItem = ({
   onContextMenuDown,
 }: TabItemProps) => {
   const location = tab.terminal?.directory.trim() ?? tab.path;
-  const label = tab.terminal && !location ? "PowerShell" : tabLabel(location) || location;
-  const isUntitled = !tab.terminal && tab.path.trim().length === 0;
-  const menuTarget: PlaceContextTarget = { name: label, path: tab.path, source: "tab", tabId: tab.id };
+  const remote = tab.kind === "remote" ? tab.remote : null;
+  const label = tabTitle(tab);
+  const isUntitled = tab.kind === "folder" && tab.path.trim().length === 0;
+  const menuTarget: PlaceContextTarget = { name: label, path: remote?.path ?? tab.path, hostId: remote?.hostId, source: "tab", tabId: tab.id };
   return (
     <div
       className={`tab${isActive ? " is-active" : ""}${isDragging ? " is-dragging" : ""}${isUntitled ? " is-untitled" : ""}`}
-      data-drop-kind={tab.terminal ? undefined : "tab"}
-      data-drop-path={tab.path}
+      data-drop-kind={tab.kind === "folder" ? "tab" : remote ? "remote-tab" : undefined}
+      data-drop-path={remote?.path ?? tab.path}
+      data-drop-profile={remote?.hostId}
       data-drop-id={tab.id}
       data-drop-target={isDropTarget ? "true" : "false"}
       data-tab-id={tab.id}
@@ -108,7 +129,7 @@ const TabItem = ({
       data-split-target={onPick ? "true" : undefined}
       data-context-place="tab"
       data-context-name={label}
-      data-tab-kind={tab.terminal ? "powershell" : isUntitled ? "untitled" : "directory"}
+      data-tab-kind={remote ? "remote" : tab.terminal ? "powershell" : isUntitled ? "untitled" : "directory"}
       onPointerDown={(event) => {
         if (choosing && event.button === 0) {
           event.stopPropagation();
@@ -135,7 +156,7 @@ const TabItem = ({
       }}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <TooltipWrapper text={location}>
+      <TooltipWrapper text={remote ? `${remoteHost ?? "Remote"} · ${remote.path}` : location}>
         <button
           type="button"
           className="tab-main"
@@ -155,7 +176,8 @@ const TabItem = ({
           }}
         >
           {showIndex ? <span className="tab-index">{index + 1}</span> : null}
-          {(tab.terminal || tab.split) && <SquareTerminalIcon />}
+          {remote && <FolderNetworkIcon />}
+          {(tab.terminal || tab.split) && <TerminalIcon />}
           <span className="tab-title">{label}</span>
         </button>
       </TooltipWrapper>
@@ -199,11 +221,32 @@ export const TabsBar = ({
   onSubmenuHoverTargetChange,
   onSubmenuCloseRequest,
   onStripContextMenu,
+  onReopenClosed,
   onTabContextMenu,
   onTabContextMenuDown,
 }: TabsBarProps) => {
   // Container ref lets the reorder hook measure tab positions.
   const tabsRef = useRef<HTMLDivElement | null>(null);
+  const profiles = useRemoteHosts(state => state.profiles);
+  const closedTabs = getPaneSessionStore(pane)(state => state.closedTabs);
+  const reopenKeybind = formatKeybind(REOPEN_CLOSED_TAB_KEYBIND) || undefined;
+  // Most recent first; the reopen shortcut brings back the first one.
+  const closedTabItems: ContextMenuItem[] = onReopenClosed
+    ? closedTabs.slice(0, CLOSED_TABS_SHOWN).map(({ tab }, which) => {
+      const host = tab.kind === "remote" ? profiles.find(profile => profile.id === tab.remote.hostId)?.name : undefined;
+      return {
+        id: `closed-tab-${which}`,
+        label: tabTitle(tab),
+        icon: "open-folder" as const,
+        tooltip: tab.kind === "remote" ? `${host ?? "Remote"}: ${tab.remote.path}` : tab.path || undefined,
+        onSelect: () => onReopenClosed(which),
+      };
+    })
+    : [];
+  const recentlyClosedMenu: ContextMenuItem[] = closedTabItems.length
+    ? [{ kind: "divider", id: "strip-closed-divider" }, { kind: "submenu", id: "strip-closed", label: "Recently closed", items: closedTabItems }]
+    : [];
+  const remoteDropTabId = useRemoteDrag(state => state.target?.tabId);
   const source = useSplitPicker(state => state.source);
   const sourceStillOpen = source?.pane === pane && tabs.some(tab => tab.id === source.id && tab.terminal?.key === source.key);
   useEffect(() => {
@@ -286,7 +329,7 @@ export const TabsBar = ({
   }, [tabDropSubmenu?.hostTabId, tabs]);
 
   return (
-    <div className="tabsbar" data-tab-location-strip="true" data-tab-transfer-hover={receivingTab || undefined} ref={stripRef}
+    <div className="tabsbar" data-tab-location-strip="true" data-tab-pane={pane} data-tab-transfer-hover={receivingTab || undefined} ref={stripRef}
       onContextMenu={event => {
         const target = event.target;
         if (event.defaultPrevented || !(target instanceof Element) ||
@@ -295,6 +338,7 @@ export const TabsBar = ({
           { id: "strip-new-tab", label: "New tab", icon: "add", onSelect: onNew,
             hint: formatKeybind(useSettingsStore.getState().keybinds.newTab) || undefined },
           { id: "strip-new-shell", label: "New PowerShell tab", icon: "terminal", onSelect: onNewPowerShell },
+          ...recentlyClosedMenu,
         ]);
       }}>
       {leading}
@@ -319,6 +363,7 @@ export const TabsBar = ({
           {tabs.map((tab, index) => (
             <Fragment key={tab.id}>
               <TabItem
+                remoteHost={tab.kind === "remote" ? profiles.find(profile => profile.id === tab.remote.hostId)?.name : undefined}
                 choosing={Boolean(source)}
                 onPick={source && canPairFolder(tab) ? () => pairWithFolder(pane, tab.id, onSelect) : undefined}
                 tab={tab}
@@ -328,7 +373,7 @@ export const TabsBar = ({
                 onPointerDown={handlePointerDown}
                 onSuppressClick={handleSuppressClick}
                 isDragging={draggingId === tab.id}
-                isDropTarget={dropTargetId === tab.id}
+                isDropTarget={dropTargetId === tab.id || remoteDropTabId === tab.id}
                 index={index}
                 showIndex={showTabNumbers}
                 showClose={!tab.anchored && tab.id === activeId}
@@ -356,23 +401,34 @@ export const TabsBar = ({
           disabled={!canScrollRight}
         />
       </div>
-      <PressButton type="button" className="tab-new" onClick={onNew} aria-label="New tab">
-        <PlusIcon className="tab-new-icon" />
-      </PressButton>
+      <TooltipWrapper text={closedTabItems.length
+        ? `New tab\nRight-click for recently closed tabs${reopenKeybind ? ` (${reopenKeybind} reopens the last)` : ""}`
+        : "New tab"}>
+        <PressButton type="button" className="tab-new" onClick={onNew} aria-label="New tab"
+          onContextMenu={event => {
+            // Right-click lists recently closed tabs; with none, it offers nothing extra.
+            if (closedTabItems.length) onStripContextMenu(event, closedTabItems);
+            else event.preventDefault();
+          }}>
+          <PlusIcon className="tab-new-icon" />
+        </PressButton>
+      </TooltipWrapper>
       <TooltipWrapper text="New PowerShell tab">
         <PressButton type="button" className="tab-new" aria-label="New PowerShell tab"
           pressOnPointerDown={false} onClick={onNewPowerShell}>
-          <SquareTerminalIcon />
+          <TerminalIcon />
         </PressButton>
       </TooltipWrapper>
       <DropTargetSubmenu
-        open={Boolean(submenuAnchorElement && tabDropSubmenu?.hostTabId && (tabDropSubmenu.loading || tabDropSubmenu.items.length > 0))}
+        open={Boolean(submenuAnchorElement && tabDropSubmenu?.hostTabId && (tabDropSubmenu.loading || tabDropSubmenu.error || tabDropSubmenu.items.length > 0))}
         anchorElement={submenuAnchorElement}
         scrollElement={tabsRef.current}
         hostTabId={tabDropSubmenu?.hostTabId ?? null}
         hostPath={tabDropSubmenu?.hostPath ?? null}
         items={tabDropSubmenu?.items ?? []}
         loading={tabDropSubmenu?.loading ?? false}
+        remote={tabDropSubmenu?.remote}
+        error={tabDropSubmenu?.error}
         activePath={dropTargetPath}
         dragPoint={dragPoint}
         onHoverTargetChange={onSubmenuHoverTargetChange}

@@ -1,6 +1,6 @@
 <p align="center">
   <picture>
-    <img width="128" height="128" alt="image" src="https://github.com/user-attachments/assets/9661b546-0474-4661-b2f7-1e0031b0342e" />
+    <img width="128" height="128" alt="Stratum logo" src="docs/images/stratum-logo.webp" />
   </picture>
 </p>
 
@@ -10,37 +10,32 @@
 
 <p align="center">
   <picture>
-    <img style="border-radius:15px;" width="1200" alt="" src="https://github.com/user-attachments/assets/ffa71c4e-a2b2-4668-82b5-89e719eae452" />
+    <img style="border-radius:10px;" alt="Stratum file manager" src="docs/images/main-window.webp" />
   </picture>
 </p>
 
 ## Features
 
-- List and grid views with fast search, tabs, and breadcrumb navigation.
-- A gallery mode to view the media files of the current directory.
-- Thumbnails, drag + drop, and inline rename.
-- Ambience mode and flair settings (themes, accents, icon tints).
-- Customisable layout, keybinds, and view behavior.
-- Built-in image/video conversion (via ffmpeg) and rasterized SVG previews.
-- ... and much more.
-
-## Why Stratum?
-
-Stratum is designed to make file management feel calm, fast, and dependable. It stays out of your way for everyday tasks, but gives you powerful tools when you need to move quickly. It’s open-source, free of bloat, and focused on doing one thing really well: managing files.
+- Tabs, dual panes, breadcrumbs, search, and customizable views.
+- SFTP browsing and transfers, with remote folder pins and previews.
+- Gallery, thumbnails, and image and video conversion.
+- Quick Move, drag and drop, and background operation tracking.
+- Built-in PowerShell terminal, workspaces, and profile backups.
+- Themes, accents, configurable shortcuts, and webhooks.
 
 <picture>
-  <img style="border-radius:15px;" width="1200" alt="" src="https://github.com/user-attachments/assets/13c34138-ca3b-434e-9a75-9a2d91baaf18" />
+  <img style="border-radius:10px;" alt="Stratum settings" src="docs/images/settings.webp" />
 </picture>
 
 ## Status
 
-Early beta. The core workflow is stable, but some features and polish are still
-in progress. More features will be added with time, and feedback is very much
-welcome.
+Stratum is in early beta. Bug reports and feedback are welcome.
 
-Like all betas, this release is still a work in progress. If you spot a bug or see an opportunity for improvement, don't be afraid to submit an issue.
+## Download
 
-## Quick start
+Download the latest Windows build from [GitHub Releases](https://github.com/sixem/stratum/releases/latest).
+
+## Development
 
 ```
 pnpm install

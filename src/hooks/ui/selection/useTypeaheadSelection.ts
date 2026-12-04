@@ -1,6 +1,6 @@
 // Tracks incremental key presses to select entries by name.
 import { useCallback, useLayoutEffect, useRef } from "react";
-import { isEditableElement } from "@/lib";
+import { isTypingElsewhere } from "@/lib";
 import type { EntryItem } from "@/lib";
 
 export type TypeaheadItem = {
@@ -83,7 +83,7 @@ export const useTypeaheadSelection = ({
     if (event.isComposing || event.repeat) return false;
 
     const active = document.activeElement;
-    if (isEditableElement(active)) return false;
+    if (isTypingElsewhere(active)) return false;
 
     const { key } = event;
     if (key === "Escape") {

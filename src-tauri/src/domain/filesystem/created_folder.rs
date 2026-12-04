@@ -29,7 +29,7 @@ fn pin_directory(path: &Path) -> io::Result<File> {
 }
 
 pub fn create_tracked_folder(parent: String, name: String) -> Result<CreatedFolder, String> {
-    let parent = Path::new(parent.trim());
+    let parent = Path::new(&parent);
     let valid = parent.is_absolute()
         && !name.is_empty()
         && name.trim() == name

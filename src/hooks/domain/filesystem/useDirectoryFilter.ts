@@ -29,7 +29,7 @@ export const useDirectoryFilter = ({
     if (!currentKey || currentKey !== folderPathKey(activeTabPath ?? currentPath)) return;
 
     const reload = () => {
-      void loadDir(currentPath, { sort: sortState, search: deferredSearchValue, silent: true });
+      void loadDir(currentPath, { sort: sortState, search: deferredSearchValue, silent: true, reuseNameSnapshot: true });
     };
     if (!deferredSearchValue.trim()) {
       reload();

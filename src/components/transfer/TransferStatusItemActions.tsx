@@ -71,7 +71,7 @@ export const TransferStatusItemActions = ({
     );
   }
 
-  if (!job.backendManaged) {
+  if (!job.backendManaged && !job.cancelPreflight) {
     return null;
   }
 
@@ -95,7 +95,7 @@ export const TransferStatusItemActions = ({
 
   const runAction = async (
     action: Exclude<PendingOperationAction, null>,
-    request: (jobId: string) => Promise<boolean>,
+    request: (jobId: string) => Promise<boolean> | void,
     fallbackMessage: string,
   ) => {
     setPendingAction(action);
@@ -127,7 +127,7 @@ export const TransferStatusItemActions = ({
                 void runAction(
                   "pause",
                   pauseTransferJob,
-                  "Unable to pause the active operation.",
+                  "Couldn't pause the active operation.",
                 )
               }
               disabled={disableActions}
@@ -148,7 +148,7 @@ export const TransferStatusItemActions = ({
                 void runAction(
                   "resume",
                   resumeTransferJob,
-                  "Unable to resume the active operation.",
+                  "Couldn't resume the active operation.",
                 )
               }
               disabled={disableActions}
@@ -168,8 +168,8 @@ export const TransferStatusItemActions = ({
               onClick={() =>
                 void runAction(
                   "cancel",
-                  cancelTransferJob,
-                  "Unable to cancel the selected operation.",
+                  job.cancelPreflight ?? cancelTransferJob,
+                  "Couldn't cancel the selected operation.",
                 )
               }
               disabled={disableActions}

@@ -19,6 +19,7 @@ type TabBase = {
   // Deepest path visited in this tab's current branch for breadcrumb continuation.
   crumbTrailPath: string;
   viewMode: ViewMode;
+  mapVisit?: FolderMapVisit;
   gridSize?: FixedGridSize;
   gridAutoColumns?: number;
   scrollTop: number;
@@ -28,14 +29,25 @@ type TabBase = {
 
 export type FolderTab = TabBase & { kind: "folder"; split?: TerminalSplit; terminal?: never };
 export type TerminalTab = TabBase & { kind: "terminal"; terminal: TerminalSession; split?: never };
-export type Tab = FolderTab | TerminalTab;
-
-export type TabHistory = {
-  back: string[];
-  forward: string[];
+// Remote POSIX paths never enter the local path, watcher or transfer pipelines.
+export type RemoteLocation = { hostId: string; path: string };
+export type RemoteTab = TabBase & {
+  kind: "remote";
+  remote: RemoteLocation;
+  refreshVersion?: number;
+  remoteHistory?: TabHistory;
+  split?: never;
+  terminal?: never;
 };
+export type Tab = FolderTab | TerminalTab | RemoteTab;
+
+// An object identifies one Map visit, even when the adjacent visit has the same path.
+export type FolderMapVisit = { path: string; id: string };
+export type FolderVisit = string | FolderMapVisit;
+export type TabHistory = { back: FolderVisit[]; forward: FolderVisit[] };
 
 export type TabHistoryDirection = keyof TabHistory;
+export type NavigationReveal = string | readonly string[];
 
 export type TabTransfer = {
   tab: Tab;
@@ -44,7 +56,7 @@ export type TabTransfer = {
     path: string;
     sort?: SortState;
     search?: string;
-    revealPath?: string;
+    revealPath?: NavigationReveal;
     resetFilter?: boolean;
   };
 };

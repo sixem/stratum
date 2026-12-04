@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Remote pane keyboard fixture</title>
+    <style>
+      .drop-submenu-surface { position: fixed; z-index: 2000; }
+      .context-menu { position: fixed; z-index: 2000; }
+      .context-menu[data-open="false"] { display: none; }
+      #root { width: 1000px; height: 800px; }
+      [data-file-pane] { width: 800px; height: 250px; }
+      .file-list, .list-body { height: 200px; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/tests/fixtures/remotePaneKeyboard.tsx"></script>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 // Breadcrumb navigation for the current filesystem path.
-import { Fragment, useMemo, useRef } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -9,10 +9,13 @@ import { useHorizontalWheelScroll } from "@/hooks";
 import { useLocationDrag } from "@/hooks/ui/inputs/useLocationDrag";
 import { PressButton } from "@/components/primitives/PressButton";
 import { TerminalSplitControls } from "@/components/terminal/TerminalSplitControls";
+import { useRemoteCrumbTargets } from "@/components/remote/useRemoteCrumbTargets";
 import type { PlaceContextTarget } from "@/types";
 
 type PathCrumbsBarProps = {
   path: string;
+  remoteHost?: string;
+  remoteProfileId?: string;
   pane?: "main" | "bottom";
   reserveSpace?: boolean;
   // The deepest path visited within the current branch, used to show future crumbs.
@@ -27,6 +30,8 @@ type PathCrumbsBarProps = {
 export const PathCrumbsBar = ({
   path,
   pane = "main",
+  remoteHost,
+  remoteProfileId,
   reserveSpace = false,
   trailPath,
   dropTargetPath,
@@ -36,17 +41,39 @@ export const PathCrumbsBar = ({
   onCrumbContextMenuDown,
 }: PathCrumbsBarProps) => {
   const { crumbs, activeIndex } = useMemo(
-    () => resolvePathCrumbs(path, trailPath),
-    [path, trailPath],
+    () => resolvePathCrumbs(path, trailPath, remoteHost),
+    [path, trailPath, remoteHost],
   );
   const trimmedPath = path.trim();
+  const remoteTargets = useRemoteCrumbTargets(pane, remoteProfileId, path, crumbs);
+  const dropPath = (value: string) => remoteHost ? remoteTargets.destination(value) : value;
   const crumbsRef = useRef<HTMLDivElement>(null);
   const locationDrag = useLocationDrag();
   useHorizontalWheelScroll(crumbsRef, Boolean(trimmedPath));
+  // A long path scrolls so the current folder (and one forward crumb) stays in view.
+  useLayoutEffect(() => {
+    const bar = crumbsRef.current;
+    if (!bar) return;
+    const reveal = () => {
+      const current = bar.querySelector<HTMLElement>("[aria-current=page]");
+      if (!current) return;
+      const next = current.nextElementSibling?.nextElementSibling as HTMLElement | null | undefined;
+      const end = (next ?? current).getBoundingClientRect().right - bar.getBoundingClientRect().left + bar.scrollLeft;
+      bar.scrollLeft = Math.max(0, Math.min(end + 8 - bar.clientWidth,
+        current.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft));
+      mark();
+    };
+    const mark = () => { bar.dataset.clipped = bar.scrollLeft > 0 ? "true" : "false"; };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    bar.addEventListener("scroll", mark, { passive: true });
+    return () => { observer.disconnect(); bar.removeEventListener("scroll", mark); };
+  }, [crumbs, activeIndex]);
   if (!trimmedPath) {
     return reserveSpace ? <div className="crumbbar" aria-hidden="true" /> : null;
   }
-  const isBarDropTarget = Boolean(trimmedPath && dropTargetPath === trimmedPath);
+  const isBarDropTarget = Boolean(dropTargetPath && dropTargetPath === dropPath(path));
 
   const handleCrumbMouseDown = (event: ReactMouseEvent, crumbPath: string) => {
     if (!onNavigateNewTab) return;
@@ -60,11 +87,15 @@ export const PathCrumbsBar = ({
       className="crumbbar"
       role="navigation"
       aria-label={pane === "bottom" ? "Bottom pane path" : "Current path"}
+      data-breadcrumb-pane={pane}
       data-drop-pane={pane}
-      data-is-dir="true"
-      data-path={path}
+      data-remote-crumb-profile={remoteHost ? remoteProfileId : undefined}
+      data-remote-crumb-session={remoteHost ? remoteTargets.sessionId : undefined}
+      data-remote-crumb-path={remoteHost ? dropPath(path) ?? "" : undefined}
+      data-is-dir={remoteHost ? undefined : "true"}
+      data-path={remoteHost ? undefined : path}
       data-drop-target={isBarDropTarget ? "true" : "false"}
-      {...locationDrag}
+      {...(remoteHost ? {} : locationDrag)}
     >
       <div className="crumbs" ref={crumbsRef}>
         {crumbs.map((crumb, index) => (
@@ -72,12 +103,13 @@ export const PathCrumbsBar = ({
             <PressButton
               type="button"
               className="crumb"
-              data-context-place="crumb"
+              data-context-place={remoteHost ? undefined : "crumb"}
               data-context-name={crumb.label}
-              data-is-dir="true"
-              data-path={crumb.path}
-              data-location-path={crumb.path}
-              data-drop-target={dropTargetPath === crumb.path ? "true" : "false"}
+              data-is-dir={remoteHost ? undefined : "true"}
+              data-path={remoteHost ? undefined : crumb.path}
+              data-remote-crumb-path={remoteHost ? dropPath(crumb.path) ?? "" : undefined}
+              data-location-path={remoteHost ? undefined : crumb.path}
+              data-drop-target={dropTargetPath && dropTargetPath === dropPath(crumb.path) ? "true" : "false"}
               data-future={
                 activeIndex >= 0 && index > activeIndex ? "true" : "false"
               }
@@ -106,12 +138,12 @@ export const PathCrumbsBar = ({
               {crumb.label}
             </PressButton>
             {index < crumbs.length - 1 ? (
-              <span className="crumb-sep">{"\\"}</span>
+              <span className="crumb-sep">{remoteHost ? "/" : "\\"}</span>
             ) : null}
           </Fragment>
         ))}
       </div>
-      <TerminalSplitControls pane={pane} />
+      {!remoteHost && <TerminalSplitControls pane={pane} />}
     </div>
   );
 };

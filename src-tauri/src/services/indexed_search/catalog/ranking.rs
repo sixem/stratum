@@ -22,6 +22,7 @@ struct RankedCatalogQueryHit {
 pub(super) fn rank_hits(hits: Vec<CatalogQueryHit>, plan: &QueryPlan) -> Vec<IndexedPathMatch> {
     let mut ranked_hits = hits
         .into_iter()
+        .filter(CatalogQueryHit::is_actionable)
         .map(|hit| {
             let rank = build_hit_rank(&hit, plan);
             RankedCatalogQueryHit { hit, rank }

@@ -11,13 +11,15 @@ import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton, ScrollArea } from "@/components/primitives";
 import { MetadataLabel } from "@/components/primitives/MetadataLabel";
 import { useVirtualRange } from "@/hooks/perf/scroll/useVirtualRange";
+import { useEntryDragOut } from "@/hooks/ui/selection/useEntryDragOut";
 import { getExtension, getFileKind } from "@/lib/fileKind";
 import { formatBytes, formatCount } from "@/lib/format";
-import type { IndexedPathMatch } from "@/types";
+import type { EntryDragHandler, IndexedPathMatch, ThumbnailRequestOptions } from "@/types";
 import {
   INDEXED_SEARCH_RESULT_HEIGHT, INDEXED_SEARCH_RESULT_INSET, INDEXED_SEARCH_RESULT_STRIDE,
 } from "./indexedSearchModalConfig";
 import { useIndexedSearchResultSizes } from "./useIndexedSearchResultSizes";
+import { useIndexedSearchThumbnails } from "./useIndexedSearchThumbnails";
 import type { IndexedCopyModifiers } from "./indexedCopySelection";
 
 const OVERSCAN = 5;
@@ -34,6 +36,8 @@ type IndexedSearchResultsListProps = {
   onResultKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   onSelectResult: (result: IndexedPathMatch) => void;
   onSelectResultForCopy: (result: IndexedPathMatch, modifiers: IndexedCopyModifiers) => void;
+  // Drags results to other apps and folders, like files in the list or grid.
+  onStartDrag?: EntryDragHandler;
   registerResultRow: (path: string, row: HTMLButtonElement | null) => void;
   results: IndexedPathMatch[];
   resultsError: string | null;
@@ -49,6 +53,10 @@ type IndexedSearchResultsListProps = {
   copyPaths: ReadonlySet<string> | null;
   trimmedQuery: string;
   visible: boolean;
+  thumbnailsEnabled: boolean;
+  thumbnailOptions?: ThumbnailRequestOptions;
+  thumbnailOptionsKey?: string;
+  thumbnailResetKey?: string;
 };
 
 export const IndexedSearchResultsList = ({
@@ -62,6 +70,7 @@ export const IndexedSearchResultsList = ({
   onResultKeyDown,
   onSelectResult,
   onSelectResultForCopy,
+  onStartDrag,
   registerResultRow,
   results,
   resultsError,
@@ -77,6 +86,10 @@ export const IndexedSearchResultsList = ({
   copyPaths,
   trimmedQuery,
   visible,
+  thumbnailsEnabled,
+  thumbnailOptions,
+  thumbnailOptionsKey,
+  thumbnailResetKey,
 }: IndexedSearchResultsListProps) => {
   const hasQuery = trimmedQuery.length > 0;
   const resultCount = results.length;
@@ -89,13 +102,29 @@ export const IndexedSearchResultsList = ({
     viewport.scrollTop = scrollRestore.top;
     appliedScroll.current = scrollRestore;
   }, [resultsViewportRef, scrollRestore, visible]);
-  const { startIndex, endIndex } = useVirtualRange(
+  const { startIndex, endIndex, visibleStartIndex, visibleEndIndex } = useVirtualRange(
     resultsViewportRef, resultCount, INDEXED_SEARCH_RESULT_STRIDE, OVERSCAN,
     INDEXED_SEARCH_RESULT_INSET, INDEXED_SEARCH_RESULT_INSET, { beforeLayoutMeasure: restoreScroll },
   );
   const visibleResults = useMemo(() => results.slice(startIndex, endIndex), [endIndex, results, startIndex]);
+  const viewportResults = useMemo(() => results.slice(visibleStartIndex, visibleEndIndex),
+    [results, visibleStartIndex, visibleEndIndex]);
   const sizes = useIndexedSearchResultSizes(visible, visibleResults);
+  const thumbnails = useIndexedSearchThumbnails({ visible, enabled: thumbnailsEnabled, results: viewportResults,
+    query: trimmedQuery, options: thumbnailOptions, optionsKey: thumbnailOptionsKey, resetKey: thumbnailResetKey });
   const tabbableIndex = Math.max(0, selectedResultIndex);
+  // A drag carries the selected results, or only the grabbed one when it is not selected.
+  const activePath = results[selectedResultIndex]?.path;
+  const dragSelection = useMemo(() => new Set(copyPaths ?? (activePath ? [activePath] : [])), [activePath, copyPaths]);
+  const dragOut = useEntryDragOut({
+    selected: dragSelection,
+    loading: false,
+    onStartDrag,
+    onSetSelection: (paths) => {
+      const grabbed = paths.length === 1 ? results.find(result => result.path === paths[0]) : undefined;
+      if (grabbed) onSelectResult(grabbed);
+    },
+  });
   const renderedIndexes = visibleResults.map((_, index) => startIndex + index);
   // Keep one row mounted as the tab stop and preserve keyboard focus during scroll.
   if (tabbableIndex < startIndex) renderedIndexes.unshift(tabbableIndex);
@@ -177,7 +206,7 @@ export const IndexedSearchResultsList = ({
           className="indexed-search-scroll"
           scrollbarVariant="overlay"
         >
-          <div className="indexed-search-result-list" style={{
+          <div className="indexed-search-result-list" {...dragOut} style={{
             height: resultCount * INDEXED_SEARCH_RESULT_STRIDE + 2 * INDEXED_SEARCH_RESULT_INSET,
           }}>
             {renderedIndexes.map((index) => {
@@ -186,6 +215,7 @@ export const IndexedSearchResultsList = ({
               const isSelected = copyPaths?.has(result.path) ?? isActive;
               const isDirectory = result.kind === "directory";
               const size = result.sizeBytes ?? sizes.get(result.path);
+              const thumb = isDirectory ? undefined : thumbnails.get(result.path);
 
               return (
                 <PressButton
@@ -198,6 +228,8 @@ export const IndexedSearchResultsList = ({
                     height: INDEXED_SEARCH_RESULT_HEIGHT,
                   }}
                   data-path={result.path}
+                  data-drag-source="true"
+                  data-is-dir={isDirectory ? "true" : "false"}
                   data-active={isActive || undefined}
                   aria-pressed={isSelected}
                   aria-haspopup="menu"
@@ -247,6 +279,10 @@ export const IndexedSearchResultsList = ({
                       fileKind={isDirectory ? "generic" : getFileKind(result.name)}
                       extension={isDirectory ? null : getExtension(result.name)}
                     />
+                    {thumb && <img key={thumb} className="indexed-search-result-thumb" src={thumb} alt=""
+                      draggable={false} decoding="async" data-ready="false"
+                      onLoad={(event) => { event.currentTarget.dataset.ready = "true"; }}
+                      onError={() => thumbnails.failed(result.path, thumb)} />}
                   </span>
                   <span className="indexed-search-result-copy">
                     <span className="indexed-search-result-name">{result.name}</span>

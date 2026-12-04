@@ -1,6 +1,7 @@
 // Manages modal focus trapping and background hiding for accessible overlays.
 import { useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
+import { focusActiveFilePane } from "@/hooks/ui/inputs/inputFocus";
 
 type UseModalFocusTrapOptions = {
   open: boolean;
@@ -240,8 +241,11 @@ export const useModalFocusTrap = ({
       }
 
       const previous = previousFocusRef.current;
-      if (previous && document.contains(previous)) {
+      if (previous && previous !== document.body && document.contains(previous)) {
         previous.focus({ preventScroll: true });
+      } else if (modalStack.length === 0) {
+        // The opener can vanish while the dialog is up, such as rows replaced by a failed folder load.
+        focusActiveFilePane();
       }
       previousFocusRef.current = null;
     };

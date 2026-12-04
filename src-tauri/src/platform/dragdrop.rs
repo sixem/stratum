@@ -6,9 +6,9 @@ pub fn schedule_registration(window: &tauri::Window, page_loaded: bool) {
     // OLE registrations belong to the window's apartment.
     if let Err(err) = window.run_on_main_thread(move || {
         if let Err(err) = super::windows::dragdrop::register_drop_target(&target, page_loaded) {
-            eprintln!("Failed to register file drop target: {err}");
+            crate::app_log!("Failed to register file drop target: {err}");
         }
     }) {
-        eprintln!("Failed to schedule file drop registration: {err}");
+        crate::app_log!("Failed to schedule file drop registration: {err}");
     }
 }

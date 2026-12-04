@@ -4,6 +4,8 @@
 // derivation.
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { ScrollAlignment } from "@/hooks/perf/scroll";
+import { buildQueryKey } from "@/hooks/domain/filesystem/directoryRequests";
+import { useFilterResultSelection } from "@/hooks/ui/selection/useFilterResultSelection";
 import { useDragOutHandler } from "@/hooks/ui/inputs";
 import { useFileViewInteractions, useFileViewModel } from "@/hooks/ui/view";
 import type { PreviewGallerySource } from "@/hooks/ui/view/useQuickPreview";
@@ -85,7 +87,6 @@ export const useShellViewInteractions = ({
     previewOpenRef,
     previewOpen,
     previewPath,
-    previewMeta,
     previewGallery,
     mainPreview,
     bottomPreview,
@@ -99,7 +100,6 @@ export const useShellViewInteractions = ({
     settingsOpen: menuState.settingsOpen,
     contextMenuOpen: dataPipeline.contextMenuActive,
     promptOpen,
-    entryMeta: fileManager.entryMeta,
   });
 
   const {
@@ -116,6 +116,7 @@ export const useShellViewInteractions = ({
     handleSelectItem,
   } = useFileViewInteractions({
     viewModel,
+    tabs: tabSession.tabs,
     activeTabId: resolvedView.activeTabId,
     currentPath: resolvedView.viewPath,
     navigationRevealPath: tabSession.navigationRevealPath,
@@ -135,6 +136,9 @@ export const useShellViewInteractions = ({
   // when a background reload replaces the files shown in the pane.
   const currentMainGallery = useRef<PreviewGallerySource | null>(null);
   const mainGallery = useMemo<PreviewGallerySource>(() => ({
+    origin: tabSession.activeTabId ? { pane: "main", tabId: tabSession.activeTabId,
+      tabPath: tabSession.activeTab?.path ?? resolvedView.viewPath, folderPath: resolvedView.viewPath,
+      search: tabSession.searchValue } : undefined,
     items: dataPipeline.sortedEntries,
     entryByPath: viewModel.entryByPath,
     onSelectPath: (path) => {
@@ -142,13 +146,14 @@ export const useShellViewInteractions = ({
         setSelection([path], path);
       }
     },
-  }), [dataPipeline.sortedEntries, setSelection, viewModel.entryByPath, viewVisit]);
+  }), [dataPipeline.sortedEntries, setSelection, viewModel.entryByPath, viewVisit,
+    tabSession.activeTabId, tabSession.activeTab?.path, tabSession.searchValue, resolvedView.viewPath]);
   const registerMainPreview = mainPreview.registerSource;
   const mainRef = viewState.mainRef;
-  const mainLoading = resolvedView.viewLoading;
+  const mainLoading = dataPipeline.blockReveal;
   useLayoutEffect(() => {
     const root = mainRef.current;
-    if (!root || mainLoading) return;
+    if (!root || mainLoading || tabSession.activeTab?.kind === "remote") return;
     currentMainGallery.current = mainGallery;
     const unregister = registerMainPreview({
       getGallery: () => mainGallery,
@@ -161,21 +166,23 @@ export const useShellViewInteractions = ({
       unregister();
       currentMainGallery.current = null;
     };
-  }, [getSelectionSnapshot, mainGallery, mainLoading, mainRef, registerMainPreview, viewVisit]);
+  }, [getSelectionSnapshot, mainGallery, mainLoading, mainRef, registerMainPreview, tabSession.activeTab?.kind, viewVisit]);
   const closePreviewIfOpen = useCallback(() => {
     if (!previewOpen) return false;
     closePreview();
     return true;
   }, [closePreview, previewOpen]);
   const handleSelectAll = useCallback(() => {
-    if (selectionItems.length === 0) return;
-    setSelection(selectionItems, selectionItems[0]);
-  }, [selectionItems, setSelection]);
+    // Select the folder contents only, not the Parent row.
+    const items = selectionItems.filter((path) => path !== dataPipeline.viewParentPath);
+    if (items.length === 0) return;
+    setSelection(items, items[0]);
+  }, [dataPipeline.viewParentPath, selectionItems, setSelection]);
 
   const {
     renameTarget,
     renameValue,
-    setRenameTarget,
+    beginInlineRename,
     setRenameValue,
     handleRenameCommit,
     handleRenameCancel,
@@ -200,15 +207,25 @@ export const useShellViewInteractions = ({
   } = useAppSelectionHandlers({
     renameTarget,
     selected,
-    gridNameHideExtension: settings.gridNameHideExtension,
     setSelection,
     clearSelection,
     onAfterClearSelection: fileDrop.clearDragState,
     handleSelectItem,
     handleRenameCommit,
     tryStartBatchRename,
-    setRenameTarget,
-    setRenameValue,
+    beginInlineRename,
+  });
+
+  const filterSelectionKeys = useFilterResultSelection({
+    viewKey: resolvedView.viewKey,
+    filterKey: !resolvedView.showLander && !dataPipeline.blockReveal && tabSession.searchValue.trim()
+      ? buildQueryKey(resolvedView.viewPath, { search: tabSession.searchValue, sort: resolvedView.sortState })
+      : null,
+    displayedQueryKey: fileManager.displayedQueryKey,
+    items: viewModel.items,
+    paneRef: mainRef,
+    setSelection: handleSelectionChange,
+    scrollToIndex: requestScrollToIndexForView,
   });
 
   const handleRenameSelection = useCallback((paths: string[]) => {
@@ -251,6 +268,13 @@ export const useShellViewInteractions = ({
     onSelectionChange: handleSelectionChange,
     onScrollToIndex: requestScrollToIndexForView,
   });
+
+  // Select what was pasted once it shows up, like a newly created item.
+  const handlePasteEntries = useCallback(async (destination?: string) => {
+    const target = destination ?? resolvedView.viewPath;
+    const pasted = await fileManager.pasteEntries(target);
+    if (pasted.length && viewVisit.current) queueCreateSelection(pasted, target);
+  }, [fileManager.pasteEntries, queueCreateSelection, resolvedView.viewPath, viewVisit]);
 
   const {
     handleCreateFile,
@@ -310,6 +334,7 @@ export const useShellViewInteractions = ({
     handleLayoutContextMenuDown,
     handleEntryContextMenu,
     handleEntryContextMenuDown,
+    folderMapCommands,
   } = useAppContextMenuSection({
     ...menuServices,
     onShellCommand,
@@ -326,7 +351,7 @@ export const useShellViewInteractions = ({
     selected,
     entryByPath: viewModel.entryByPath,
     onSelectionChange: handleSelectionChange,
-    currentPath: resolvedView.viewLoading ? "" : resolvedView.viewPath,
+    currentPath: resolvedView.viewLoading || (tabSession.activeTab && tabSession.activeTab.kind !== "folder") ? "" : resolvedView.viewPath,
     viewParentPath: dataPipeline.viewParentPath,
     sortState: resolvedView.sortState,
     onSortChange: navigationController.handleSortChange,
@@ -348,7 +373,7 @@ export const useShellViewInteractions = ({
     onDeleteEntries: fileManager.deleteEntries,
     onClearSelection: handleClearSelection,
     onRenameEntry: handleRenameStart,
-    onPasteEntries: fileManager.pasteEntries,
+    onPasteEntries: handlePasteEntries,
     onCopyEntries: fileManager.copyEntries,
     onMoveEntries: fileManager.moveEntries,
     onCreateFolderWithSelection: async (paths, parent, name, onCreated) => {
@@ -362,13 +387,14 @@ export const useShellViewInteractions = ({
   });
 
   return {
+    handlePasteEntries,
     viewModel,
     requestScrollToIndexForView,
     previewOpenRef,
     previewOpen,
     previewPath,
-    previewMeta,
     previewGallery,
+    mainPreview,
     bottomPreview,
     indexedSearch: {
       preview: indexedPreview,
@@ -402,11 +428,11 @@ export const useShellViewInteractions = ({
     getSelectionTarget,
     renameTarget,
     renameValue,
-    setRenameTarget,
     setRenameValue,
     handleRenameCommit,
     handleRenameCancel,
     handleSelectionChange,
+    filterSelectionKeys,
     handleClearSelection,
     hasTransientDragUi,
     handleCancelTransientUi,
@@ -438,6 +464,7 @@ export const useShellViewInteractions = ({
     handleLayoutContextMenuDown,
     handleEntryContextMenu,
     handleEntryContextMenuDown,
+    folderMapCommands,
   };
 };
 

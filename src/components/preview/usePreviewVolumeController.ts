@@ -1,8 +1,8 @@
 // Owns the preview volume flyout, timers, and sticky volume persistence.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent } from "react";
-import { AUDIO_PREVIEW_VOLUME_KEY, PREVIEW_VOLUME_KEY } from "@/constants/settings";
-import { clampVolume, readPreviewVolume } from "@/lib/previewVolume";
+import { AUDIO_PREVIEW_VOLUME_KEY, PREVIEW_MUTED_KEY, PREVIEW_VOLUME_KEY } from "@/constants/settings";
+import { clampVolume, DEFAULT_PREVIEW_VOLUME, readPreviewMuted, readPreviewVolume } from "@/lib/previewVolume";
 
 const VOLUME_AUTO_CLOSE_DELAY_MS = 2000;
 const VOLUME_HOVER_OPEN_DELAY_MS = 250;
@@ -24,6 +24,7 @@ export const usePreviewVolumeController = ({
   const volumePinnedOpenRef = useRef(false);
   const [videoVolume, setVideoVolume] = useState(() => readPreviewVolume(PREVIEW_VOLUME_KEY));
   const [audioVolume, setAudioVolume] = useState(() => readPreviewVolume(AUDIO_PREVIEW_VOLUME_KEY));
+  const [muted, setMuted] = useState(() => readPreviewMuted(PREVIEW_MUTED_KEY));
   const [volumePickerOpen, setVolumePickerOpen] = useState(false);
 
   const clearVolumePickerCloseTimer = useCallback(() => {
@@ -92,6 +93,22 @@ export const usePreviewVolumeController = ({
     }
   }, [isAudio]);
 
+  const persistMuted = useCallback((value: boolean) => {
+    setMuted(value);
+    try {
+      window.localStorage.setItem(PREVIEW_MUTED_KEY, String(value));
+    } catch {
+      // Keep mute usable when persistence is unavailable.
+    }
+  }, []);
+
+  const mediaVolume = isAudio ? audioVolume : videoVolume;
+  const mediaMuted = muted || mediaVolume === 0;
+  const handleToggleMute = useCallback(() => {
+    if (mediaMuted && mediaVolume === 0) persistMediaVolume(DEFAULT_PREVIEW_VOLUME);
+    persistMuted(!mediaMuted);
+  }, [mediaMuted, mediaVolume, persistMediaVolume, persistMuted]);
+
   const handleToggleVolumePicker = useCallback(() => {
     clearVolumePickerCloseTimer();
     clearVolumeHoverOpenTimer();
@@ -129,11 +146,17 @@ export const usePreviewVolumeController = ({
   const handleVolumeChange = useCallback(
     (event: ReactChangeEvent<HTMLInputElement>) => {
       const value = Number(event.currentTarget.value);
-      persistMediaVolume(Number.isFinite(value) ? value : 1);
+      const next = Number.isFinite(value) ? clampVolume(value) : DEFAULT_PREVIEW_VOLUME;
+      if (next === 0) {
+        persistMuted(true);
+      } else {
+        persistMediaVolume(next);
+        if (muted) persistMuted(false);
+      }
       if (volumeAdjustingRef.current) return;
       scheduleVolumePickerClose();
     },
-    [persistMediaVolume, scheduleVolumePickerClose],
+    [muted, persistMediaVolume, persistMuted, scheduleVolumePickerClose],
   );
 
   const handleVolumePointerDown = useCallback(() => {
@@ -149,10 +172,12 @@ export const usePreviewVolumeController = ({
   }, [scheduleVolumePickerClose]);
 
   return {
-    mediaVolume: isAudio ? audioVolume : videoVolume,
+    mediaVolume,
+    mediaMuted,
     volumePickerOpen,
     volumeRangeRef,
     handleToggleVolumePicker,
+    handleToggleMute,
     handleVolumeHoverStart,
     handleVolumeHoverEnd,
     handleVolumeChange,

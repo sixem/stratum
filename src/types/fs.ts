@@ -5,6 +5,8 @@ export type FileEntry = {
   name: string;
   path: string;
   isDir: boolean;
+  isSymlink?: boolean;
+  symlinkTarget?: "file" | "directory" | "unavailable";
   size: number | null;
   modified: number | null;
 };
@@ -17,24 +19,38 @@ export type ListDirOptions = {
   // Optional request generation so the backend can cancel stale scans.
   generation?: number;
   pane?: "main" | "bottom";
+  // Reuse the matching native, unfiltered name-sorted listing when available.
+  snapshotGeneration?: number;
+  captureNameSnapshot?: boolean;
+  // False leaves out items Windows marks hidden. Omitted lists everything.
+  showHidden?: boolean;
 };
 
 export type ListDirResult = {
   entries: FileEntry[];
   totalCount: number;
+  unsupportedNameCount: number;
 };
 
-export type ListDirWithParentResult = {
-  entries: FileEntry[];
-  totalCount: number;
+export type ListDirWithParentResult = ListDirResult & {
   parentPath: string | null;
 };
 
+// Fresh rows for direct children a folder watch reported as changed.
+export type DirChildrenResult = {
+  // Entries that still exist; missing paths are left out.
+  entries: FileEntry[];
+  // An existing entry has a name the listing hides, so only a full listing can count it.
+  unsupported: boolean;
+};
+
 export type Place = {
+  hostId?: string;
   name: string;
   path: string;
   // Pinned places are shown before normal places in sidebar lists.
   pinned?: boolean;
+  pinColor?: string;
 };
 
 export type EntryMeta = {
@@ -66,9 +82,12 @@ export type DriveInfo = {
 };
 
 export type CopyReport = {
+  status: TransferTerminalStatus;
+  published: boolean;
   copied: number;
   skipped: number;
   failures: string[];
+  folderBackups?: string[];
 };
 
 export type CopyConflictKind =
@@ -79,19 +98,27 @@ export type CopyConflictKind =
 export type CopyConflict = {
   sourcePath: string;
   destinationPath: string;
+  destinationVersion: string | null;
   kind: CopyConflictKind;
 };
 
 export type CopyPlan = {
   conflicts: CopyConflict[];
+  work: { fileCount: number; byteCount: number };
 };
 
+export type CopyConflictChoice = Pick<CopyConflict, "sourcePath" | "destinationPath"> & (
+  | { action: "overwrite"; destinationVersion: string | null }
+  | { action: "skip" }
+);
+
 export type CopyOptions = {
-  overwritePaths?: string[];
-  skipPaths?: string[];
+  decisions: CopyConflictChoice[];
+  work?: CopyPlan["work"];
 };
 
 export type TransferMode = "copy" | "move" | "auto";
+export type ReviewedOverwrites = Record<string, { destinationPath: string; destinationVersion: string }>;
 
 export type MovedTransferEntry = {
   sourcePath: string;
@@ -102,21 +129,24 @@ export type MovedTransferEntry = {
 export type CreatedFolder = { path: string; identity: string };
 
 export type TransferReport = {
+  status: TransferTerminalStatus;
+  published: boolean;
   copied: number;
   moved: number;
   skipped: number;
   cancelled: boolean;
   failures: string[];
+  folderBackups?: string[];
   movedEntries: MovedTransferEntry[];
 };
+
+export type TransferTerminalStatus = "completed" | "cancelled" | "failed";
 
 export type TransferJobStatus =
   | "queued"
   | "running"
   | "paused"
-  | "completed"
-  | "cancelled"
-  | "failed";
+  | TransferTerminalStatus;
 
 export type TransferJobKind =
   | "transfer"
@@ -147,6 +177,8 @@ export type TransferDestination = {
   entryPath?: string;
 };
 
+export type TransferOutcomeCounts = { copied: number; moved: number; skipped: number; failed: number };
+
 export type TransferJobSnapshot = {
   id: string;
   kind: TransferJobKind;
@@ -155,6 +187,7 @@ export type TransferJobSnapshot = {
   capabilities: TransferJobCapabilities;
   currentPath?: string | null;
   destination?: TransferDestination;
+  counts?: TransferOutcomeCounts;
   work: TransferWorkEstimate;
 };
 
@@ -194,6 +227,7 @@ export type TrashReport = {
   cancelled: boolean;
   failures: string[];
   failedPaths: string[];
+  fallbackIdentities: Record<string, string>;
   recycleUndoReceipt: string | null;
 };
 
@@ -204,13 +238,17 @@ export type RestoreRecycleReport = {
 };
 
 // Emitted when the native watcher detects a change in a watched directory.
+// The native watcher merges notifications into one event per short window.
 export type DirChangedEvent = {
   path: string;
-  // Paths reported by the native watcher (when available).
+  // Entries that were created, removed or otherwise changed.
   paths?: string[];
+  // Entries that were only written to, so only their size or date changed.
+  writtenPaths?: string[];
+  // Too many entries changed to list them; the folder should be listed again.
+  overflow?: boolean;
   rescan?: boolean;
   watchFailed?: boolean;
-  writing?: boolean;
 };
 
 // Emitted when the native watcher detects a rename in a watched directory.

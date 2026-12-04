@@ -70,9 +70,21 @@ const writeStoredSize = (size: WindowSizePayload) => {
   }
 };
 
+// Restore before mounting the app so the first visible frame uses the saved size.
+export const restoreWindowSize = async () => {
+  if (!isTauriEnv()) return;
+  const stored = readStoredSize();
+  if (!stored) return;
+  try {
+    await getCurrentWindow().setSize(new LogicalSize(stored.width, stored.height));
+  } catch {
+    // The default window size remains usable if restoration fails.
+  }
+};
+
 export const useWindowSize = () => {
   const persistTimerRef = useRef<number | null>(null);
-  const lastSizeRef = useRef<WindowSizePayload | null>(null);
+  const lastSizeRef = useRef<WindowSizePayload | null>(readStoredSize());
   // Expose a close-safe flush so other hooks can persist size on demand.
   const flushPersist = useCallback(() => {
     if (persistTimerRef.current != null) {
@@ -83,29 +95,6 @@ export const useWindowSize = () => {
     if (latest) {
       writeStoredSize(latest);
     }
-  }, []);
-
-  useEffect(() => {
-    if (!isTauriEnv()) return;
-    const appWindow = getCurrentWindow();
-    let cancelled = false;
-
-    const restore = async () => {
-      const stored = readStoredSize();
-      if (!stored || cancelled) return;
-      lastSizeRef.current = stored;
-      try {
-        await appWindow.setSize(new LogicalSize(stored.width, stored.height));
-      } catch {
-        // Ignore restore errors.
-      }
-    };
-
-    void restore();
-
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   useEffect(() => {

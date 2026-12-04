@@ -9,19 +9,16 @@ export const getRenameInputValue = (
   return splitNameExtension(target.name).base;
 };
 
-export const applyHiddenExtension = (
-  nextName: string,
-  originalName: string,
-  hideExtension: boolean,
-  isDir: boolean,
+export const resolveRenameInput = (
+  value: string,
+  target: { name: string; initialValue: string },
 ) => {
-  if (!nextName.trim()) return "";
-  if (!hideExtension || isDir) return nextName;
-  const { dotExtension } = splitNameExtension(originalName);
-  if (!dotExtension) return nextName;
-  const trimmed = nextName.trim();
-  if (trimmed.toLowerCase().endsWith(dotExtension.toLowerCase())) {
-    return trimmed;
-  }
-  return `${trimmed}${dotExtension}`;
+  if (value === target.initialValue) return null;
+  const edited = value.trim();
+  if (!edited || edited === target.initialValue) return null;
+  // The suffix omitted when editing began may already be part of the new input.
+  const suffix = target.name.slice(target.initialValue.length);
+  const name = suffix && !edited.toLowerCase().endsWith(suffix.toLowerCase())
+    ? edited + suffix : edited;
+  return name === target.name ? null : name;
 };

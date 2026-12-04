@@ -2,7 +2,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{functions::FunctionFlags, Connection, TransactionBehavior};
 
 use super::{search_index, IndexedCatalogStore};
 
@@ -60,9 +60,40 @@ CREATE TABLE IF NOT EXISTS indexed_recursive_directories (
     PRIMARY KEY (drive_path, relative_path)
 ) WITHOUT ROWID;
 
+-- Rows of an unpublished recursive build. They skip the catalog's search
+-- indexes until the build publishes and copies them in bulk.
+CREATE TABLE IF NOT EXISTS indexed_recursive_entries (
+    drive_path TEXT NOT NULL,
+    path TEXT NOT NULL,
+    normalized_name TEXT NOT NULL,
+    kind INTEGER NOT NULL,
+    size_bytes INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS indexed_recursive_entries_drive_idx
+    ON indexed_recursive_entries(drive_path);
+
 CREATE INDEX IF NOT EXISTS indexed_entries_normalized_name_idx
     ON indexed_entries(normalized_name);
+CREATE INDEX IF NOT EXISTS indexed_folder_parent_idx
+    ON indexed_entries(stratum_folder_parent(path), normalized_name) WHERE kind = 1;
 "#;
+
+// Every writer uses this function to maintain the directory-only expression index.
+// Keep the separator in the key so drive roots and nested parents use the same format.
+pub(super) fn register_folder_parent(connection: &Connection) -> Result<(), String> {
+    connection
+        .create_scalar_function(
+            "stratum_folder_parent",
+            1,
+            FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_INNOCUOUS,
+            |context| {
+                let path = context.get_raw(0).as_str()?.trim_end_matches('\\');
+                Ok(path.rfind('\\').map(|last| path[..=last].to_lowercase()))
+            },
+        )
+        .map_err(|error| format!("Failed to configure indexed-search folder keys: {error}"))
+}
 
 impl IndexedCatalogStore {
     pub(in crate::services::indexed_search) fn open(db_path: PathBuf) -> Result<Self, String> {

@@ -1,16 +1,17 @@
 // Exercise the conversion payload sent by the modal, including commits and
 // per-source failure reporting. The optional round trip needs FFmpeg on PATH.
 use super::{convert_items, ConversionJobItem};
+use crate::domain::filesystem::transfer::recovery::OverwriteJournal;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         loop {
             let dir = std::env::temp_dir().join(format!(
@@ -33,7 +34,7 @@ impl Drop for Fixture {
     }
 }
 
-fn video(
+pub(super) fn video(
     source: &Path,
     output: &Path,
     format: &str,
@@ -65,10 +66,11 @@ fn colliding_batch_is_rejected_before_changing_either_input() {
         vec![incoming.clone(), in_place.clone()],
         vec![in_place, incoming],
     ] {
-        assert!(convert_items(items, None, None).is_err());
+        assert!(convert_items(&OverwriteJournal::for_test(), items, None, None).is_err());
     }
     let output = files.0.join("out.mp4");
     assert!(convert_items(
+        &OverwriteJournal::for_test(),
         vec![
             video(&a, &output, "mp4", true, false),
             video(&b, &output, "mp4", true, false)
@@ -100,6 +102,7 @@ fn destination_reports_only_successful_batch_outputs() {
         .unwrap()
     };
     let report = convert_items(
+        &OverwriteJournal::for_test(),
         vec![item(&valid, &valid_output), item(&corrupt, &corrupt_output)],
         None,
         None,
@@ -170,6 +173,7 @@ fn installed_ffmpeg_converts_disposable_clips_and_reports_only_failed_sources() 
         let output = files.0.join(format!("out.{format}"));
         let audio = format != "mov";
         let report = convert_items(
+            &OverwriteJournal::for_test(),
             vec![video(&original, &output, format, audio, false)],
             None,
             None,
@@ -201,6 +205,7 @@ fn installed_ffmpeg_converts_disposable_clips_and_reports_only_failed_sources() 
     fs::write(&corrupt, b"invalid video").unwrap();
     fs::write(&previous, b"previous destination").unwrap();
     let report = convert_items(
+        &OverwriteJournal::for_test(),
         vec![
             video(&corrupt, &previous, "mkv", true, true),
             video(&original, &original, "mp4", false, true),
@@ -225,5 +230,5 @@ fn installed_ffmpeg_converts_disposable_clips_and_reports_only_failed_sources() 
         .any(|e| e.file_name().to_string_lossy().contains(".stratum-")));
 }
 
-#[path = "output_tests.rs"]
-mod output_tests;
+#[path = "image_tests.rs"]
+mod image_tests;

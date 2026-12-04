@@ -30,26 +30,13 @@ export const useFileViewSelection = ({
     clearSelection,
     setSelection,
     getAnchorPath,
+    getSelectionIndex,
     getSelectionSnapshot,
   } = useSelection({
     items: selectionItems,
     resetKey,
     indexMap: selectionIndexMap,
   });
-
-  const getSelectionIndex = useCallback(() => {
-    if (selected.size === 0) return -1;
-    const anchor = getAnchorPath();
-    if (anchor && selected.has(anchor)) {
-      const index = selectionIndexMap.get(anchor);
-      if (index != null) return index;
-    }
-    for (const path of selected) {
-      const index = selectionIndexMap.get(path);
-      if (index != null) return index;
-    }
-    return -1;
-  }, [getAnchorPath, selected, selectionIndexMap]);
 
   const handleSelectItem = useCallback(
     (path: string, index: number, event: ReactMouseEvent) => {

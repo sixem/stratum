@@ -1,7 +1,7 @@
+// Filesystem paths retain whitespace. Normalize only separators and casing where needed.
 export const tabLabel = (path: string) => {
-  const trimmed = path.trim();
-  if (!trimmed) return "<new tab>";
-  const normalized = trimmed.replace(/[\\/]+$/, "");
+  if (!path) return "New tab";
+  const normalized = path.replace(/[\\/]+$/, "");
   if (/^[a-zA-Z]:$/.test(normalized)) {
     return normalized.toUpperCase();
   }
@@ -11,20 +11,21 @@ export const tabLabel = (path: string) => {
 
 // Returns the last segment of a path for display.
 export const getPathName = (path: string) => {
-  const trimmed = path.trim().replace(/[\\/]+$/, "");
+  const trimmed = path.replace(/[\\/]+$/, "");
   if (!trimmed) return "";
   const parts = trimmed.split(/[/\\]/);
   return parts[parts.length - 1] ?? "";
 };
 
 export const normalizePath = (path: string) => {
-  const normalized = path.trim().replace(/\//g, "\\");
+  const normalized = path.replace(/\//g, "\\");
   return normalized.replace(/[\\]+$/, "").toLowerCase();
 };
 
-// Directory listing identities preserve NTFS case-sensitive folder names.
+// Spelling key for listings and saved local folders. Filesystem operations
+// compare native identities when two spellings may refer to the same directory.
 export const folderPathKey = (path: string) => {
-  const normalized = path.trim().replace(/\//g, "\\")
+  const normalized = path.replace(/\//g, "\\")
     .replace(/^(?:\\\\\?\\)?[a-z]:/i, (drive) => drive.toUpperCase());
   const key = normalized.replace(/\\+$/, "");
   // A drive-relative path ("C:") and the drive's root ("C:\\") can list different folders.
@@ -34,7 +35,7 @@ export const folderPathKey = (path: string) => {
 
 // Returns the parent directory for a path, or null when it cannot be resolved.
 export const getParentPath = (path: string) => {
-  const normalized = path.trim().replace(/\//g, "\\");
+  const normalized = path.replace(/\//g, "\\");
   const trimmed = normalized.replace(/[\\]+$/, "");
   if (!trimmed) return null;
   const lastSlash = trimmed.lastIndexOf("\\");
@@ -57,4 +58,16 @@ export const activeDrive = (path: string, drives: string[]) => {
   return (
     drives.find((drive) => current.startsWith(normalizePath(drive))) ?? null
   );
+};
+
+// Typed Windows paths ("c:/users/me", "//server/share") keep the native
+// spelling everywhere else in the app, so convert them before navigating.
+// A drive-relative "C:Windows" is read from the drive root, like "C:\Windows".
+export const normalizeTypedPath = (path: string) => {
+  if (!/^[a-zA-Z]:|^[\\/]{2}[^\\/]/.test(path)) return path;
+  const native = path.replace(/\//g, "\\").replace(/^([a-zA-Z]:)(?=[^\\])/, "$1\\")
+    .replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  // Collapse doubled separators after the UNC prefix and drop a trailing one, but keep "C:\".
+  const tidy = native.replace(/(?<=.)\\{2,}/g, "\\");
+  return /^[A-Z]:\\$/.test(tidy) ? tidy : tidy.replace(/(?<=[^\\:])\\+$/, "");
 };

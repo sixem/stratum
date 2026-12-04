@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
@@ -50,14 +51,34 @@ impl Drop for Grant {
 
 pub(super) struct PreviewSource {
     pub(super) content_type: &'static str,
-    pub(super) file: File,
+    pub(super) file: Option<File>,
+    pub(super) remote: Option<RemoteSource>,
     pub(super) read_slot: Arc<Semaphore>,
+}
+
+#[derive(Clone)]
+pub(crate) struct RemoteSource {
+    pub remotes: crate::services::remotes::Remotes,
+    pub profile_id: String,
+    pub session_id: u32,
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<u64>,
+    pub cache_generation: u64,
+    pub thumbnail: Option<Arc<VideoThumbnail>>,
+}
+
+pub(crate) struct VideoThumbnail {
+    pub identity: String,
+    pub generation: u64,
+    pub remaining: AtomicU64,
 }
 
 impl PreviewSource {
     fn new(file: File, content_type: &'static str) -> Self {
         Self {
-            file,
+            file: Some(file),
+            remote: None,
             content_type,
             read_slot: Arc::new(Semaphore::new(1)),
         }
@@ -89,9 +110,6 @@ impl PreviewGrants {
         }
         let content_type =
             content_type_for_path(path).ok_or("This file type cannot be previewed.")?;
-        let mut random = [0; TOKEN_BYTES];
-        getrandom::fill(&mut random).map_err(|_| "Could not authorize this preview.")?;
-        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
 
         let file =
             File::open(path).map_err(|error| format!("Could not open preview file: {error}"))?;
@@ -102,6 +120,31 @@ impl PreviewGrants {
             return Err("Preview requires a regular file.".into());
         }
 
+        self.insert(request, PreviewSource::new(file, content_type))
+    }
+
+    pub(crate) fn create_remote(
+        &self,
+        request: PreviewRequest,
+        source: RemoteSource,
+    ) -> Result<String, String> {
+        let content_type = content_type_for_path(Path::new(&source.path))
+            .ok_or("This file type cannot be previewed.")?;
+        self.insert(
+            request,
+            PreviewSource {
+                file: None,
+                remote: Some(source),
+                content_type,
+                read_slot: Arc::new(Semaphore::new(1)),
+            },
+        )
+    }
+
+    fn insert(&self, request: PreviewRequest, source: PreviewSource) -> Result<String, String> {
+        let mut random = [0; TOKEN_BYTES];
+        getrandom::fill(&mut random).map_err(|_| "Could not authorize this preview.")?;
+        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         let mut registry = self
             .registry
             .lock()
@@ -124,7 +167,7 @@ impl PreviewGrants {
             token.clone(),
             Grant {
                 owner: request.owner,
-                source: Arc::new(PreviewSource::new(file, content_type)),
+                source: Arc::new(source),
                 expires_at: now + GRANT_LIFETIME,
             },
         );
@@ -150,6 +193,16 @@ impl PreviewGrants {
         entries.retain(|_, grant| grant.expires_at > now);
         let grant = entries.get(token)?;
         (grant.owner == owner).then(|| Arc::clone(&grant.source))
+    }
+
+    pub(crate) fn thumbnail_source(&self, owner: &str, token: &str) -> Option<RemoteSource> {
+        let remote = self.remote_source(owner, token)?;
+        remote.thumbnail.as_ref()?;
+        Some(remote)
+    }
+
+    pub(crate) fn remote_source(&self, owner: &str, token: &str) -> Option<RemoteSource> {
+        self.resolve(owner, &format!("/{token}"))?.remote.clone()
     }
 
     pub(crate) fn release(&self, owner: &str, token: &str) {

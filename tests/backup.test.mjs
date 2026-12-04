@@ -14,6 +14,7 @@ test("backup remaps choose the deepest folder prefix and preserve other location
   assert.equal(map("D:\\WorkOld\\March"), "F:\\Archive\\WorkOld\\March");
   assert.equal(map("D:\\work"), "F:\\Archive\\work");
   assert.equal(map("C:\\Work"), "C:\\Work");
+  assert.equal(map("D:\\Work\u00a0"), "F:\\Archive\\Work\u00a0");
   assert.equal(map("D:Work"), "D:Work");
   assert.equal(parseBackupLocation("\\\\?\\UNC\\server\\share").localSyntax, false);
 });
@@ -40,10 +41,10 @@ test("Quick Move filters preserve all, none, and explicit depth through JSON", (
   assert.deepEqual(picker({}), { favorites: [], driveRoots: null, maxDepth: null });
   assert.deepEqual(picker({ driveRoots: [], maxDepth: 0 }), { favorites: [], driveRoots: [], maxDepth: 0 });
   assert.deepEqual(picker({
-    favorites: ["d:\\Work", "D:\\Work\\", "D:\\work", "", "\0"],
+    favorites: ["d:\\Work", "D:\\Work\\", "D:\\work", "D:\\Work\u00a0", "", "\0"],
     driveRoots: ["d:", "\\\\?\\D:\\", "E:\\", "D:relative"],
     maxDepth: -1,
-  }), { favorites: ["d:\\Work", "D:\\work"], driveRoots: ["D:\\", "E:\\"], maxDepth: null });
+  }), { favorites: ["d:\\Work", "D:\\work", "D:\\Work\u00a0"], driveRoots: ["D:\\", "E:\\"], maxDepth: null });
 });
 
 test("workspace backup remaps Quick Move favorites and drive filters", () => {

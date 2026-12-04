@@ -1,0 +1,183 @@
+// Folder nodes share a movable layer. Controls stay anchored to the pane.
+.folder-map {
+  flex: 1 1 0;
+  align-self: stretch;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 20%, transparent) .7px, transparent 1px);
+  background-size: 22px 22px;
+  &[data-panning] { cursor: grabbing; }
+  // The map takes focus on click so its keys work; folders show their own focus ring.
+  &:focus { outline: none; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.folder-map-scene { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.folder-map-edges {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 43%, var(--panel));
+  stroke-width: 1.25;
+  path[data-selected] { stroke: color-mix(in srgb, var(--accent) 75%, var(--stroke)); }
+  path[data-stub] { opacity: .45; }
+}
+.folder-map-node {
+  position: absolute;
+  width: 0;
+  height: 0;
+  // The node being read stays above its neighbours, so its full label is never covered.
+  &:is(:hover, :focus-within, [data-selected]) { z-index: 1; }
+}
+// The button hugs its glyph and label, so neighbouring nodes never overlap and empty space stays pannable.
+.folder-map-folder {
+  position: absolute;
+  top: -15px;
+  left: 0;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 152px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+}
+.folder-map-glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--muted) 55%, var(--stroke));
+  color: var(--muted);
+  background: var(--surface-card);
+  svg { width: 16px; height: 16px; }
+  // Extend the round hit target past the selection ring. The camera widens it when zoomed out.
+  &::before { content: ""; position: absolute; inset: var(--map-glyph-hit, -5px); border-radius: 50%; }
+  [data-root] > .folder-map-folder & { box-shadow: 0 0 0 4px var(--stroke); }
+  // Hover only lifts the glyph; the selection fills it with the accent, so the two never read alike.
+  .folder-map-folder:hover & {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--text) 60%, var(--stroke));
+    background: color-mix(in srgb, var(--text) 8%, var(--surface-card));
+  }
+  [data-selected] > .folder-map-folder & {
+    color: var(--panel);
+    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .2);
+  }
+  // Keyboard focus rings the round glyph instead of outlining the whole folder button.
+  .folder-map-folder:focus-visible & { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+}
+.folder-map .folder-map-folder:focus-visible { outline: none; }
+// Crowded rings shorten labels until a node is hovered, focused or selected.
+[data-dense]:not(:hover, :focus-within, [data-selected]) > .folder-map-folder { max-width: 104px; }
+// Zoomed out, only the center, the selection and the node in use keep their names.
+[data-compact] .folder-map-node:not([data-root], [data-selected], :hover, :focus-within) .folder-map-name { visibility: hidden; }
+.folder-map-name {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: pre;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: var(--font-size-sm);
+  color: var(--text);
+  background: var(--panel);
+}
+[data-selected] > .folder-map-folder .folder-map-name {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+.folder-map-expand, .folder-map-detail button, .folder-map-stub {
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 4px;
+  &:hover:enabled { color: var(--accent); border-color: var(--accent); }
+}
+.folder-map-expand {
+  position: absolute;
+  left: 17px;
+  top: -9px;
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  // An SVG glyph centers exactly; text "+" and "−" sit on the font baseline instead.
+  svg { width: 13px; height: 13px; }
+  &::before { content: ""; position: absolute; inset: var(--map-expand-hit, -2px); border-radius: inherit; }
+}
+// "+N more" and "N earlier" sit in the ring like folders, centered on their slot.
+.folder-map-stub {
+  position: absolute;
+  top: 0;
+  left: 0;
+  translate: -50% -50%;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-style: dashed;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  &::before { content: ""; position: absolute; inset: var(--map-expand-hit, -2px); border-radius: inherit; }
+}
+.folder-map-detail {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  width: 160px;
+  left: -80px;
+  top: 39px;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  button { min-width: 22px; padding: 0 4px; }
+}
+.folder-map-controls {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  cursor: default;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  > span { min-width: 4ch; text-align: center; }
+  .view-btn { width: 26px; height: 24px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .folder-map-node { animation: map-node-in 180ms ease-out both; transition: transform 180ms ease-out; }
+  .folder-map-edges path { stroke-dasharray: 1; animation: map-edge-in 180ms ease-out both; transition: d 180ms ease-out; }
+}
+@keyframes map-node-in {
+  from { opacity: 0; translate: var(--enter-x) var(--enter-y); }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes map-edge-in { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

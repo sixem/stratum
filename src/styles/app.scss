@@ -16,6 +16,7 @@
 @use "./components/pathbar";
 @use "./components/tabs";
 @use "./components/workspaces";
+@use "./components/remotes";
 @use "./components/crumbbar";
 @use "./components/sidebar";
 @use "./components/file-view";
@@ -28,4 +29,5 @@
 @use "./components/modals";
 @use "./components/settings";
 @use "./components/primitives";
+@use "./components/app-crash";
 @use "./components/dark-mode";

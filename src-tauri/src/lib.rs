@@ -21,6 +21,12 @@ pub fn run() {
             }
             tauri::WindowEvent::Destroyed => {
                 window
+                    .state::<services::remotes::open::OpenJobs>()
+                    .cancel_all();
+                window
+                    .state::<services::remotes::Remotes>()
+                    .clear(window.label());
+                window
                     .state::<platform::windows::terminal::Terminals>()
                     .clear(window.label());
                 window
@@ -37,9 +43,17 @@ pub fn run() {
         .plugin(platform::windows::webview_navigation::init())
         .manage(platform::windows::dragdrop::IncomingDrops::default())
         .manage(platform::windows::terminal::Terminals::default())
+        .manage(services::remotes::Remotes::default())
+        .manage(services::remotes::open::OpenJobs::default())
         .manage(platform::windows::menu_host::MenuHost::default())
         .on_page_load(|webview, payload| match payload.event() {
             tauri::webview::PageLoadEvent::Started => {
+                webview
+                    .state::<services::remotes::open::OpenJobs>()
+                    .cancel_all();
+                webview
+                    .state::<services::remotes::Remotes>()
+                    .clear(webview.label());
                 webview
                     .state::<platform::windows::terminal::Terminals>()
                     .clear(webview.label());
@@ -62,27 +76,70 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            app::log::init(app.path().app_log_dir()?);
+            // Keep a failed or stalled WebView startup from leaving an invisible process.
+            if let Some(window) = app.get_webview_window("main") {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    if matches!(window.is_visible(), Ok(false)) {
+                        let _ = window.show();
+                    }
+                });
+            }
             #[cfg(target_os = "windows")]
             if let Err(error) = platform::windows::profile_instance::register_window(app.handle()) {
-                eprintln!("Failed to register the profile window: {error}");
+                crate::app_log!("Failed to register the profile window: {error}");
             }
             #[cfg(target_os = "windows")]
             if let Err(error) =
                 platform::windows::console::install_console_exit_handler(&app.handle().clone())
             {
-                eprintln!("Failed to install console exit handler: {error}");
+                crate::app_log!("Failed to install console exit handler: {error}");
             }
 
+            #[cfg(target_os = "windows")]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    services::remotes::open::cleanup(&handle)
+                });
+            }
             let thumbnails = domain::media::thumbs::init(app.handle().clone());
             app.manage(thumbnails);
             app.manage(services::watch::DirWatchHandle::default());
-            app.manage(services::transfer_manager::TransferManagerHandle::init());
+            let events = services::operation_events::OperationEvents::default();
+            app.manage(services::webhooks::Webhooks::init(app.handle(), events.clone()));
+            let journal = domain::filesystem::transfer::recovery::OverwriteJournal::new(
+                app.path().app_local_data_dir()?.join("overwrite-recovery"),
+            );
+            app.manage(services::transfer_manager::TransferManagerHandle::with_recovery(
+                events.clone(),
+                journal.clone(),
+            ));
+            app.manage(journal.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = journal.recover() {
+                    crate::app_log!("Could not recover local overwrites: {error}");
+                }
+            });
+            app.manage(events);
             app.manage(services::indexed_search::IndexedSearchHandle::init(
                 app.handle().clone(),
             ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            services::webhooks::webhook_settings,
+            services::webhooks::webhook_save,
+            services::webhooks::webhook_remove,
+            services::webhooks::webhook_test,
+            services::webhooks::webhook_work,
+            services::webhooks::webhook_retry,
+            services::webhooks::webhook_dismiss,
+            services::webhooks::webhook_retry_all,
+            services::webhooks::webhook_dismiss_all,
+            app::commands::log_folder,
+            app::commands::log_frontend_error,
             app::commands::updates::check_app_update,
             app::commands::updates::apply_app_update,
             app::commands::open_stratum_backup,
@@ -96,13 +153,19 @@ pub fn run() {
             app::commands::create_tracked_folder,
             app::commands::remove_created_folder_if_empty,
             app::commands::create_file,
-            app::commands::list_drive_info,
+            app::commands::drive_info,
             app::commands::list_dir,
             app::commands::list_dir_with_parent,
             app::commands::stat_entries,
+            app::commands::stat_dir_children,
             app::commands::list_folder_thumb_samples_batch,
             app::commands::parent_dir,
             app::commands::plan_copy_entries,
+            app::commands::inspect_overwrite_targets,
+            app::commands::equivalent_drop_names,
+            app::commands::local_overwrite_recovery,
+            app::commands::acknowledge_local_overwrite,
+            app::commands::matching_drop_paths,
             app::commands::copy_entries,
             app::commands::transfer_entries,
             app::commands::list_transfer_jobs,
@@ -114,6 +177,7 @@ pub fn run() {
             app::commands::reopen_transfer_queue,
             app::commands::set_clipboard_paths,
             app::commands::set_clipboard_text,
+            app::commands::set_remote_clipboard,
             app::commands::get_clipboard_paths,
             app::commands::get_file_clipboard,
             app::commands::finish_file_cut,
@@ -146,6 +210,8 @@ pub fn run() {
             app::commands::list_indexed_drive_statuses,
             app::commands::list_indexable_drive_roots,
             app::commands::query_indexed_paths,
+            app::commands::begin_indexed_query,
+            app::commands::cancel_indexed_query,
             app::commands::query_indexed_path_page,
             app::commands::query_indexed_folder_page,
             app::commands::quick_move_destination_exists,
@@ -157,6 +223,52 @@ pub fn run() {
             app::commands::convert_media_entries,
             app::commands::get_file_icons,
             app::commands::get_executable_icons,
+            #[cfg(windows)]
+            services::remotes::remote_connect,
+            #[cfg(windows)]
+            services::remotes::remote_disconnect,
+            #[cfg(windows)]
+            services::remotes::remote_list,
+            #[cfg(windows)]
+            services::remotes::remote_begin_listing,
+            #[cfg(windows)]
+            services::remotes::remote_cancel_listing,
+            services::remotes::properties::remote_properties,
+            #[cfg(windows)]
+            services::remotes::remote_begin_thumbnail,
+            #[cfg(windows)]
+            services::remotes::remote_cancel_thumbnail,
+            #[cfg(windows)]
+            services::remotes::remote_thumbnail,
+            services::remotes::remote_link_target,
+            services::remotes::remote_resolve_target,
+            services::remotes::operations::remote_create_entry,
+            services::remotes::operations::remote_rename_entry,
+            services::remotes::operations::remote_move_entry,
+            services::remotes::recovery::remote_move_recovery_list,
+            services::remotes::recovery_review::remote_recovery_details,
+            services::remotes::recovery_review::remote_recovery_acknowledge,
+            services::remotes::recovery::remote_finish_interrupted_transfers,
+            services::remotes::delete_recovery::remote_acknowledge_delete_recovery,
+            services::remotes::recovery::remote_move_recovery_delete,
+            services::remotes::recovery::remote_move_destination_stages,
+            services::remotes::recovery::remote_move_destination_cleanup,
+            services::remotes::recovery::remote_move_recovery_restore,
+            services::remotes::recovery::remote_move_recovery_forget,
+            services::remotes::operations::remote_delete_entries,
+            services::remotes::prepare_remote_video_thumbnail,
+            services::remotes::store_remote_video_thumbnail,
+            #[cfg(windows)]
+            services::remotes::transfer::remote_transfer_file,
+            services::remotes::transfer::remote_transfer_batch,
+            #[cfg(windows)]
+            services::remotes::transfer::preflight::remote_transfer_conflict_decision,
+            services::remotes::transfer::preflight::remote_transfer_preflight_ended,
+            services::remotes::open::remote_start_open,
+            services::remotes::open::remote_cancel_open,
+            services::remotes::open::remote_local_copies,
+            services::remotes::create_remote_preview_grant,
+            services::remotes::store_remote_gallery_thumbnail,
             app::commands::get_shell_availability,
             app::commands::open_shell,
             #[cfg(windows)]
@@ -173,7 +285,6 @@ pub fn run() {
             platform::windows::terminal::terminal_resize,
             #[cfg(windows)]
             platform::windows::terminal::terminal_close,
-
             app::commands::is_windows_11,
             app::commands::get_indexing_launch_preferences,
             app::commands::create_preview_grant,
@@ -195,6 +306,9 @@ pub fn run() {
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
             ) {
+                if let Some(webhooks) = app.try_state::<services::webhooks::Webhooks>() {
+                    webhooks.shutdown();
+                }
                 if let Some(indexed_search) =
                     app.try_state::<services::indexed_search::IndexedSearchHandle>()
                 {

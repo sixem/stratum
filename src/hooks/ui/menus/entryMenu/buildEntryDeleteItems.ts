@@ -38,9 +38,10 @@ export const buildEntryDeleteItems = ({
       }
 
       showPrompt({
-        title: count === 1 ? "Delete item?" : "Delete items?",
-        content: `Delete ${label}? You can undo with Ctrl+Z.`,
-        confirmLabel: "Delete",
+        title: "Move to Recycle Bin?",
+        content: `Move ${label} to the Recycle Bin? You can undo with Ctrl+Z.`,
+        confirmLabel: "Move to Recycle Bin",
+        confirmTone: "danger",
         cancelLabel: "Cancel",
         onConfirm: runDelete,
       });

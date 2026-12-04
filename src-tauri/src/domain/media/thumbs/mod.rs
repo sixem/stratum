@@ -20,9 +20,7 @@ use tauri::{AppHandle, Emitter};
 use crate::platform::windows::com::StaComGuard;
 
 use queue::ThumbQueue;
-pub use types::{
-    ThumbFormat, ThumbHit, ThumbOptions, ThumbReady, ThumbRequest, ThumbScope, ThumbView,
-};
+pub use types::{ThumbHit, ThumbOptions, ThumbReady, ThumbRequest, ThumbScope, ThumbView};
 
 #[derive(Clone, Copy)]
 enum ThumbKind {
@@ -34,9 +32,8 @@ enum ThumbKind {
 struct ThumbJob {
     id: String,
     path: PathBuf,
-    thumb_path: PathBuf,
-    key: String,
-    signature: String,
+    // Cache path without its extension, which depends on the encoding chosen.
+    cache_stem: PathBuf,
     options: ThumbOptions,
     kind: ThumbKind,
 }
@@ -65,6 +62,7 @@ pub struct ThumbnailState {
     trim_state: Mutex<CacheTrimState>,
     // Serialize trimming and clearing without holding the growth accounting lock during I/O.
     cache_maintenance: Mutex<()>,
+    cache_generation: std::sync::atomic::AtomicU64,
 }
 
 pub type ThumbnailHandle = Arc<ThumbnailState>;
@@ -78,7 +76,7 @@ const TRIM_UNKNOWN_SCAN_GROWTH_BYTES: u64 = 32 * 1024 * 1024;
 pub fn init(app_handle: AppHandle) -> ThumbnailHandle {
     let cache_dir = cache::resolve_cache_dir(&app_handle);
     if let Err(err) = fs::create_dir_all(&cache_dir) {
-        eprintln!("thumb cache init failed: {err}");
+        crate::app_log!("thumb cache init failed: {err}");
     }
 
     let state = Arc::new(ThumbnailState {
@@ -92,6 +90,7 @@ pub fn init(app_handle: AppHandle) -> ThumbnailHandle {
             pending_growth_bytes: 0,
         }),
         cache_maintenance: Mutex::new(()),
+        cache_generation: std::sync::atomic::AtomicU64::new(0),
     });
 
     // Leave room for UI threads by keeping the worker pool intentionally small.
@@ -164,7 +163,7 @@ fn worker_loop(state: ThumbnailHandle) {
     let _com_guard = match StaComGuard::new() {
         Ok(guard) => Some(guard),
         Err(error) => {
-            eprintln!("thumb worker COM init failed: {error}");
+            crate::app_log!("thumb worker COM init failed: {error}");
             None
         }
     };
@@ -181,20 +180,78 @@ fn worker_loop(state: ThumbnailHandle) {
         let Some(job) = job else { continue };
         let result = render::render_thumbnail(&job);
 
-        {
-            let mut queue = state.queue.lock().expect("thumb queue lock");
-            queue.finish(&job);
-        }
+        let requesters = state.queue.lock().expect("thumb queue lock").finish(&job);
 
         if let Ok(output) = result {
-            let payload = ThumbReady {
-                path: job.path.to_string_lossy().to_string(),
-                thumb_path: output.path.to_string_lossy().to_string(),
-                key: job.key,
-                signature: job.signature,
-            };
-            let _ = state.app_handle.emit("thumb_ready", payload);
+            for requester in requesters {
+                let payload = ThumbReady {
+                    scope: requester.scope,
+                    path: requester.path,
+                    thumb_path: output.path.to_string_lossy().to_string(),
+                    key: requester.key,
+                    signature: requester.signature,
+                };
+                let _ = state.app_handle.emit("thumb_ready", payload);
+            }
             cache::maybe_trim_cache(state.as_ref(), job.options.cache_mb, output.added_bytes);
         }
     }
+}
+
+// Remote previews share the same cache directory, size accounting and clear action.
+pub(crate) fn remote_cached(state: &ThumbnailState, identity: &str) -> Option<Vec<u8>> {
+    let path = remote_cache_path(state, identity);
+    let _guard = state.cache_maintenance.lock().ok()?;
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    Some(bytes)
+}
+
+pub(crate) fn remote_generation(state: &ThumbnailState) -> u64 {
+    state
+        .cache_generation
+        .load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn store_remote(
+    state: &ThumbnailState,
+    identity: &str,
+    bytes: &[u8],
+    limit_mb: u32,
+    generation: u64,
+) {
+    use std::io::Write;
+    let path = remote_cache_path(state, identity);
+    let added = {
+        let Ok(_guard) = state.cache_maintenance.lock() else {
+            return;
+        };
+        if remote_generation(state) != generation || cache::has_thumbnail(&path) {
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return;
+            }
+        }
+        render::publish_thumbnail(&path, |file| file.write_all(bytes)).unwrap_or(0)
+    };
+    if added > 0 {
+        cache::maybe_trim_cache(state, limit_mb, added);
+    }
+}
+
+// The name keeps its original extension so existing caches stay valid, but the file
+// may hold JPEG or WebP. Readers detect the format from the bytes.
+fn remote_cache_path(state: &ThumbnailState, identity: &str) -> PathBuf {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    identity.hash(&mut hasher);
+    state
+        .cache_dir
+        .join("remote")
+        .join(format!("{:016x}.webp", hasher.finish()))
 }

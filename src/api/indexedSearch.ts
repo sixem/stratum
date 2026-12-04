@@ -1,5 +1,6 @@
 // Tauri-backed indexed-search API calls.
 import { invoke } from "@tauri-apps/api/core";
+import { cancellableRequest } from "@/lib/cancellableRequest";
 import type {
   IndexedDriveStatus,
   IndexedPathMatch,
@@ -40,8 +41,20 @@ export const getIndexedSearchCatalogPath = () =>
 export const queryIndexedPaths = (query: IndexedPathQuery) =>
   invoke<IndexedPathMatch[]>("query_indexed_paths", { query });
 
-export const queryIndexedPathPage = (query: IndexedPathPageQuery) =>
-  invoke<IndexedPathPage>("query_indexed_path_page", { query });
+const queryPage = <T>(command: string, query: object, signal?: AbortSignal) => {
+  if (!signal) return invoke<T>(command, { query });
+  return cancellableRequest(signal,
+    () => invoke<string>("begin_indexed_query"),
+    requestId => invoke<T>(command, { query, requestId }),
+    requestId => invoke("cancel_indexed_query", { requestId }),
+  );
+};
+
+export const queryIndexedPathPage = (query: IndexedPathPageQuery, signal?: AbortSignal) =>
+  queryPage<IndexedPathPage>("query_indexed_path_page", query, signal);
+
+export const queryIndexedFolderPage = (query: { search: string; scopeRoots: string[]; maxDepth: number | null; limit: number; cursor?: string }, signal?: AbortSignal) =>
+  queryPage<IndexedPathPage>("query_indexed_folder_page", query, signal);
 
 export const rebuildIndexedDrive = (drivePath: string) =>
   invoke<boolean>("rebuild_indexed_drive", { drivePath });

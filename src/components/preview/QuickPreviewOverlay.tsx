@@ -1,8 +1,11 @@
 // Full-screen media preview overlay composed from focused hooks and view blocks.
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { PREVIEW_STRIP_OPEN_KEY } from "@/constants/settings";
-import { getFileKind, getPathName, isPreviewableEntry } from "@/lib";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, ThumbnailLookup } from "@/types";
+import { getFileKind, getPathName, isEditableElement, isPreviewableEntry } from "@/lib";
+import type { EntryMeta, EntryMetaSource, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailSource } from "@/types";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
+import type { GalleryOrigin } from "@/lib/galleryReveal";
+import { ContextMenu } from "@/components/overlay/ContextMenu";
 import { useSettingsStore } from "@/modules";
 import { QuickPreviewFooter } from "./QuickPreviewFooter";
 import { QuickPreviewStrip } from "./QuickPreviewStrip";
@@ -13,6 +16,7 @@ import { PreviewStage } from "./PreviewStage";
 import { useQuickPreviewInput } from "./useQuickPreviewInput";
 import { useQuickPreviewMedia } from "./useQuickPreviewMedia";
 import { createPreviewPositionLookup } from "./previewPosition";
+import { useGalleryContextMenu } from "./useGalleryContextMenu";
 
 const readPreviewStripOpen = () => {
   try {
@@ -25,13 +29,19 @@ const readPreviewStripOpen = () => {
 export type QuickPreviewOverlayProps = {
   open: boolean;
   path: string | null;
-  meta?: EntryMeta | null;
+  remote?: { profileId: string; sessionId: number };
+  origin?: GalleryOrigin;
   items: FileEntry[];
-  entryMeta: EntryMetaLookup;
-  thumbnails: ThumbnailLookup;
+  // Gallery listing used when the previewed file is not in the metadata source
+  // (for example an indexed search result outside the current folder).
+  galleryEntries?: ReadonlyMap<string, EntryMeta>;
+  // Stable sources; the overlay and strip subscribe only while the preview is open.
+  entryMeta: EntryMetaSource;
+  thumbnails: ThumbnailSource;
   thumbnailsEnabled: boolean;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbResetKey?: string;
   onSelectPreview: (path: string) => void;
   onClose: () => void;
@@ -46,23 +56,29 @@ type QuickPreviewOverlayContentProps = Omit<QuickPreviewOverlayProps, "path"> & 
 const QuickPreviewOverlayContent = ({
   open,
   path,
-  meta,
+  remote,
+  origin,
   items,
+  galleryEntries,
   entryMeta,
   thumbnails,
   thumbnailsEnabled,
   onRequestMeta,
   onRequestThumbs,
+  setVisibleThumbnails,
   thumbResetKey,
   onSelectPreview,
   onClose,
   smartTabJump,
   smartTabBlocked,
 }: QuickPreviewOverlayContentProps) => {
+  const entryMetaLookup = useLookupSnapshot(entryMeta);
+  const meta = entryMetaLookup.get(path) ?? galleryEntries?.get(path) ?? null;
   const [stripOpen, setStripOpen] = useState(readPreviewStripOpen);
   const stripId = useId();
   const returnButtonRef = useRef<HTMLButtonElement>(null);
   const includeAudio = useSettingsStore((state) => state.galleryAudio);
+  const galleryUpscale = useSettingsStore((state) => state.galleryUpscale);
   const fileKind = getFileKind(getPathName(path));
   const kind = fileKind === "audio" || fileKind === "video" ? fileKind : "image";
   const playable = kind !== "image";
@@ -70,6 +86,7 @@ const QuickPreviewOverlayContent = ({
     () => items.filter((entry) => isPreviewableEntry(entry, includeAudio)),
     [includeAudio, items],
   );
+  const menu = useGalleryContextMenu({ items: previewItems, remote, origin, closePreview: onClose });
   const getPreviewPosition = useMemo(() => createPreviewPositionLookup(previewItems), [previewItems]);
   const activePreviewIndex = useMemo(() => getPreviewPosition(path), [getPreviewPosition, path]);
 
@@ -91,6 +108,7 @@ const QuickPreviewOverlayContent = ({
     handlePointerCancel,
   } = useQuickPreviewInput({
     open,
+    upscale: galleryUpscale,
     playable,
     stripOpen,
     previewItems,
@@ -104,9 +122,9 @@ const QuickPreviewOverlayContent = ({
   const preview = useQuickPreviewMedia({
     open,
     path,
+    remote,
     kind,
     meta,
-    thumbnails,
     zoom,
     mediaRef,
     resetViewport,
@@ -152,6 +170,7 @@ const QuickPreviewOverlayContent = ({
       aria-label={preview.label}
       tabIndex={-1}
       onPointerDownCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest(".context-menu")) return;
         if (event.button === 0 && event.currentTarget !== document.activeElement) {
           event.currentTarget.focus({ preventScroll: true });
         }
@@ -163,6 +182,22 @@ const QuickPreviewOverlayContent = ({
         }
       }}
       onKeyDown={(event) => {
+        if (event.target instanceof Element && event.target.closest(".context-menu")) {
+          if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); menu.close(); }
+          event.stopPropagation();
+          return;
+        }
+        if (
+          playable && !event.defaultPrevented && event.key.toLowerCase() === "m" && !event.altKey && !event.ctrlKey && !event.metaKey &&
+          !event.nativeEvent.isComposing &&
+          (!isEditableElement(event.target as Element) ||
+            (event.target instanceof HTMLInputElement && event.target.type === "range"))
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) preview.handleToggleMute();
+          return;
+        }
         if (
           playable && event.key === " " && !event.shiftKey &&
           !event.altKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing
@@ -206,9 +241,9 @@ const QuickPreviewOverlayContent = ({
         isLoading={preview.isLoading}
         dragging={dragging}
         transforming={transforming}
-        videoPoster={preview.videoPoster}
         mediaStyle={preview.mediaStyle}
         mediaVolume={preview.mediaVolume}
+        mediaMuted={preview.mediaMuted}
         offset={offset}
         stageRef={stageRef}
         mediaRef={mediaRef}
@@ -218,7 +253,9 @@ const QuickPreviewOverlayContent = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onImageLoad={preview.handleImageLoad}
+        imageCrossOrigin={preview.imageCrossOrigin}
         onPlaybackMetadata={preview.handlePlaybackMetadata}
+        onPlaybackData={preview.handlePlaybackData}
         onPlaybackPlay={preview.handlePlaybackPlay}
         onPlaybackPause={preview.handlePlaybackPause}
         onMediaError={preview.handleMediaError}
@@ -229,6 +266,7 @@ const QuickPreviewOverlayContent = ({
             name={preview.name}
             typeLabel={preview.typeLabel}
             canUseExternalActions={preview.canUseExternalActions}
+            canRevealExternal={preview.canRevealExternal}
             externalActionError={preview.externalActionError}
             onOpenExternal={preview.handleOpenExternal}
             onRevealExternal={preview.handleRevealExternal}
@@ -238,20 +276,26 @@ const QuickPreviewOverlayContent = ({
       <div className="quick-preview-strip-panel" id={stripId} hidden={!stripOpen}>
         {stripOpen ? (
           <QuickPreviewStrip
+            remote={remote}
             open={open}
             items={previewItems}
             activeIndex={activePreviewIndex}
-            entryMeta={entryMeta}
+            entryMeta={entryMetaLookup}
             thumbnails={thumbnails}
             thumbnailsEnabled={thumbnailsEnabled}
             onRequestMeta={onRequestMeta}
             onRequestThumbs={onRequestThumbs}
+            setVisibleThumbnails={setVisibleThumbnails}
             thumbResetKey={thumbResetKey}
             onSelect={onSelectPreview}
+            onOpenContextMenu={menu.openAt}
+            contextMenuOpen={menu.open}
             stripRef={stripRef}
           />
         ) : null}
       </div>
+      <ContextMenu open={menu.open} x={menu.x} y={menu.y} items={menu.items} onClose={menu.close}
+        focusFirstItem={menu.focusFirstItem} scrollContainer={stripRef} />
       <PreviewControls
         open={open}
         visible={playable}
@@ -262,9 +306,11 @@ const QuickPreviewOverlayContent = ({
         volumePickerOpen={preview.volumePickerOpen}
         volumeLabel={preview.volumeLabel}
         mediaVolume={preview.mediaVolume}
+        mediaMuted={preview.mediaMuted}
         volumeStyle={preview.volumeStyle}
         volumeRangeRef={preview.volumeRangeRef}
         onTogglePlayback={preview.handleTogglePlayback}
+        onToggleMute={preview.handleToggleMute}
         onToggleVolumePicker={preview.handleToggleVolumePicker}
         onVolumeHoverStart={preview.handleVolumeHoverStart}
         onVolumeHoverEnd={preview.handleVolumeHoverEnd}

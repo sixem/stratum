@@ -2,19 +2,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getDrives,
-  getIndexedSearchSnapshot,
   getPlaces,
-  listDriveInfo,
+  loadDriveInfo,
 } from "@/api";
 import {
   isVisibleDriveInfo,
+  mergeDriveInfo,
   normalizePath,
-  shouldPollIndexedSearch,
   toMessage,
 } from "@/lib";
-import type { DriveInfo, IndexedDriveStatus, IndexedSearchServiceStatus, Place } from "@/types";
+import { useSettingsStore } from "@/modules/settings.store";
+import { refreshIndexedSearchStatus, refreshIndexedSearchStatusAfterChange, useIndexedSearchStatusStore, watchIndexedSearchStatus } from "@/modules/indexedSearchStatus";
+import type { DriveInfo, Place } from "@/types";
 
-const INDEXED_SEARCH_STATUS_POLL_MS = 4000;
+// How long the start page waits for drive details before showing the drives.
+// A slow drive, such as a network share, fills in its details when it answers.
+const DRIVE_INFO_WAIT_MS = 300;
 
 type UseFsBootstrapOptions = {
   reportError: (title: string, message: string) => void;
@@ -28,98 +31,79 @@ export const useFsBootstrap = ({
   const [listedDrives, setListedDrives] = useState<string[] | null>(null);
   const [driveMetadata, setDriveMetadata] = useState<DriveInfo[] | null>(null);
   const [initialDriveInfoSettled, setInitialDriveInfoSettled] = useState(false);
-  const [indexedDrives, setIndexedDrives] = useState<IndexedDriveStatus[]>([]);
-  const [indexedSearchStatus, setIndexedSearchStatus] =
-    useState<IndexedSearchServiceStatus | null>(null);
-  // A slow drive or share can delay space and label probes. Show the
-  // available drive letters immediately and enrich them as replies arrive.
-  const visibleDriveMetadata = useMemo(
-    () => driveMetadata?.filter(isVisibleDriveInfo),
-    [driveMetadata],
-  );
-  const drives = useMemo(
-    () => visibleDriveMetadata?.map((info) => info.path) ?? listedDrives ?? [],
-    [listedDrives, visibleDriveMetadata],
-  );
+  const indexedDrives = useIndexedSearchStatusStore(state => state.drives);
+  const indexedSearchStatus = useIndexedSearchStatusStore(state => state.service);
+  const indexedSearchEnabled = useSettingsStore(state => state.indexedSearchEnabled);
+  // Drive letters show right away and each drive's details fill in as it answers.
+  // A drive that answers without any space, such as an empty card reader, is hidden.
   const driveInfo = useMemo(() => {
     const statuses = new Map(indexedDrives.map((status) => [normalizePath(status.drivePath), status]));
-    const info = visibleDriveMetadata ?? drives.map((path) => ({ path, free: null, total: null }));
-    return info.map((drive) => ({
-      ...drive,
-      indexStatus: statuses.get(normalizePath(drive.path)) ?? null,
-    }));
-  }, [drives, indexedDrives, visibleDriveMetadata]);
-  const pollIndexedSearch = shouldPollIndexedSearch(indexedSearchStatus, driveInfo);
-
-  const applyIndexSnapshot = useCallback(
-    ([service, statuses]: Awaited<ReturnType<typeof getIndexedSearchSnapshot>>) => {
-      if (service.status === "fulfilled") setIndexedSearchStatus(service.value);
-      if (statuses.status === "fulfilled") setIndexedDrives(statuses.value);
-    },
-    [],
-  );
-
+    const answered = new Map(driveMetadata?.map((info) => [normalizePath(info.path), info]));
+    return (listedDrives ?? []).flatMap((path) => {
+      const info = answered.get(normalizePath(path));
+      if (info && !isVisibleDriveInfo(info)) return [];
+      return [{
+        ...(info ?? { path, free: null, total: null }),
+        indexStatus: statuses.get(normalizePath(path)) ?? null,
+      }];
+    });
+  }, [driveMetadata, indexedDrives, listedDrives]);
+  const drives = useMemo(() => driveInfo.map((info) => info.path), [driveInfo]);
+  const applyDriveInfo = useCallback((info: DriveInfo) => {
+    setDriveMetadata((current) => mergeDriveInfo(current, info));
+  }, []);
   const refreshDriveInfo = useCallback(async () => {
     await Promise.allSettled([
-      listDriveInfo().then(setDriveMetadata),
-      getIndexedSearchSnapshot().then(applyIndexSnapshot),
+      getDrives().then((paths) => {
+        setListedDrives(paths);
+        return loadDriveInfo(paths, applyDriveInfo);
+      }),
+      refreshIndexedSearchStatusAfterChange(),
     ]);
-  }, [applyIndexSnapshot]);
+  }, [applyDriveInfo]);
 
   useEffect(() => {
     let active = true;
 
     void getPlaces().then(
       (items) => { if (active) setPlaces(items); },
-      (error) => { if (active) reportError("Couldn't start", `Failed to load places: ${toMessage(error, "unknown error")}`); },
+      (error) => { if (active) reportError("Couldn't start", `Couldn't load places: ${toMessage(error, "unknown error")}`); },
     ).finally(() => { if (active) setPlacesLoaded(true); });
+    let waitTimer: number | undefined;
+    const settle = () => {
+      window.clearTimeout(waitTimer);
+      if (active) setInitialDriveInfoSettled(true);
+    };
     void getDrives().then(
-      (paths) => { if (active) setListedDrives(paths); },
-      () => { if (active) setListedDrives([]); },
+      (paths) => {
+        if (!active) return;
+        setListedDrives(paths);
+        waitTimer = window.setTimeout(settle, DRIVE_INFO_WAIT_MS);
+        return loadDriveInfo(paths, (info) => { if (active) applyDriveInfo(info); }).finally(settle);
+      },
+      () => {
+        if (active) setListedDrives([]);
+        settle();
+      },
     );
-    void listDriveInfo().then((info) => {
-      if (active) setDriveMetadata((current) => current ?? info);
-    }).catch(() => { /* Drive letters remain available. */ })
-      .finally(() => { if (active) setInitialDriveInfoSettled(true); });
-    void getIndexedSearchSnapshot().then((snapshot) => {
-      if (active) applyIndexSnapshot(snapshot);
-    }).catch(() => { /* Index reporting can retry independently of drives. */ });
+    void refreshIndexedSearchStatus();
 
     return () => {
       active = false;
+      window.clearTimeout(waitTimer);
     };
-  }, [applyIndexSnapshot, reportError]);
+  }, [applyDriveInfo, reportError]);
 
   useEffect(() => {
-    if (!pollIndexedSearch) {
-      return;
-    }
-
-    let active = true;
-    const poll = async () => {
-      try {
-        const snapshot = await getIndexedSearchSnapshot();
-        if (active) applyIndexSnapshot(snapshot);
-      } catch {
-        // Keep the most recent snapshot if the service is temporarily unavailable.
-      } finally {
-        if (active) timer = window.setTimeout(poll, INDEXED_SEARCH_STATUS_POLL_MS);
-      }
-    };
-    let timer = window.setTimeout(poll, INDEXED_SEARCH_STATUS_POLL_MS);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [applyIndexSnapshot, pollIndexedSearch]);
+    if (indexedSearchEnabled) return watchIndexedSearchStatus();
+  }, [indexedSearchEnabled]);
 
   return {
     places,
     placesLoaded,
     drives,
-    drivesLoaded: listedDrives !== null || driveMetadata !== null,
-    driveInfoLoaded: driveMetadata !== null || initialDriveInfoSettled,
+    drivesLoaded: listedDrives !== null,
+    driveInfoLoaded: initialDriveInfoSettled,
     driveInfo,
     indexedSearchStatus,
     refreshDriveInfo,

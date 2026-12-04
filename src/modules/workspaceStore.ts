@@ -1,6 +1,7 @@
 // Named workspaces are explicit snapshots. Keep a draft when leaving a changed workspace.
 import { createWithEqualityFn } from "zustand/traditional";
 import { folderPathKey } from "@/lib/paths";
+import { placeKey } from "@/lib/placeLocation";
 import { coercePaneLink } from "@/lib/paneLink";
 import type { Place } from "@/types";
 import { writeBackupRecords } from "./backup/persistence";
@@ -208,7 +209,9 @@ const sameTabs = (saved: SessionState, current: SessionState) =>
         Boolean(split.linkDirectory) === Boolean(otherSplit.linkDirectory) &&
         Boolean(split.terminalFirst) === Boolean(otherSplit.terminalFirst) && Boolean(split.stacked) === Boolean(otherSplit.stacked)
       : !split && !otherSplit;
-    return samePath && tab.kind === other.kind && tab.anchored === other.anchored && sameSplit &&
+    const sameRemote = tab.kind !== "remote" || (other.kind === "remote" &&
+      tab.remote.hostId === other.remote.hostId && tab.remote.path === other.remote.path);
+    return sameRemote && samePath && tab.kind === other.kind && tab.anchored === other.anchored && sameSplit &&
       tab.terminal?.directory === other.terminal?.directory &&
       tab.viewMode === other.viewMode && tab.gridSize === other.gridSize &&
       tab.gridAutoColumns === other.gridAutoColumns && tab.search === other.search &&
@@ -232,7 +235,8 @@ const havePlacesChanged = (saved: PlacesState, current: PlacesState) => {
   const currentPlaces = (current.initialized ? current : defaultPlaces).places;
   return savedPlaces.length !== currentPlaces.length || savedPlaces.some((place, index) => {
     const other = currentPlaces[index];
-    return place.path !== other.path || place.name !== other.name || Boolean(place.pinned) !== Boolean(other.pinned);
+    return placeKey(place) !== placeKey(other) || place.name !== other.name ||
+      Boolean(place.pinned) !== Boolean(other.pinned) || place.pinColor !== other.pinColor;
   });
 };
 

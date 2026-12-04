@@ -1,5 +1,4 @@
 // Shared thumbnail request/response types.
-export type ThumbnailFormat = "webp" | "jpeg";
 
 export type ThumbnailRequest = {
   path: string;
@@ -11,7 +10,9 @@ export type ThumbnailRequest = {
   failedUrl?: string;
 };
 
-export type ThumbnailView = "main" | "bottom" | "gallery";
+export type ThumbnailView = "main" | "bottom" | "gallery" | "indexed";
+
+export type SetVisibleThumbnails = (view: ThumbnailView, paths: readonly string[]) => void;
 
 export type ThumbnailScope = {
   view: ThumbnailView;
@@ -21,12 +22,12 @@ export type ThumbnailScope = {
 export type RequestScopedThumbnails = (
   requests: ThumbnailRequest[],
   scope: ThumbnailScope,
+  signal: AbortSignal,
 ) => void;
 
 export type ThumbnailRequestOptions = {
   size: number;
   quality: number;
-  format: ThumbnailFormat;
   allowVideos: boolean;
   allowSvgs: boolean;
   darkSvgPreviews: boolean;
@@ -41,6 +42,6 @@ export type ThumbnailHit = {
   signature?: string;
 };
 
-export type ThumbnailEvent = ThumbnailHit;
+export type ThumbnailEvent = ThumbnailHit & { scope: ThumbnailScope };
 
 export type ThumbnailLookup = Pick<ReadonlyMap<string, string>, "get" | "has">;

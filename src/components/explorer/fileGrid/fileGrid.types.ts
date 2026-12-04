@@ -8,7 +8,7 @@ import type {
 import type { EntryItem } from "@/lib";
 import type { ScrollRequest } from "@/hooks";
 import type { GridNameEllipsis, GridSize, ThumbnailFit } from "@/modules";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RenameCommitReason, RequestScopedThumbnails, ThumbnailLookup } from "@/types";
+import type { EntryMeta, EntryMetaSource, FileEntry, RenameCommitReason, RequestScopedThumbnails, SetVisibleThumbnails, SortState, ThumbnailSource } from "@/types";
 
 export type FileGridEntryContextTarget = {
   name: string;
@@ -17,12 +17,17 @@ export type FileGridEntryContextTarget = {
 };
 
 export type FileGridViewProps = {
+  remote?: boolean;
+  remoteProfileId?: string;
   currentPath: string;
   entryByPath: Map<string, FileEntry>;
   items: EntryItem[];
   indexMap?: Map<string, number>;
   loading: boolean;
   searchQuery: string;
+  unsupportedNameCount?: number;
+  removalScope: string;
+  sortState: SortState;
   viewKey: string;
   scrollRestoreKey: string;
   scrollRestoreTop: number;
@@ -30,6 +35,7 @@ export type FileGridViewProps = {
   smoothScroll: boolean;
   canGoUp?: boolean;
   onGoUp?: () => void;
+  onClearSearch?: () => void;
 };
 
 export type FileGridSelectionProps = {
@@ -44,6 +50,7 @@ export type FileGridSelectionProps = {
 export type FileGridNavigationProps = {
   onOpenDir: (path: string) => void;
   onOpenDirNewTab?: (path: string) => void;
+  canBrowseEntry?: (path: string) => boolean;
   onOpenEntry: (path: string) => void;
 };
 
@@ -55,15 +62,20 @@ export type FileGridRenameProps = {
   onRenameCancel: () => void;
 };
 
+// Metadata and thumbnails arrive as stable sources. FileGrid subscribes to them
+// so that loading updates re-render the grid without re-rendering its parents.
 export type FileGridMetadataProps = {
-  entryMeta: EntryMetaLookup;
+  entryMeta: EntryMetaSource;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
 };
 
 export type FileGridThumbProps = {
+  onVisibleEntries?: (entries: FileEntry[]) => void;
+  externalPreview?: (entry: FileEntry) => string | undefined;
   thumbnailsEnabled: boolean;
-  thumbnails: ThumbnailLookup;
+  thumbnails: ThumbnailSource;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbnailFit: ThumbnailFit;
   thumbnailAppIcons: boolean;
   thumbnailFolders: boolean;
@@ -109,10 +121,11 @@ export type FileGridPreviewProps = {
 
 export type FileGridDragDropProps = {
   dropTargetPath?: string | null;
-  onStartDragOut?: (paths: string[], folderPath?: string) => void;
+  onStartDragOut?: import("@/types").EntryDragHandler;
 };
 
 export type FileGridCreationProps = {
+  preserveWhitespace?: boolean;
   onCreateFolder: (parentPath: string, name: string) => Promise<unknown> | void;
   onCreateFolderAndGo?: (parentPath: string, name: string) => Promise<unknown> | void;
   onCreateFile: (parentPath: string, name: string) => Promise<unknown> | void;
@@ -129,5 +142,5 @@ export type FileGridProps = {
   contextMenu: FileGridContextMenuProps;
   preview: FileGridPreviewProps;
   dragDrop: FileGridDragDropProps;
-  creation: FileGridCreationProps;
+  creation?: FileGridCreationProps;
 };

@@ -24,17 +24,17 @@ export const WindowChromeBar = ({
   windowControlsSlot,
 }: WindowChromeBarProps) => {
   return (
-    <div className={joinClasses("window-chrome-bar", shellClassName)}>
+    <WindowDragRegion deep className={joinClasses("window-chrome-bar", shellClassName)}>
       <WindowDragRegion className={joinClasses("window-chrome-bar-drag", dragRegionClassName)}>
         {leftSlot}
         {centerSlot}
         {rightSlot}
       </WindowDragRegion>
       {windowControlsSlot ? (
-        <div className="window-chrome-bar-controls">
+        <div className="window-chrome-bar-controls" data-tauri-drag-region="false">
           {windowControlsSlot}
         </div>
       ) : null}
-    </div>
+    </WindowDragRegion>
   );
 };

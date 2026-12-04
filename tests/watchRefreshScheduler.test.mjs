@@ -5,7 +5,15 @@ import {
   createWatchRefreshSchedulerState,
   evaluateActiveRefresh,
   finishRefreshRun,
+  refreshCooldownFor,
 } from "../src/hooks/domain/filesystem/watchRefreshScheduler.ts";
+
+test("slow listings stretch the watcher refresh cooldown within bounds", () => {
+  assert.equal(refreshCooldownFor(0), 900);
+  assert.equal(refreshCooldownFor(100), 900);
+  assert.equal(refreshCooldownFor(800), 2400);
+  assert.equal(refreshCooldownFor(10_000), 5000);
+});
 
 test("a watcher refresh during the cooldown waits for the deadline", () => {
   const state = createWatchRefreshSchedulerState();

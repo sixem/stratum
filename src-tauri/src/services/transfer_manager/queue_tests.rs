@@ -6,20 +6,22 @@ use crate::services::transfer_manager::manager_state::TransferJobDescriptor;
 use std::fs as disk;
 use std::path::PathBuf;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+#[path = "local_operation_tests.rs"]
+mod local_operation_tests;
 
 struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "stratum-transfer-workers-{}-{}",
-            std::process::id(),
-            nonce.as_nanos()
-        ));
+        Self::in_parent(&std::env::temp_dir())
+    }
+
+    fn in_parent(parent: &std::path::Path) -> Self {
+        let path = parent.join(format!("stratum-transfer-workers-{}", uuid::Uuid::new_v4()));
         disk::create_dir(&path).unwrap();
         Self(path)
     }
@@ -131,6 +133,7 @@ fn paused_copy_allows_a_small_move_past_an_overlapping_queued_job() {
         "delete-copy-source",
         describe_delete_job(),
         TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![copy_path],
         },
     );
@@ -251,6 +254,7 @@ fn waiting_to_close_resumes_paused_jobs_and_stops_admission() {
         "late-delete",
         describe_delete_job(),
         TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![copy_path],
         },
     );
@@ -284,6 +288,7 @@ fn cancelling_to_close_drains_active_and_queued_jobs() {
         "queued-delete",
         describe_delete_job(),
         TransferOperation::Delete {
+            expected_identities: None,
             paths: vec![copy_path],
         },
     );
@@ -305,5 +310,54 @@ fn cancelling_to_close_drains_active_and_queued_jobs() {
     }
     assert!(temp.0.join("source.bin").is_file());
     assert!(!temp.0.join("target/source.bin").exists());
+    assert!(manager.reopen_queue(ticket).unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn remote_delete_blocks_idle_shutdown_and_is_cancelled_by_shutdown() {
+    use crate::services::remotes::{
+        operations::{RemoteDelete, SelectedEntry},
+        recovery::RecoveryJournal,
+        Remotes,
+    };
+    let temp = TestDirectory::new();
+    let manager = TransferManagerHandle::init();
+    let entry: SelectedEntry = serde_json::from_value(serde_json::json!({
+        "name": "folder", "isDir": true, "isSymlink": false, "size": null, "modified": null
+    }))
+    .unwrap();
+    let deletion = RemoteDelete {
+        remotes: Remotes::default(),
+        profile: "fixture".into(),
+        session: 1,
+        parent: "/fixture".into(),
+        entries: vec![entry],
+        journal: RecoveryJournal::for_test(temp.0.join("recovery.sqlite")),
+        source_changed: Arc::new(|_| {}),
+    };
+    let (job, completion) = request(
+        &manager,
+        "remote-delete",
+        describe_delete_job(),
+        TransferOperation::RemoteDelete(deletion),
+    );
+    job.control.pause().unwrap();
+    manager.enqueue(job).unwrap();
+    assert!(manager
+        .begin_shutdown(TransferShutdownMode::IdleOnly)
+        .unwrap()
+        .is_none());
+    let ticket = manager
+        .begin_shutdown(TransferShutdownMode::Cancel)
+        .unwrap()
+        .unwrap();
+    assert!(await_shutdown(&manager, ticket)
+        .recv_timeout(TIMEOUT)
+        .unwrap()
+        .unwrap());
+    assert!(
+        matches!(completion.recv_timeout(TIMEOUT).unwrap(), Err(error) if error == TRANSFER_CANCELLED_MESSAGE)
+    );
     assert!(manager.reopen_queue(ticket).unwrap());
 }

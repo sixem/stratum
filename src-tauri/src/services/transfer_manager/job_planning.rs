@@ -19,6 +19,23 @@ pub(super) fn plan_job(
     on_control: Option<&mut fs::TransferControlCallback>,
 ) -> Result<PlannedTransferJob, String> {
     match operation {
+        #[cfg(windows)]
+        TransferOperation::RemoteDelete(job) => Ok(plan_root_only_job(&vec!["remote-file".into(); job.entries.len()])),
+        #[cfg(windows)]
+        TransferOperation::Remote(job) => {
+            let total = match &job.direction {
+                crate::services::remotes::transfer::Direction::Rename { entries, .. } => {
+                    entries.len()
+                }
+                _ => 1,
+            };
+            Ok(plan_root_only_job(&vec!["remote-file".into(); total]))
+        }
+        #[cfg(windows)]
+        TransferOperation::RemoteBatch(batch) => Ok(plan_root_only_job(&vec![
+            "remote-file".into();
+            batch.items.len()
+        ])),
         TransferOperation::Copy {
             paths,
             destination,
@@ -30,10 +47,10 @@ pub(super) fn plan_job(
             options,
             ..
         } => plan_transfer_job(paths, destination, options.as_ref(), on_control),
-        TransferOperation::Delete { paths } => {
+        TransferOperation::Delete { paths, .. } => {
             plan_delete_job_with_feedback(inner, job_id, event_emitter, paths, "delete", on_control)
         }
-        TransferOperation::Trash { paths } => plan_delete_job_with_feedback(
+        TransferOperation::Trash { paths, .. } => plan_delete_job_with_feedback(
             inner,
             job_id,
             event_emitter,

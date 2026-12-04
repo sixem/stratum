@@ -5,7 +5,6 @@
 // catalog in its previous coherent state.
 use std::{fs::Metadata, path::Path};
 
-#[cfg(windows)]
 use rusqlite::OptionalExtension;
 use rusqlite::{params, Connection};
 
@@ -20,6 +19,45 @@ use super::{
 
 #[path = "writer_paths.rs"]
 mod paths;
+
+// FTS5 updates through INSERT triggers. Group rows so SQLite can finish the
+// full-text work once per statement, within the caller's original transaction.
+pub(super) fn insert_records(
+    connection: &Connection,
+    mut entries: &[CatalogEntryRecord],
+    ignore_duplicates: bool,
+) -> rusqlite::Result<usize> {
+    let command = if ignore_duplicates {
+        "INSERT OR IGNORE"
+    } else {
+        "INSERT"
+    };
+    let mut inserted = 0;
+    // A few fixed widths keep prepared statements reusable across directory sizes.
+    for width in [32, 8, 1] {
+        if entries.len() < width {
+            continue;
+        }
+        let values = vec!["(?,?,?,?)"; width].join(",");
+        let sql = format!(
+            "{command} INTO indexed_entries(path,normalized_name,kind,size_bytes) VALUES {values}"
+        );
+        let mut statement = connection.prepare_cached(&sql)?;
+        let mut chunks = entries.chunks_exact(width);
+        for chunk in &mut chunks {
+            for (i, entry) in chunk.iter().enumerate() {
+                let first = 4 * i + 1;
+                statement.raw_bind_parameter(first, &entry.path)?;
+                statement.raw_bind_parameter(first + 1, &entry.normalized_name)?;
+                statement.raw_bind_parameter(first + 2, kind_to_int(entry.kind))?;
+                statement.raw_bind_parameter(first + 3, entry.size_bytes)?;
+            }
+            inserted += statement.raw_execute()?;
+        }
+        entries = chunks.remainder();
+    }
+    Ok(inserted)
+}
 
 impl IndexedCatalogStore {
     pub(in crate::services::indexed_search) fn begin_drive_refresh(
@@ -153,41 +191,43 @@ impl IndexedCatalogWriter {
         paths::remove_exact_path_tree(&self.connection, path)
     }
 
-    #[cfg(windows)]
-    pub(in crate::services::indexed_search) fn adjust_saved_entry_count(
-        &self,
+    pub(in crate::services::indexed_search) fn finish_incremental(
+        self,
         drive: &str,
+        volume_id: &str,
         removed: usize,
-    ) -> Result<Option<usize>, String> {
-        self.connection
-            .query_row(
-                "UPDATE indexed_drive_catalog_state
-                 SET saved_entry_count = MAX(0, saved_entry_count + ?2 - ?3)
-                 WHERE drive_path = ?1 AND saved_entry_count IS NOT NULL
-                 RETURNING saved_entry_count",
-                params![drive, self.entries_written, removed],
-                |row| row.get(0),
-            )
+    ) -> Result<super::CatalogChange, String> {
+        let delta = self.entries_written as i64 - removed as i64;
+        // Validate the volume even for metadata-only writes, which leave the saved total alone.
+        let entry_count = if self.entries_written != 0 || removed != 0 {
+            self.connection.query_row(
+                "UPDATE indexed_drive_catalog_state SET saved_entry_count = MAX(0, saved_entry_count + ?3)
+                 WHERE drive_path = ?1 AND volume_id = ?2 RETURNING saved_entry_count",
+                params![drive, volume_id, delta], |row| row.get(0))
+        } else {
+            self.connection.query_row(
+                "SELECT NULL FROM indexed_drive_catalog_state WHERE drive_path = ?1 AND volume_id = ?2",
+                params![drive, volume_id], |row| row.get(0))
+        }
             .optional()
-            .map_err(|error| format!("Failed to adjust indexed-search entry count: {error}"))
+            .map_err(|error| format!("Failed to commit indexed-search count: {error}"))?
+            .ok_or("Indexed volume changed before commit.")?;
+        self.finish()?;
+        Ok(super::CatalogChange {
+            drive: drive.into(),
+            volume_id: volume_id.into(),
+            delta,
+            entry_count,
+        })
     }
 
-    // A false result requires rolling back this writer and rescanning the
+    // An ambiguous result requires rolling back this writer and rescanning the
     // volume. Some paths may already have been deleted in the transaction.
     pub(in crate::services::indexed_search) fn remove_path_trees(
         &mut self,
         paths: &[String],
-    ) -> Result<bool, String> {
-        paths::remove_path_trees(&self.connection, paths, None).map(|removed| removed.is_some())
-    }
-
-    pub(in crate::services::indexed_search) fn remove_watched_path_trees(
-        &mut self,
-        paths: &[String],
-        limit: usize,
-    ) -> Result<bool, String> {
-        self.remove_bounded_path_trees(paths, limit)
-            .map(|removed| removed.is_some())
+    ) -> Result<Option<usize>, String> {
+        paths::remove_path_trees(&self.connection, paths, None)
     }
 
     pub(in crate::services::indexed_search) fn remove_bounded_path_trees(
@@ -202,34 +242,9 @@ impl IndexedCatalogWriter {
         &mut self,
         entries: &[CatalogEntryRecord],
     ) -> Result<(), String> {
-        if entries.is_empty() {
-            return Ok(());
-        }
-
-        let mut insert_entry = self
-            .connection
-            // Every catalog batch uses the same statement on this writer connection.
-            .prepare_cached(
-                "INSERT INTO indexed_entries (
-                    path,
-                    normalized_name,
-                    kind,
-                    size_bytes
-                ) VALUES (?1, ?2, ?3, ?4)",
-            )
-            .map_err(|error| format!("Failed to prepare indexed-search insert: {error}"))?;
-        for entry in entries {
-            insert_entry
-                .execute(params![
-                    &entry.path,
-                    &entry.normalized_name,
-                    kind_to_int(entry.kind),
-                    entry.size_bytes,
-                ])
-                .map_err(|error| format!("Failed to insert indexed-search entry: {error}"))?;
-        }
-
-        self.entries_written = self.entries_written.saturating_add(entries.len());
+        let inserted = insert_records(&self.connection, entries, false)
+            .map_err(|error| format!("Failed to insert indexed-search entries: {error}"))?;
+        self.entries_written = self.entries_written.saturating_add(inserted);
         Ok(())
     }
 
@@ -385,16 +400,16 @@ impl CatalogEntryRecord {
         kind: IndexedEntryKind,
         size_bytes: Option<i64>,
     ) -> Option<Self> {
-        let name = path.file_name()?.to_string_lossy().trim().to_string();
+        let name = path.file_name()?.to_str()?;
+        #[cfg(windows)]
+        if !crate::platform::windows::file_names::plain_component(name) {
+            return None;
+        }
         if name.is_empty() {
             return None;
         }
 
-        let mut record = Self::new(
-            path.to_string_lossy().to_string(),
-            name.to_lowercase(),
-            kind,
-        );
+        let mut record = Self::new(path.to_str()?.to_owned(), name.to_lowercase(), kind);
         if kind == IndexedEntryKind::File {
             record.size_bytes = size_bytes.filter(|size| *size >= 0);
         }
@@ -418,18 +433,17 @@ pub(super) fn int_to_kind(value: i64) -> IndexedEntryKind {
 }
 
 pub(super) fn trim_catalog_path(path: &str) -> &str {
-    let trimmed = path.trim();
-    if trimmed.len() <= 3 {
-        trimmed
+    if path.len() <= 3 {
+        path
     } else {
-        trimmed.trim_end_matches(['\\', '/'])
+        path.trim_end_matches(['\\', '/'])
     }
 }
 
 pub(super) fn entry_name_from_catalog_path(path: &str) -> String {
     Path::new(path)
         .file_name()
-        .map(|value| value.to_string_lossy().trim().to_string())
+        .map(|value| value.to_string_lossy().into_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| path.to_string())
 }

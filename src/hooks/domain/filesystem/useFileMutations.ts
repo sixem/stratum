@@ -107,7 +107,7 @@ export const useFileMutations = ({
       renames.forEach((item) => {
         const path = item.path;
         const nextName = item.nextName;
-        if (!path.trim() || !nextName.trim()) return;
+        if (!path || !nextName) return;
         if (seen.has(path)) return;
         seen.add(path);
         nextRenames.push(item);
@@ -120,10 +120,11 @@ export const useFileMutations = ({
       const failures: RenameFailure[] = [];
       const renamed = new Map<string, string>();
       const undoEntries: UndoRenameEntry[] = [];
+      const operationId = crypto.randomUUID();
       try {
         for (const item of nextRenames) {
           try {
-            const result = await renameEntry(item.path, item.nextName, item.expectedIdentity);
+            const result = await renameEntry(item.path, item.nextName, item.expectedIdentity, operationId);
             if (result.path) {
               renamed.set(item.path, result.path);
               if (item.updateFolderLocations) updateRenamedFolderLocations(item.path, result.path);
@@ -140,12 +141,13 @@ export const useFileMutations = ({
             failures.push({
               path: item.path,
               nextName: item.nextName,
-              message: toMessage(error, "Failed to rename item."),
+              message: toMessage(error, "Couldn't rename the item."),
             });
           }
         }
         if (failures.length > 0) {
-          const title = options?.failureTitle ?? "Rename completed with issues";
+          const title = options?.failureTitle
+            ?? (renamed.size > 0 ? "Rename completed with issues" : failures.length === 1 ? "Couldn't rename" : "Couldn't rename items");
           const samples = failures.slice(0, 4).map((failure) => {
             const label = tabLabel(failure.path);
             return `${label} -> ${failure.nextName}\n${failure.message}`;

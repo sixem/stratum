@@ -31,6 +31,7 @@ type UseShellViewDataPipelineOptions = Pick<
 type UseShellViewDataPipelineResolvedView = Pick<
   UseShellViewModelOptions["resolvedView"],
   | "viewLoading"
+  | "activeTab"
   | "showLander"
   | "viewEntries"
   | "displaySearch"
@@ -55,14 +56,13 @@ export const useShellViewDataPipeline = ({
   resolvedView: UseShellViewDataPipelineResolvedView;
 }) => {
   const { contextMenuActive } = menuState;
-  const blockReveal = resolvedView.viewLoading;
+  const blockReveal = resolvedView.viewLoading || !!resolvedView.activeTab?.mapVisit;
   const darkSvgPreviews = settings.darkMode && settings.thumbnailSvgs;
 
   const thumbnailOptions = useMemo(
     () => ({
       size: settings.thumbnailSize,
       quality: settings.thumbnailQuality,
-      format: settings.thumbnailFormat,
       allowVideos: settings.thumbnailVideos,
       allowSvgs: settings.thumbnailSvgs,
       darkSvgPreviews,
@@ -71,7 +71,6 @@ export const useShellViewDataPipeline = ({
     [
       darkSvgPreviews,
       settings.thumbnailCacheMb,
-      settings.thumbnailFormat,
       settings.thumbnailQuality,
       settings.thumbnailSize,
       settings.thumbnailSvgs,
@@ -79,7 +78,7 @@ export const useShellViewDataPipeline = ({
     ],
   );
   const thumbnailCacheResetKey = `reset:${thumbResetNonce}`;
-  const { thumbnails, requestThumbnails, optionsKey } = useThumbnails(
+  const { thumbnails, requestThumbnails, setVisibleThumbnails, optionsKey } = useThumbnails(
     thumbnailOptions,
     settings.thumbnailsEnabled,
     thumbnailCacheResetKey,
@@ -109,7 +108,7 @@ export const useShellViewDataPipeline = ({
 
   const metaPrefetchKey = `${resolvedView.viewPathKey}:${resolvedView.sortState.key}:${resolvedView.sortState.dir}:${viewState.deferredSearchValue}`;
   useMetaPrefetch({
-    enabled: resolvedView.sortState.key !== "name",
+    enabled: !resolvedView.activeTab?.mapVisit && resolvedView.sortState.key !== "name",
     loading: resolvedView.viewLoading,
     resetKey: metaPrefetchKey,
     entries: sortedEntries,
@@ -157,8 +156,11 @@ export const useShellViewDataPipeline = ({
     blockReveal,
     contextMenuActive,
     thumbnailResetKey,
+    thumbnailOptions,
+    thumbnailOptionsKey: optionsKey,
     thumbnails,
     requestThumbnails,
+    setVisibleThumbnails,
     sortedEntries,
     visibleCount,
     isFiltered,

@@ -43,12 +43,13 @@ export const OverlayPanelHeader = ({
   preserveFocusOnMouseDown,
 }: OverlayPanelHeaderProps) => {
   return (
-    <div
+    <WindowDragRegion
+      deep
       className={joinClassNames("overlay-panel-header", className)}
       onMouseDown={preserveFocusOnMouseDown ? preserveFocusOnHeaderChrome : undefined}
     >
       <div className="overlay-panel-header-top">
-        <WindowDragRegion className="overlay-panel-header-drag">
+        <div className="overlay-panel-header-drag">
           <h2
             className={joinClassNames("overlay-panel-header-title", titleClassName)}
             id={titleId}
@@ -60,13 +61,13 @@ export const OverlayPanelHeader = ({
               {subtitle}
             </p>
           ) : null}
-        </WindowDragRegion>
+        </div>
         {actions ? (
           <div className={joinClassNames("overlay-panel-header-actions", actionsClassName)}>
             {actions}
           </div>
         ) : null}
       </div>
-    </div>
+    </WindowDragRegion>
   );
 };

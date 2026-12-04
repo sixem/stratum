@@ -15,7 +15,11 @@ use crate::domain::indexed_search::{
     IndexedPathPageQuery, IndexedPathQuery,
 };
 
-use super::super::{pagination::read_page, recursive_build::RecursiveBuild, CatalogEntryRecord};
+use super::super::{
+    pagination::read_page,
+    recursive_build::{RecursiveBuild, ScannedDirectory},
+    CatalogEntryRecord,
+};
 use super::*;
 
 struct TestDirectory(PathBuf);
@@ -358,6 +362,18 @@ fn keyset_pages_cover_prefixes_substrings_and_equal_names() {
         .chain(substrings)
         .collect();
     let transaction = connection.transaction().unwrap();
+    // A saved Windows catalog can start with a whole page of ambiguous paths.
+    #[cfg(windows)]
+    for (path, name) in std::iter::once((r"C:\needle.".to_owned(), "needle."))
+        .chain((0..30).map(|id| (format!(r"C:\folder{id}.\needle"), "needle")))
+    {
+        transaction
+            .execute(
+                "INSERT INTO indexed_entries (path, normalized_name, kind) VALUES (?1, ?2, 0)",
+                params![path, name],
+            )
+            .unwrap();
+    }
     transaction
         .execute(
             "INSERT INTO indexed_entries (path, normalized_name, kind) VALUES (?1, 'needle', 0)",
@@ -396,6 +412,9 @@ fn keyset_pages_cover_prefixes_substrings_and_equal_names() {
         let mut paths = Vec::new();
         loop {
             let response = page(query, cursor).unwrap();
+            if response.next_cursor.is_some() {
+                assert_eq!(response.matches.len(), 25);
+            }
             paths.extend(response.matches.into_iter().map(|entry| entry.path));
             assert!(paths.len() <= visible.len());
             let Some(next) = response.next_cursor else {
@@ -406,6 +425,9 @@ fn keyset_pages_cover_prefixes_substrings_and_equal_names() {
     };
     let expected: Vec<_> = visible.iter().map(|(path, _)| path.clone()).collect();
     assert_eq!(results("needle"), expected);
+    assert!(query_paths(&store, "needle")
+        .iter()
+        .all(|path| expected.contains(path)));
     let wildcard = results("*needle*");
     assert_eq!(wildcard.len(), expected.len());
     assert_eq!(wildcard[0], r"C:\folder000\a-needle.txt");
@@ -527,6 +549,62 @@ fn folder_pages_filter_drive_kind_and_depth_before_pagination() {
         assert!(empty.next_cursor.is_none());
     }
     assert!(page("needle", Some(&[r"C:\archive"]), None, None).is_err());
+}
+
+#[test]
+fn anchored_folder_pages_seek_direct_children_after_catalog_upgrade() {
+    use super::super::query::{build_folder_path_sql, FolderPathPlan};
+    use rusqlite::StatementStatus;
+
+    let directory = TestDirectory::new();
+    let path = directory.0.join("catalog.db");
+    let old = Connection::open(&path).unwrap();
+    create_legacy_tables(&old);
+    old.execute_batch(
+        r"WITH RECURSIVE numbers(i) AS (
+            VALUES(1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 50000
+          ) INSERT INTO indexed_entries (path, normalized_name, kind)
+            SELECT 'C:\other\folder' || i, 'folder' || i, 1 FROM numbers;
+          INSERT INTO indexed_entries (path, normalized_name, kind) VALUES
+            ('C:\WÖRK\Alpha', 'alpha', 1), ('c:\Wörk\Another', 'another', 1),
+            ('C:\WÖRK\nested\Also', 'also', 1), ('C:\WÖRK\a.txt', 'a.txt', 0);",
+    )
+    .unwrap();
+    drop(old);
+    let store = IndexedCatalogStore::open(path.clone()).unwrap();
+    verify_test_volume(&store);
+    let connection = IndexedCatalogStore::open(path).unwrap().connect().unwrap();
+    let volumes = [(r"C:\".into(), "test-volume".into())];
+    let scope = IndexedFolderScope {
+        scope_roots: None,
+        max_depth: None,
+    };
+
+    for search in [r"c:\wörk\", r"\WÖRK\a"] {
+        let (sql, params) = build_folder_path_sql(
+            &connection,
+            FolderPathPlan::parse(search).unwrap(),
+            &volumes,
+            &scope,
+            None,
+        )
+        .unwrap();
+        let mut statement = connection
+            .prepare(&format!(
+                "{sql} ORDER BY e.normalized_name, e.entry_id LIMIT 41"
+            ))
+            .unwrap();
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(rows, [r"C:\WÖRK\Alpha", r"c:\Wörk\Another"]);
+        let steps = statement.get_status(StatementStatus::VmStep);
+        assert!(steps < 1000, "{search} took {steps} SQLite VM steps");
+    }
 }
 
 #[test]
@@ -850,13 +928,11 @@ fn substring_pages_match_fts_while_a_disk_catalog_refreshes() {
         .unwrap()
         .unwrap();
     building
-        .write_chunk(
-            "",
-            &[indexed_file("E:", "0-log-building.txt")],
-            &[],
-            0,
-            true,
-        )
+        .write_batch(&[ScannedDirectory {
+            relative: String::new(),
+            records: vec![indexed_file("E:", "0-log-building.txt")],
+            children: Vec::new(),
+        }])
         .unwrap();
 
     let mut refresh = store.begin_drive_refresh("D:\\").unwrap();
@@ -982,10 +1058,16 @@ fn measure_substring_pages_during_disk_indexing() {
                 if stop_writer.load(Ordering::Relaxed) {
                     break;
                 }
-                let entries: Vec<_> = (0..256)
+                let records = (0..256)
                     .map(|index| indexed_file("D:", &format!("b{batch:03}-{index:03}-log.txt")))
                     .collect();
-                build.write_chunk("", &entries, &[], 0, false).unwrap();
+                build
+                    .write_batch(&[ScannedDirectory {
+                        relative: String::new(),
+                        records,
+                        children: Vec::new(),
+                    }])
+                    .unwrap();
                 batches_written.fetch_add(1, Ordering::Release);
                 if batch == 0 {
                     started.send(()).unwrap();

@@ -26,7 +26,7 @@ type UseFileGridControllerOptions = {
   selection: FileGridSelectionProps;
   navigation: FileGridNavigationProps;
   contextMenu: FileGridContextMenuProps;
-  creation: FileGridCreationProps;
+  creation?: FileGridCreationProps;
 };
 
 type GridCardDataset = {
@@ -37,7 +37,7 @@ type GridCardDataset = {
 };
 
 const readGridCardDataset = (element: HTMLElement): GridCardDataset => {
-  const path = element.dataset.path ?? null;
+  const path = element.dataset.remotePath ?? element.dataset.path ?? null;
   const rawIndex = element.dataset.index;
   const index = rawIndex == null ? null : Number(rawIndex);
 
@@ -82,7 +82,7 @@ export const useFileGridController = ({
     [selection.pendingTransferPaths],
   );
 
-  const emptyMessage = useMemo(() => getEmptyMessage(view.searchQuery), [view.searchQuery]);
+  const emptyMessage = getEmptyMessage(view.searchQuery, view.unsupportedNameCount);
   const resolvedIndexMap = useMemo(() => {
     if (view.indexMap) return view.indexMap;
     const map = new Map<string, number>();
@@ -119,7 +119,7 @@ export const useFileGridController = ({
     (event: ReactMouseEvent) => {
       if (!navigation.onOpenDirNewTab) return;
       const dataset = readGridCardDataset(event.currentTarget as HTMLElement);
-      if (!dataset.path || !dataset.isDir) return;
+      if (!dataset.path || (!dataset.isDir && !navigation.canBrowseEntry?.(dataset.path))) return;
       handleMiddleClick(event, () => navigation.onOpenDirNewTab?.(dataset.path!));
     },
     [navigation],
@@ -165,7 +165,7 @@ export const useFileGridController = ({
   const showCreatePrompt = useCreateEntryPrompt();
   const emptyActions: EmptyActions = useMemo(() => {
     if (view.searchQuery.trim()) {
-      return undefined;
+      return view.onClearSearch ? [{ label: "Clear filter", onClick: view.onClearSearch }] : undefined;
     }
 
     const actions: NonNullable<EmptyActions> = [];
@@ -175,12 +175,14 @@ export const useFileGridController = ({
         onClick: view.onGoUp,
       });
     }
+    if (!creation) return actions;
     actions.push({
       label: "New folder",
       onClick: () =>
         showCreatePrompt({
           kind: "folder",
           parentPath: view.currentPath,
+          preserveWhitespace: creation.preserveWhitespace,
           onCreate: creation.onCreateFolder,
           onCreateAndGo: creation.onCreateFolderAndGo,
         }),
@@ -191,11 +193,12 @@ export const useFileGridController = ({
         showCreatePrompt({
           kind: "file",
           parentPath: view.currentPath,
+          preserveWhitespace: creation.preserveWhitespace,
           onCreate: creation.onCreateFile,
         }),
     });
     return actions;
-  }, [creation, showCreatePrompt, view.canGoUp, view.currentPath, view.onGoUp, view.searchQuery]);
+  }, [creation, showCreatePrompt, view.canGoUp, view.currentPath, view.onGoUp, view.onClearSearch, view.searchQuery]);
 
   return {
     isDeletePending,

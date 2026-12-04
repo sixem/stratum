@@ -1,4 +1,5 @@
 // Review the workspace merge, portable settings, and path remaps before import.
+import { SettingsPills } from "./SettingsPills";
 import { useId, useMemo, useState } from "react";
 import { PressButton } from "@/components/primitives/PressButton";
 import { toMessage } from "@/lib";
@@ -10,6 +11,8 @@ import { applyStratumBackup, isUnusedBackupProfile } from "@/modules/backup/prof
 import type { StratumBackup } from "@/modules/backup/types";
 import { useWorkspaceStore } from "@/modules/workspaceStore";
 import { BackupPathReview } from "./BackupPathReview";
+import { BackupRemoteHostsReview } from "./BackupRemoteHostsReview";
+import type { BackupHostMappings } from "@/modules/backup/remoteHosts";
 import { SettingsCheckbox } from "./SettingsCheckbox";
 
 type Props = { backup: StratumBackup; onCancel: () => void; onImported: () => void };
@@ -30,16 +33,17 @@ export const BackupImportReview = ({ backup, onCancel, onImported }: Props) => {
   const [restorePreferences, setRestorePreferences] = useState(fresh);
   const [openSession, setOpenSession] = useState(fresh);
   const [mappings, setMappings] = useState<BackupPathMapping[]>([]);
+  const [hostMappings, setHostMappings] = useState<BackupHostMappings>(() => Object.create(null) as BackupHostMappings);
   const [error, setError] = useState<string | null>(null);
   const locations = useMemo(() => listBackupLocations(backup), [backup]);
   const preview = useMemo(() => planBackupWorkspaceNames(backup.workspaces, existing, conflicts), [backup, existing, conflicts]);
   const existingNames = new Set(existing.map(({ name }) => name.toLowerCase()));
   const hasConflicts = backup.workspaces.some(({ name }) => existingNames.has(name.toLowerCase()));
-  const canImport = backup.workspaces.length > 0 || restorePreferences || openSession;
+  const canImport = backup.workspaces.length > 0 || restorePreferences || openSession || Boolean(backup.remoteHosts?.length);
 
   const apply = () => {
     try {
-      applyStratumBackup(remapBackupLocations(backup, mappings), { conflicts, restorePreferences, openSession });
+      applyStratumBackup(remapBackupLocations(backup, mappings), { conflicts, restorePreferences, openSession, remoteHostMappings: hostMappings });
       onImported();
     } catch (error) {
       setError(toMessage(error, "Couldn't import the backup."));
@@ -57,14 +61,14 @@ export const BackupImportReview = ({ backup, onCancel, onImported }: Props) => {
       {hasConflicts ? (
         <div className="settings-backup-choice">
           <span id={conflictLabelId} className="settings-desc">Matching workspace names</span>
-          <div className="settings-pills" role="group" aria-labelledby={conflictLabelId}>
+          <SettingsPills aria-labelledby={conflictLabelId}>
             {CONFLICT_OPTIONS.map(({ value, label }) => (
               <PressButton key={value} type="button" className={`settings-pill${value === conflicts ? " is-active" : ""}`}
                 aria-pressed={value === conflicts} onClick={() => setConflicts(value)}>
                 {label}
               </PressButton>
             ))}
-          </div>
+          </SettingsPills>
         </div>
       ) : null}
       {preview.length ? (
@@ -94,6 +98,7 @@ export const BackupImportReview = ({ backup, onCancel, onImported }: Props) => {
           </SettingsCheckbox>
         </div>
       ) : null}
+      <BackupRemoteHostsReview backup={backup} mappings={hostMappings} setMappings={setHostMappings} />
       <BackupPathReview locations={locations} mappings={mappings} setMappings={setMappings} />
       {error ? <p className="settings-desc settings-desc-error" role="alert">{error}</p> : null}
       <div className="settings-actions settings-backup-footer">

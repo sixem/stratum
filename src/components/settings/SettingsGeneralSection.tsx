@@ -11,7 +11,7 @@ export const GENERAL_SETTINGS_ITEMS = {
   ...NAVIGATION_SETTINGS_ITEMS,
   confirmDeletes: {
     label: "Confirm deletes",
-    description: "Ask before sending items to the trash.",
+    description: "Ask before sending items to the Recycle Bin.",
   },
   confirmClose: {
     label: "Confirm on close",

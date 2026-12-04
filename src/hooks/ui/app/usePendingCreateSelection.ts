@@ -1,9 +1,9 @@
-// Tracks newly created entries so they can be selected once they appear in view.
+// Tracks newly created or pasted entries so they can be selected once they appear in view.
 import { useCallback, useEffect, useState } from "react";
 import { folderPathKey } from "@/lib";
 
 type PendingSelection = {
-  path: string;
+  paths: string[];
   viewKey: string;
 };
 
@@ -29,10 +29,11 @@ export const usePendingCreateSelection = ({
 
   // Select and scroll to freshly created entries once the view updates.
   const queueCreateSelection = useCallback(
-    (createdPath: string, parentPath: string) => {
+    (created: string | string[], parentPath: string) => {
       const parentKey = folderPathKey(parentPath);
-      if (!parentKey || parentKey !== viewPathKey) return;
-      setPendingCreateSelection({ path: createdPath, viewKey });
+      const paths = typeof created === "string" ? [created] : created;
+      if (!parentKey || parentKey !== viewPathKey || paths.length === 0) return;
+      setPendingCreateSelection({ paths, viewKey });
     },
     [viewKey, viewPathKey],
   );
@@ -44,10 +45,12 @@ export const usePendingCreateSelection = ({
       return;
     }
     if (viewLoading) return;
-    const index = indexMap.get(pendingCreateSelection.path);
-    if (index == null) return;
-    onSelectionChange([pendingCreateSelection.path], pendingCreateSelection.path);
-    onScrollToIndex(index);
+    // Wait for the first item; later ones may still be arriving from the watcher.
+    const present = pendingCreateSelection.paths.filter((path) => indexMap.has(path));
+    if (present.length === 0) return;
+    const anchor = present[0];
+    onSelectionChange(present, anchor);
+    onScrollToIndex(indexMap.get(anchor)!);
     setPendingCreateSelection(null);
   }, [
     indexMap,

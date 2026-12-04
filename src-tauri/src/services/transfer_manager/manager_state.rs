@@ -7,8 +7,8 @@ use crate::domain::filesystem as fs;
 use crate::domain::filesystem::transfer::destination::TransferDestination;
 use crate::domain::filesystem::transfer::job_plan::{PlannedTransferJob, TransferProgressKind};
 use crate::domain::filesystem::transfer::types::{
-    TransferJobCapabilities, TransferJobKind, TransferJobPhase, TransferJobSnapshot,
-    TransferJobStatus, TransferQueueSnapshot, TransferWorkEstimate,
+    TransferCounts, TransferJobCapabilities, TransferJobKind, TransferJobPhase,
+    TransferJobSnapshot, TransferJobStatus, TransferQueueSnapshot, TransferWorkEstimate,
 };
 use crate::domain::media::conversion_jobs;
 use std::collections::VecDeque;
@@ -24,6 +24,8 @@ mod progress_tests;
 pub(super) const COMPLETED_JOB_HISTORY_LIMIT: usize = 20;
 
 pub(super) struct TransferManagerInner {
+    pub(super) overwrites: crate::domain::filesystem::transfer::recovery::OverwriteJournal,
+    pub(super) events: crate::services::operation_events::OperationEvents,
     pub(super) state: Mutex<TransferManagerState>,
     pub(super) queue_signal: Condvar,
     pub(super) next_job_id: AtomicU64,
@@ -74,6 +76,12 @@ pub(super) enum QueuedTransferPlanningState {
 
 #[derive(Clone)]
 pub(super) enum TransferOperation {
+    #[cfg(windows)]
+    Remote(crate::services::remotes::transfer::Transfer),
+    #[cfg(windows)]
+    RemoteBatch(crate::services::remotes::transfer::TransferBatch),
+    #[cfg(windows)]
+    RemoteDelete(crate::services::remotes::operations::RemoteDelete),
     Copy {
         paths: Vec<String>,
         destination: String,
@@ -90,16 +98,42 @@ pub(super) enum TransferOperation {
     },
     Delete {
         paths: Vec<String>,
+        expected_identities: Option<fs::DeleteIdentities>,
     },
     Trash {
         paths: Vec<String>,
+        identities: fs::DeleteIdentities,
     },
     Conversion {
         items: Vec<conversion_jobs::ConversionJobItem>,
     },
 }
 
+impl TransferOperation {
+    // No root has run. Local drag preflight can already have user-approved skips.
+    pub(super) fn unstarted_counts(&self) -> Option<TransferCounts> {
+        let skipped = match self {
+            Self::Copy { .. } => 0,
+            Self::Transfer { options, .. } => options.as_ref().map_or(0, |o| o.skipped_by_prompt),
+            #[cfg(windows)]
+            Self::Remote(_) | Self::RemoteBatch(_) => 0,
+            _ => return None,
+        };
+        Some(TransferCounts {
+            skipped,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn trash(paths: Vec<String>) -> Self {
+        let identities = fs::capture_recycle_identities(&paths);
+        Self::Trash { paths, identities }
+    }
+}
+
 pub(super) enum TransferOperationResult {
+    #[cfg(windows)]
+    RemoteBatch(crate::services::remotes::transfer::BatchResult),
     Copy(fs::CopyReport),
     Transfer(fs::TransferReport),
     Delete(fs::DeleteReport),
@@ -110,9 +144,26 @@ pub(super) enum TransferOperationResult {
 pub(super) struct TransferOperationOutcome {
     pub(super) result: Result<TransferOperationResult, String>,
     pub(super) terminal_status: TransferJobStatus,
+    pub(super) counts: Option<TransferCounts>,
 }
 
 impl TransferOperationOutcome {
+    pub(super) fn new(
+        terminal_status: TransferJobStatus,
+        result: Result<TransferOperationResult, String>,
+    ) -> Self {
+        let counts = match &result {
+            #[cfg(windows)]
+            Ok(TransferOperationResult::RemoteBatch(report)) => Some(report.counts),
+            _ => None,
+        };
+        Self {
+            result,
+            terminal_status,
+            counts,
+        }
+    }
+
     pub(super) fn destination(&self) -> Option<TransferDestination> {
         if self.terminal_status != TransferJobStatus::Completed {
             return None;
@@ -121,6 +172,22 @@ impl TransferOperationOutcome {
             TransferOperationResult::Copy(report) => report.destination.target(),
             TransferOperationResult::Transfer(report) => report.destination.target(),
             TransferOperationResult::Conversion(report) => report.destination.target(),
+            #[cfg(windows)]
+            TransferOperationResult::RemoteBatch(report) => {
+                let mut paths = report
+                    .items
+                    .iter()
+                    .map(|item| item.result.as_ref()?.local_path.as_ref());
+                let first = paths.next()??;
+                let parent = first.parent().filter(|parent| parent.is_absolute())?;
+                if paths.any(|path| path.and_then(|path| path.parent()) != Some(parent)) {
+                    return None;
+                }
+                Some(TransferDestination {
+                    folder_path: parent.to_owned(),
+                    entry_path: (report.items.len() == 1).then(|| first.clone()),
+                })
+            }
             _ => None,
         }
     }
@@ -334,6 +401,7 @@ pub(super) fn build_initial_snapshot(
         capabilities: descriptor.capabilities,
         current_path: None,
         destination: None,
+        counts: None,
         work: TransferWorkEstimate {
             roots_total,
             roots_completed: 0,
@@ -362,6 +430,18 @@ fn cancel_only_job_capabilities() -> TransferJobCapabilities {
 pub(super) fn describe_copy_job() -> TransferJobDescriptor {
     TransferJobDescriptor {
         kind: TransferJobKind::Copy,
+        capabilities: transfer_job_capabilities(),
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn describe_remote_job(moving: bool) -> TransferJobDescriptor {
+    TransferJobDescriptor {
+        kind: if moving {
+            TransferJobKind::Move
+        } else {
+            TransferJobKind::Copy
+        },
         capabilities: transfer_job_capabilities(),
     }
 }
@@ -430,6 +510,78 @@ mod stage_tests {
     use super::*;
     use crate::platform::windows::dragdrop::claimed_test_file;
     use std::{fs, path::Path};
+
+    #[test]
+    fn remote_jobs_report_their_actual_operation_and_controls() {
+        let copy = describe_remote_job(false);
+        let moved = describe_remote_job(true);
+        assert!(matches!(copy.kind, TransferJobKind::Copy));
+        assert!(matches!(moved.kind, TransferJobKind::Move));
+        assert!(moved.capabilities.can_pause && moved.capabilities.can_cancel);
+    }
+
+    #[test]
+    fn remote_batch_opens_the_shared_local_folder_only() {
+        use crate::services::remotes::transfer::{BatchItemResult, BatchResult, TransferResult};
+        let folder = std::env::temp_dir();
+        let item = |index, path: Option<std::path::PathBuf>| {
+            BatchItemResult::settled(
+                index,
+                false,
+                Ok(TransferResult {
+                    completion: crate::services::remotes::transfer::ItemCompletion::Confirmed(
+                        crate::services::operation_events::EntryKind::File,
+                    ),
+                    path: String::new(),
+                    backup: None,
+                    warning: None,
+                    local_path: path,
+                }),
+            )
+        };
+        let outcome = |items: Vec<BatchItemResult>, status| {
+            TransferOperationOutcome::new(
+                status,
+                Ok(TransferOperationResult::RemoteBatch(BatchResult::finish(
+                    items.len(),
+                    items,
+                    None,
+                ))),
+            )
+        };
+        let one = folder.join("one.txt");
+        let two = folder.join("two.txt");
+        let single = outcome(
+            vec![item(0, Some(one.clone()))],
+            TransferJobStatus::Completed,
+        )
+        .destination()
+        .unwrap();
+        assert_eq!(single.entry_path.as_deref(), Some(one.as_path()));
+        assert!(outcome(vec![item(0, None)], TransferJobStatus::Completed)
+            .destination()
+            .is_none());
+        let target = outcome(
+            vec![item(0, Some(one.clone())), item(1, Some(two))],
+            TransferJobStatus::Completed,
+        )
+        .destination()
+        .unwrap();
+        assert_eq!(target.folder_path, folder);
+        assert!(target.entry_path.is_none());
+        assert!(outcome(
+            vec![item(0, Some(one)), item(1, None)],
+            TransferJobStatus::Completed
+        )
+        .destination()
+        .is_none());
+        assert!(outcome(
+            vec![item(0, Some(folder.join("one.txt")))],
+            TransferJobStatus::Cancelled
+        )
+        .destination()
+        .is_none());
+    }
 
     #[test]
     fn cancelling_a_queued_transfer_keeps_staged_data_alive_for_its_planner() {

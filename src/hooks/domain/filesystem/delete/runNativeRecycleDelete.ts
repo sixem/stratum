@@ -2,6 +2,7 @@
 import {
   isManagedJobCancelledError,
 } from "@/hooks/domain/filesystem/transferJobErrors";
+import { formatFailures } from "@/lib/failures";
 import {
   buildDeleteReport,
   promptPermanentDeleteFallback,
@@ -35,7 +36,7 @@ export const runNativeRecycleDelete = async ({
     showDeleteError(
       context.promptStore,
       error,
-      "Failed to delete selected items.",
+      "Couldn't delete the selected items.",
     );
     return null;
   }
@@ -58,16 +59,19 @@ export const runNativeRecycleDelete = async ({
     );
   }
 
-  const remainingPaths = report.failedPaths;
+  const remainingPaths = report.failedPaths.filter(path => report.fallbackIdentities?.[path]);
   if (remainingPaths.length > 0) {
     const reasons: string[] = [];
     if (report.failures.length > 0) {
       reasons.push(
-        `Recycle Bin unavailable for some items:\n${report.failures.join("\n")}`,
+        `Recycle Bin unavailable for some items:\n${formatFailures(report.failures)}`,
       );
     }
     if (reasons.length === 0) {
       reasons.push("Some items could not be moved to the Recycle Bin.");
+    }
+    if (remainingPaths.length !== report.failedPaths.length) {
+      reasons.push(`Eligible for permanent deletion:\n${formatFailures(remainingPaths)}`);
     }
 
     return promptPermanentDeleteFallback({
@@ -77,7 +81,9 @@ export const runNativeRecycleDelete = async ({
       remainingPaths,
       onConfirm: async () => {
         try {
-          const hardReport = await operations.runManagedDeleteEntries(remainingPaths);
+          const hardReport = await operations.runManagedDeleteEntries(
+            remainingPaths, report.fallbackIdentities,
+          );
           if (hardReport.deleted > 0) {
             await context.refreshAfterChange();
           }
@@ -100,7 +106,7 @@ export const runNativeRecycleDelete = async ({
           showDeleteError(
             context.promptStore,
             error,
-            "Failed to delete selected items.",
+            "Couldn't delete the selected items.",
           );
           return buildDeleteReport(
             report.deleted,

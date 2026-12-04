@@ -1,18 +1,36 @@
 // Identify an open file even if its directory entry is renamed or replaced.
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
+#[cfg(windows)]
+pub(crate) mod streams;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::rename_pinned_file;
+pub(crate) use windows::{
+    file_change_time, open_regular_for_removal, remove_by_handle, remove_by_handle_checked,
+};
+#[cfg(windows)]
+pub(super) use windows::{open_entry, rename_pinned_file};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct EntryIdentity(String);
 
 impl EntryIdentity {
-    pub(super) fn from_parts((volume, file): (u64, u128)) -> Self {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        let id = file_id(&windows::open_identity_handle(path, false)?)?;
+        #[cfg(unix)]
+        let id = unix_path_id(path)?;
+        Ok(Self::from_parts(id))
+    }
+
+    pub(crate) fn from_parts((volume, file): (u64, u128)) -> Self {
         Self(format!("{volume:016x}:{file:032x}"))
     }
 
@@ -63,7 +81,7 @@ impl ObservedEntry {
 
 // Opening, checking, and renaming through one handle protects even a path
 // that is replaced after this verification.
-pub(super) fn rename_verified(
+pub(crate) fn rename_verified(
     source: &Path,
     destination: &Path,
     expected: &EntryIdentity,
@@ -79,6 +97,54 @@ pub(super) fn rename_verified(
         expected.verify(unix_path_id(source)?)?;
         super::staging::rename_new(source, destination)
     }
+}
+
+pub(super) fn same_volume(left: &Path, right: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    let volume = |path: &Path| file_id(&windows::open_identity_handle(path, false)?).map(|id| id.0);
+    #[cfg(unix)]
+    let volume = |path: &Path| unix_path_id(path).map(|id| id.0);
+    Ok(volume(left)? == volume(right)?)
+}
+
+// A drop targets the folder reached through a junction or symbolic link.
+pub(super) fn resolved_id(path: &Path) -> io::Result<(u64, u128)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let file = File::options()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        file_id(&file)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        Ok((meta.dev(), meta.ino().into()))
+    }
+}
+
+pub(crate) fn matching_drop_paths(
+    destination: &Path,
+    paths: Vec<PathBuf>,
+    allow_missing: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let describe =
+        |path: &Path, err: io::Error| format!("Could not compare {}: {err}", path.display());
+    let target = resolved_id(destination).map_err(|err| describe(destination, err))?;
+    let mut matches = Vec::new();
+    for path in paths {
+        match resolved_id(&path) {
+            Ok(id) if id == target => matches.push(path),
+            Ok(_) => {}
+            Err(err) if allow_missing && err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(describe(&path, err)),
+        }
+    }
+    Ok(matches)
 }
 
 #[cfg(unix)]

@@ -6,31 +6,39 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from "react";
 import { FILE_TOOLTIP_DELAY_MS } from "@/constants";
-import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, ThumbnailLookup, ThumbnailRequest } from "@/types";
+import type { EntryMeta, EntryMetaLookup, FileEntry, RequestScopedThumbnails, SetVisibleThumbnails, ThumbnailRequest, ThumbnailSource } from "@/types";
 import { formatBytes, formatDate, getFileKind, splitNameExtension } from "@/lib";
 import { useEntryMetaRequest, useThumbnailRequest, useVirtualRange } from "@/hooks";
-import { useThumbnailScope } from "@/hooks/domain/metadata/useThumbnailScope";
+import { useLookupSnapshot } from "@/hooks/domain/metadata/useLookupSnapshot";
+import { useThumbnailScope, useVisibleThumbnails } from "@/hooks/domain/metadata/useThumbnailScope";
+import { useRemoteThumbnails } from "@/components/remote/useRemoteThumbnails";
+import { useSettingsStore } from "@/modules/settings.store";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { FileTypeIcon } from "@/components/icons";
 
 type QuickPreviewStripProps = {
+  remote?: { profileId: string; sessionId: number };
   open: boolean;
   items: FileEntry[];
   activeIndex: number;
   entryMeta: EntryMetaLookup;
-  thumbnails: ThumbnailLookup;
+  // The strip subscribes to thumbnails itself so arriving images do not
+  // re-render the whole preview overlay.
+  thumbnails: ThumbnailSource;
   thumbnailsEnabled: boolean;
   onRequestMeta: (paths: string[]) => Promise<EntryMeta[]>;
   onRequestThumbs: RequestScopedThumbnails;
+  setVisibleThumbnails?: SetVisibleThumbnails;
   thumbResetKey?: string;
   onSelect: (path: string) => void;
+  onOpenContextMenu: (entry: FileEntry, point: { x: number; y: number; focusFirstItem?: boolean }) => void;
+  contextMenuOpen: boolean;
   stripRef?: MutableRefObject<HTMLDivElement | null>;
 };
 
 const STRIP_ITEM_HEIGHT = 72;
 const IDLE_FADE_DELAY_MS = 1400;
 const DRAG_THRESHOLD_PX = 4;
-const STRIP_SCROLL_RETRY_FRAMES = 12;
 const STRIP_THUMB_READY_CACHE_LIMIT = 4000;
 
 // Keep recently loaded strip thumbnails ready to prevent fade resets on remounts.
@@ -53,18 +61,23 @@ const clamp = (value: number, min: number, max: number) => {
 };
 
 export const QuickPreviewStrip = ({
+  remote,
   open,
   items,
   activeIndex,
   entryMeta,
-  thumbnails,
+  thumbnails: thumbnailSource,
   thumbnailsEnabled,
   onRequestMeta,
   onRequestThumbs,
+  setVisibleThumbnails,
   thumbResetKey,
   onSelect,
+  onOpenContextMenu,
+  contextMenuOpen,
   stripRef: externalStripRef,
 }: QuickPreviewStripProps) => {
+  const thumbnails = useLookupSnapshot(thumbnailSource);
   const internalStripRef = useRef<HTMLDivElement | null>(null);
   const stripRef = externalStripRef ?? internalStripRef;
   const idleTimerRef = useRef<number | null>(null);
@@ -79,14 +92,23 @@ export const QuickPreviewStrip = ({
   });
   const [stripActive, setStripActive] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const scrollRetryRef = useRef<number | null>(null);
-  const scrollRetryCountRef = useRef(0);
+  const centeredPath = useRef<string | null>(null);
+  const selectedPath = items[activeIndex]?.path;
 
   const virtual = useVirtualRange(stripRef, items.length, STRIP_ITEM_HEIGHT, 6);
   const visibleItems = useMemo(
     () => items.slice(virtual.startIndex, virtual.endIndex),
     [items, virtual.endIndex, virtual.startIndex],
   );
+  const viewportItems = useMemo(
+    () => items.slice(virtual.visibleStartIndex, virtual.visibleEndIndex),
+    [items, virtual.visibleEndIndex, virtual.visibleStartIndex],
+  );
+
+  const remoteThumbnails = useSettingsStore(state => state.remoteThumbnails);
+  const remoteVideoThumbnails = useSettingsStore(state => state.remoteVideoThumbnails);
+  const remotePreview = useRemoteThumbnails(remote?.profileId ?? "", remote?.sessionId ?? 0, viewportItems,
+    Boolean(remote && open && remoteThumbnails), Boolean(remote && open && remoteVideoThumbnails));
 
   const markStripActive = useCallback(() => {
     if (!open) return;
@@ -114,65 +136,38 @@ export const QuickPreviewStrip = ({
     markStripActive();
   }, [activeIndex, markStripActive, open]);
 
-  const clearScrollRetry = useCallback(() => {
-    scrollRetryCountRef.current = 0;
-    if (scrollRetryRef.current == null) return;
-    window.cancelAnimationFrame(scrollRetryRef.current);
-    scrollRetryRef.current = null;
-  }, []);
-
-  const ensureActiveInView = useCallback(() => {
-    const container = stripRef.current;
-    if (!open || !container || activeIndex < 0 || dragRef.current.active || dragging) {
-      return false;
-    }
-
-    const viewHeight = container.clientHeight;
-    const totalHeight = items.length * STRIP_ITEM_HEIGHT;
-    if (viewHeight <= 0) {
-      // The strip can report 0 height on the first paint when the overlay opens.
-      // Retry on the next frame so we can measure and position reliably.
-      return false;
-    }
-    if (totalHeight <= viewHeight) return true;
-
-    const targetTop = activeIndex * STRIP_ITEM_HEIGHT;
-    const targetBottom = targetTop + STRIP_ITEM_HEIGHT;
-    const viewTop = container.scrollTop;
-    const viewBottom = viewTop + viewHeight;
-    const fullyVisible = targetTop >= viewTop && targetBottom <= viewBottom;
-    if (fullyVisible) return true;
-
-    const centerOffset = (viewHeight - STRIP_ITEM_HEIGHT) / 2;
-    const nextTop = clamp(targetTop - centerOffset, 0, totalHeight - viewHeight);
-    container.scrollTop = nextTop;
-    return true;
-  }, [activeIndex, dragging, items.length, open, stripRef]);
-
   useLayoutEffect(() => {
-    clearScrollRetry();
+    if (!open || !selectedPath) {
+      centeredPath.current = null;
+      return;
+    }
+    const container = stripRef.current;
+    if (!container || centeredPath.current === selectedPath) return;
 
-    const tryScroll = () => {
-      if (ensureActiveInView()) return;
-      if (scrollRetryCountRef.current >= STRIP_SCROLL_RETRY_FRAMES) return;
-      scrollRetryCountRef.current += 1;
-      scrollRetryRef.current = window.requestAnimationFrame(() => {
-        scrollRetryRef.current = null;
-        tryScroll();
-      });
+    const centerSelection = () => {
+      const height = container.clientHeight;
+      if (!height) return false;
+      container.scrollTop = activeIndex * STRIP_ITEM_HEIGHT - (height - STRIP_ITEM_HEIGHT) / 2;
+      centeredPath.current = selectedPath;
+      return true;
     };
+    if (centerSelection()) return;
 
-    tryScroll();
-  }, [activeIndex, clearScrollRetry, ensureActiveInView, items.length, open, virtual.totalHeight]);
+    // A newly opened gallery may not have a measurable viewport until its next layout.
+    const observer = new ResizeObserver(() => {
+      if (centerSelection()) observer.disconnect();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [activeIndex, open, selectedPath, stripRef]);
 
   useEffect(() => {
     return () => {
-      clearScrollRetry();
       if (idleTimerRef.current != null) {
         window.clearTimeout(idleTimerRef.current);
       }
     };
-  }, [clearScrollRetry]);
+  }, []);
 
   const { metaPaths, thumbRequests } = useMemo(() => {
     if (visibleItems.length === 0) {
@@ -198,6 +193,7 @@ export const QuickPreviewStrip = ({
   const requestLoading = !open;
   useEntryMetaRequest(requestLoading, metaPaths, onRequestMeta);
   const canRequestThumbs = thumbnailsEnabled && open;
+  useVisibleThumbnails("gallery", canRequestThumbs && !remote, metaPaths, setVisibleThumbnails);
   const requestThumbs = useThumbnailScope("gallery", "strip", canRequestThumbs, onRequestThumbs);
   useThumbnailRequest(
     requestLoading, canRequestThumbs, thumbRequests, requestThumbs,
@@ -292,7 +288,7 @@ export const QuickPreviewStrip = ({
     >
       <div
         className="quick-preview-strip-spacer"
-        style={{ height: `${virtual.totalHeight}px` }}
+        style={{ height: items.length * STRIP_ITEM_HEIGHT }}
       />
       <div
         className="quick-preview-strip-list"
@@ -305,7 +301,7 @@ export const QuickPreviewStrip = ({
           const opacity =
             isActive || activeIndex < 0 ? 1 : clamp(1 - distance * 0.08, 0.25, 0.9);
           const kind = getFileKind(entry.name);
-          const thumbUrl = kind === "audio" ? undefined : thumbnails.get(entry.path);
+          const thumbUrl = kind === "audio" ? undefined : remote ? remotePreview(entry) || undefined : thumbnails.get(entry.path);
           const thumbReadyKey = thumbUrl ? `${entry.path}|${thumbUrl}` : "";
           const thumbKnownReady = thumbReadyKey
             ? stripThumbReadyCache.has(thumbReadyKey)
@@ -323,16 +319,29 @@ export const QuickPreviewStrip = ({
             <TooltipWrapper
               key={entry.path}
               text={tooltipText}
-              disabled={dragging}
+              disabled={dragging || contextMenuOpen}
               delayMs={FILE_TOOLTIP_DELAY_MS}
             >
               <button
                 type="button"
                 className="quick-preview-strip-item"
+                data-preview-index={absoluteIndex}
                 data-active={isActive ? "true" : "false"}
                 aria-current={isActive ? "true" : undefined}
                 aria-label={entry.name}
                 onClick={() => handleSelect(entry.path)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenContextMenu(entry, { x: event.clientX, y: event.clientY });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onOpenContextMenu(entry, { x: rect.left, y: rect.bottom, focusFirstItem: true });
+                }}
                 style={{ opacity }}
               >
                 {thumbUrl ? (

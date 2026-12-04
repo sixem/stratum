@@ -9,7 +9,7 @@ use crate::domain::filesystem::{
 use std::path::Path;
 
 pub(super) fn emit_root_completion(
-    path: String,
+    path: &str,
     source_removed: bool,
     processed: usize,
     total: usize,
@@ -21,7 +21,7 @@ pub(super) fn emit_root_completion(
             processed,
             total,
             completed_item: Some(CompletedTransferItem {
-                path,
+                path: path.to_owned(),
                 source_removed,
             }),
             ..Default::default()
@@ -81,26 +81,6 @@ pub(super) fn emit_file_bytes(
             current_bytes: Some(current_bytes),
             current_total_bytes: Some(current_total_bytes),
             completed_file_work,
-            ..Default::default()
-        },
-    );
-}
-
-pub(super) fn emit_manifest_move_completion(
-    root: &super::super::manifest::TransferManifestRoot,
-    processed: usize,
-    total: usize,
-    on_progress: &mut Option<&mut TransferProgressCallback>,
-) {
-    emit_transfer_progress(
-        on_progress,
-        TransferProgressUpdate {
-            processed,
-            total,
-            completed_file_work: Some(CompletedFileWork {
-                files: root.file_count,
-                bytes: root.byte_count,
-            }),
             ..Default::default()
         },
     );

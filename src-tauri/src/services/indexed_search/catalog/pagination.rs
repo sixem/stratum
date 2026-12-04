@@ -1,4 +1,6 @@
 // Paged search seeks past the last visible key, with strong name matches first.
+use std::sync::Arc;
+
 use rusqlite::{params_from_iter, types::Value, Connection};
 use serde::{Deserialize, Serialize};
 
@@ -11,12 +13,14 @@ use crate::domain::{
 };
 
 use super::{
+    parent_match::ParentMatchPlan,
     query::{
         build_folder_path_sql, build_hits_sql, build_ordered_substring_probe_sql, build_query_plan,
         exclusive_prefix_end, register_file_type_filter, FolderPathPlan, NameSeek, PrefixFilter,
     },
     search_index, CatalogQueryHit, IndexedCatalogStore, QueryPlan,
 };
+use crate::services::indexed_search::query_requests::QueryCancellation;
 
 const ORDERED_PROBE_CANDIDATES: usize = 256;
 
@@ -25,6 +29,8 @@ enum PageTier {
     Prefix,
     Substring,
     Path,
+    // Name matches the last word, parent folders match the earlier words.
+    Parents,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -48,21 +54,43 @@ struct PageHit {
 struct PageFilters<'a> {
     verified_volumes: &'a [(String, String)],
     folder_scope: Option<&'a IndexedFolderScope>,
+    // Add the parent-folder check registered by ParentMatchPlan.
+    parent_match: Option<&'a ParentMatchPlan>,
 }
 
 impl IndexedCatalogStore {
+    #[cfg(test)]
     pub(in crate::services::indexed_search) fn query_page(
         &self,
         query: IndexedPathPageQuery,
         verified_volumes: &[(String, String)],
     ) -> Result<IndexedPathPage, String> {
-        self.query_filtered_page(query, verified_volumes, None)
+        self.query_page_controlled(query, verified_volumes, None)
     }
 
+    pub(in crate::services::indexed_search) fn query_page_controlled(
+        &self,
+        query: IndexedPathPageQuery,
+        verified_volumes: &[(String, String)],
+        cancellation: Option<&Arc<QueryCancellation>>,
+    ) -> Result<IndexedPathPage, String> {
+        self.query_filtered_page(query, verified_volumes, None, cancellation)
+    }
+
+    #[cfg(test)]
     pub(in crate::services::indexed_search) fn query_folder_page(
         &self,
         query: IndexedFolderPageQuery,
         verified_volumes: &[(String, String)],
+    ) -> Result<IndexedPathPage, String> {
+        self.query_folder_page_controlled(query, verified_volumes, None)
+    }
+
+    pub(in crate::services::indexed_search) fn query_folder_page_controlled(
+        &self,
+        query: IndexedFolderPageQuery,
+        verified_volumes: &[(String, String)],
+        cancellation: Option<&Arc<QueryCancellation>>,
     ) -> Result<IndexedPathPage, String> {
         let mut scope = query.scope;
         let scoped_volumes;
@@ -99,6 +127,7 @@ impl IndexedCatalogStore {
             },
             volumes,
             Some(&scope),
+            cancellation,
         )
     }
 
@@ -107,6 +136,7 @@ impl IndexedCatalogStore {
         query: IndexedPathPageQuery,
         verified_volumes: &[(String, String)],
         folder_scope: Option<&IndexedFolderScope>,
+        cancellation: Option<&Arc<QueryCancellation>>,
     ) -> Result<IndexedPathPage, String> {
         if verified_volumes.is_empty()
             || (folder_scope.is_some() && query.search.query.trim().is_empty())
@@ -114,6 +144,9 @@ impl IndexedCatalogStore {
             return Ok(IndexedPathPage::default());
         }
         let mut connection = self.connect()?;
+        if let Some(cancellation) = cancellation {
+            cancellation.attach(&mut connection)?;
+        }
         // Exact and prefix hits can share one index range. Read both tiers from
         // the same snapshot when a page begins in that range and ends outside it.
         let transaction = connection
@@ -162,18 +195,25 @@ fn read_filtered_page(
     };
     let prefix_end = exclusive_prefix_end(&plan.normalized_query);
     let prefix = plan.prefix_filter(prefix_end.as_deref());
+    let parents = ParentMatchPlan::from_plan(&plan);
     let cursor = read_cursor(
         query.cursor,
         &plan.normalized_query,
         folder_scope,
         plan.filters.as_ref(),
-        |tier| tier == PageTier::Substring || (tier == PageTier::Prefix && prefix.is_some()),
+        |tier| match tier {
+            PageTier::Prefix => prefix.is_some(),
+            PageTier::Substring => true,
+            PageTier::Parents => parents.is_some(),
+            PageTier::Path => false,
+        },
     )?;
     register_file_type_filter(connection, &plan)?;
 
     let filters = PageFilters {
         verified_volumes,
         folder_scope,
+        parent_match: None,
     };
     let cursor = cursor.as_ref();
     // One lookahead row is enough to know whether continuation exists.
@@ -191,7 +231,8 @@ fn read_filtered_page(
         )?;
     }
     let remaining = fetch_limit - hits.len();
-    if remaining > 0 {
+    let past_name_tiers = cursor.is_some_and(|key| key.tier == PageTier::Parents);
+    if remaining > 0 && !past_name_tiers {
         let outside_prefix = prefix.map(|prefix| PrefixFilter {
             include: false,
             ..prefix
@@ -225,6 +266,25 @@ fn read_filtered_page(
             )?;
         }
         hits.extend(substring_hits);
+    }
+    // Parent-folder matches only start once every name match has been listed.
+    let remaining = fetch_limit - hits.len();
+    if let Some(parents) = parents.as_ref().filter(|_| remaining > 0) {
+        parents.register(connection)?;
+        let filters = PageFilters {
+            parent_match: Some(parents),
+            ..filters
+        };
+        let after = cursor.filter(|key| key.tier == PageTier::Parents);
+        hits.extend(fetch_page_tier(
+            connection,
+            &parents.name_plan,
+            &filters,
+            None,
+            PageTier::Parents,
+            after,
+            remaining,
+        )?);
     }
     finish_page(
         hits,
@@ -322,19 +382,22 @@ fn fetch_page_tier(
     limit: usize,
 ) -> Result<Vec<PageHit>, String> {
     let fetch = |seek, limit: usize| {
-        let (sql, params) = build_hits_sql(
+        let (mut sql, mut params) = build_hits_sql(
             plan,
             filters.verified_volumes,
             prefix,
             seek,
             filters.folder_scope,
         );
+        if let Some(parents) = filters.parent_match {
+            parents.append_filter(&mut sql, &mut params);
+        }
         read_hits(connection, sql, params, tier, limit)
     };
     let Some(after) = after else {
         return fetch(None, limit);
     };
-    if tier == PageTier::Substring && plan.match_expression.is_some() {
+    if tier != PageTier::Prefix && plan.match_expression.is_some() {
         // The trigram index already narrows the scan. Avoid fetching the FTS
         // candidates twice when the cursor reaches the next distinct name.
         return fetch(Some(NameSeek::AfterKey(&after.name, after.id)), limit);
@@ -357,25 +420,50 @@ fn fetch_page_tier(
 
 fn read_hits(
     connection: &Connection,
-    mut sql: String,
+    sql: String,
     mut params: Vec<Value>,
     tier: PageTier,
     limit: usize,
 ) -> Result<Vec<PageHit>, String> {
-    sql.push_str(" ORDER BY e.normalized_name, e.entry_id LIMIT ?");
-    params.push(Value::from(limit as i64));
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(|error| format!("Failed to prepare indexed-search page: {error}"))?;
-    let rows = statement
-        .query_map(params_from_iter(params.iter()), |row| {
-            Ok(PageHit {
-                hit: CatalogQueryHit::read(row)?,
-                tier,
-                id: row.get(3)?,
+    let order = " ORDER BY e.normalized_name, e.entry_id LIMIT ?";
+    let mut query = format!("{sql}{order}");
+    let base_params = params.len();
+    let mut visible = Vec::new();
+    loop {
+        params.push(Value::from(limit as i64));
+        let mut statement = connection
+            .prepare(&query)
+            .map_err(|error| format!("Failed to prepare indexed-search page: {error}"))?;
+        let rows = statement
+            .query_map(params_from_iter(params.iter()), |row| {
+                Ok(PageHit {
+                    hit: CatalogQueryHit::read(row)?,
+                    tier,
+                    id: row.get(3)?,
+                })
             })
-        })
-        .map_err(|error| format!("Failed to run indexed-search page: {error}"))?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("Failed to read indexed-search page: {error}"))
+            .map_err(|error| format!("Failed to run indexed-search page: {error}"))?;
+        let mut continuation = None;
+        for (index, result) in rows.enumerate() {
+            let row =
+                result.map_err(|error| format!("Failed to read indexed-search page: {error}"))?;
+            if index + 1 == limit {
+                continuation = Some((row.hit.normalized_name.clone(), row.id));
+            }
+            if row.hit.is_actionable() {
+                visible.push(row);
+                if visible.len() == limit {
+                    return Ok(visible);
+                }
+            }
+        }
+        // Older catalogs can contain hidden names. Seek past them within this
+        // snapshot so a full page of hidden rows cannot mask later matches.
+        let Some((name, id)) = continuation else {
+            return Ok(visible);
+        };
+        query = format!("{sql} AND (e.normalized_name, e.entry_id) > (?, ?){order}");
+        params.truncate(base_params);
+        params.extend([name.into(), id.into()]);
+    }
 }

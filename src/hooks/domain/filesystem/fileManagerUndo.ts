@@ -67,7 +67,7 @@ const restoreGroups = async (grouped: Map<string, RestoreGroup>, failures: strin
     } catch (error) {
       // Queued and planning jobs can be cancelled before an execution report exists.
       if (isTransferCancelledError(error)) break;
-      failures.push(`${destination}: ${toMessage(error, "Unable to restore the moved items.")}`);
+      failures.push(`${destination}: ${toMessage(error, "Couldn't restore the moved items.")}`);
     }
   }
   return restoredPaths;
@@ -216,7 +216,7 @@ export const useFileManagerUndo = ({
       } catch (error) {
         usePromptStore.getState().showPrompt({
           title: "Undo failed",
-          content: toMessage(error, "Failed to restore deleted items."),
+          content: toMessage(error, "Couldn't restore the deleted items."),
           confirmLabel: "OK",
           cancelLabel: null,
         });
@@ -313,7 +313,7 @@ export const useFileManagerUndo = ({
       } catch (error) {
         undoStackRef.current.push(action);
         usePromptStore.getState().showPrompt({
-          title: "Undo failed", content: toMessage(error, "Unable to restore the moved items."),
+          title: "Undo failed", content: toMessage(error, "Couldn't restore the moved items."),
           confirmLabel: "OK", cancelLabel: null,
         });
         return false;

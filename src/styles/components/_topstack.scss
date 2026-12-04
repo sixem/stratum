@@ -133,11 +133,30 @@
     max-height: min(432px, calc(100vh - 84px));
   }
 
+  .transfer-list {
+    padding-inline-end: 0;
+    scrollbar-gutter: auto;
+  }
+
   .transfer-popover-clear-shell {
     display: inline-flex;
     align-items: center;
     margin-block: -4px;
     margin-inline-end: -5px;
+  }
+
+  .recovery-details {
+    h3 { margin: 8px 0 2px; font-size: var(--font-size-md); }
+    .recovery-item { padding: 8px 0; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+    article + article { border-top: 1px solid var(--stroke); }
+    dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; margin: 6px 0; }
+    dt, p { color: var(--muted); }
+    dd { margin: 0; user-select: text; white-space: pre-wrap; }
+    p { margin: 4px 0; }
+    .recovery-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .recovery-bulk { align-items: center; padding: 6px 0 2px; font-size: var(--font-size-sm); }
+    .recovery-bulk > span { color: var(--muted); }
+    > p { font-size: var(--font-size-sm); }
   }
 
   .transfer-popover-clear {
@@ -163,7 +182,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 7px 2px;
+    padding: 7px 0;
   }
 
   .transfer-item-header {
@@ -318,6 +337,28 @@
     border-color: rgba(var(--accent-rgb), 0.36);
     background: rgba(var(--accent-rgb), 0.08);
     color: var(--text);
+  }
+
+  // Match the header's clear action while leaving a full-size click target.
+  .transfer-item-header-side > .transfer-item-action-shell {
+    margin-inline-end: -5px;
+  }
+
+  .transfer-item-action-open {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    background: transparent;
+  }
+
+  .transfer-item-action-open svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .transfer-item-action-open:hover:not(:disabled) {
+    background: transparent;
+    color: #fff;
   }
 
   .transfer-item-action-danger:hover:not(:disabled) {

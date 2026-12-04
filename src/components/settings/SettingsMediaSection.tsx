@@ -6,6 +6,11 @@ import { usePromptStore, useSettingsStore, useShellStore } from "@/modules";
 import { SettingsItem, type SettingsItemText } from "./SettingsItem";
 
 export const MEDIA_SETTINGS_ITEMS = {
+  galleryUpscale: {
+    label: "Enlarge small media",
+    description: "Scale small images and videos to fit the gallery.",
+    keywords: "zoom upscale fit preview",
+  },
   galleryAudio: {
     label: "Audio in gallery",
     description: "Include supported audio files in Quick Preview and Gallery.",
@@ -24,6 +29,7 @@ export const MEDIA_SETTINGS_ITEMS = {
 } satisfies Record<string, SettingsItemText>;
 
 export const SettingsMediaSection = ({ sectionId }: { sectionId: string }) => {
+  const galleryUpscale = useSettingsStore((state) => state.galleryUpscale);
   const galleryAudio = useSettingsStore((state) => state.galleryAudio);
   const mediaAutoplay = useSettingsStore((state) => state.videoAutoplay);
   const ffmpegPath = useSettingsStore((state) => state.ffmpegPath);
@@ -89,6 +95,17 @@ export const SettingsMediaSection = ({ sectionId }: { sectionId: string }) => {
   return (
     <section className="settings-section" id={sectionId}>
       <div className="settings-section-title">Gallery &amp; media</div>
+      <SettingsItem item={MEDIA_SETTINGS_ITEMS.galleryUpscale}>
+        <label className="settings-toggle">
+          <input
+            type="checkbox"
+            aria-label={MEDIA_SETTINGS_ITEMS.galleryUpscale.label}
+            checked={galleryUpscale}
+            onChange={(event) => updateSettings({ galleryUpscale: event.currentTarget.checked })}
+          />
+          <span aria-hidden="true" />
+        </label>
+      </SettingsItem>
       <SettingsItem item={MEDIA_SETTINGS_ITEMS.galleryAudio}>
         <label className="settings-toggle">
           <input

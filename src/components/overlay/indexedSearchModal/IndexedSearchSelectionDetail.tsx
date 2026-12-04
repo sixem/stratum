@@ -7,7 +7,6 @@ import { OpenExternalIcon } from "@/components/icons";
 import { ContextOpenFolderIcon } from "@/components/icons/contextMenuIcons";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton } from "@/components/primitives";
-import { MetadataLabel } from "@/components/primitives/MetadataLabel";
 import {
   formatBytes,
   formatDate,
@@ -67,7 +66,7 @@ export const IndexedSearchSelectionDetail = ({
   const selectedDriveSummary = selectedDrive
     ? formatIndexedDriveSummary(selectedDrive)
     : null;
-  const size = selectedResultMeta?.size ?? null;
+  const size = selectedResultMeta?.size ?? selectedResult?.sizeBytes ?? null;
   const modified = selectedResultMeta?.modified ?? null;
 
   return (
@@ -109,19 +108,13 @@ export const IndexedSearchSelectionDetail = ({
             <div className="indexed-search-selection-stats">
               <div className="indexed-search-selection-stat">
                 <span className="indexed-search-selection-stat-label">Size</span>
-                <MetadataLabel
-                  className="indexed-search-selection-stat-value tnum"
-                  value={selectedResult.kind === "file" && size != null ? formatBytes(size) : null}
-                  placeholder={selectedResult.kind === "directory" ? "—" : formatBytes(null)}
-                />
+                <span className="indexed-search-selection-stat-value tnum">
+                  {selectedResult.kind === "directory" ? "—" : formatBytes(size)}
+                </span>
               </div>
               <div className="indexed-search-selection-stat">
                 <span className="indexed-search-selection-stat-label">Modified</span>
-                <MetadataLabel
-                  className="indexed-search-selection-stat-value tnum"
-                  value={modified != null ? formatDate(modified) : null}
-                  placeholder={formatDate(null)}
-                />
+                <span className="indexed-search-selection-stat-value tnum">{formatDate(modified)}</span>
               </div>
             </div>
 

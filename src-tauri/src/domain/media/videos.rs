@@ -75,8 +75,8 @@ pub(super) fn convert_video(
     mut on_progress: Option<&mut VideoProgressCallback<'_>>,
     mut on_control: Option<&mut fs::TransferControlCallback>,
 ) -> Result<(), String> {
-    let source_path = path.trim();
-    let destination_path = destination.trim();
+    let source_path = path.as_str();
+    let destination_path = destination.as_str();
     if source_path.is_empty() {
         return Err("Empty source path".to_string());
     }

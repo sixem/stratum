@@ -5,12 +5,12 @@ import type { KeybindMap } from "./keybinds";
 import type { TerminalThemeId } from "./terminalThemes";
 import type { TerminalCursorStyle, TerminalFontWeight, TerminalScrollback } from "./terminalPreferences";
 
-export type ThumbnailFormat = "webp" | "jpeg";
 export type ThumbnailFit = "cover" | "contain";
 export type FixedGridSize = "small" | "normal" | "large";
 export type GridSize = FixedGridSize | "auto";
 export type GridNameEllipsis = "end" | "middle";
 export type ListDensity = "compact" | "comfortable";
+export type PinShape = "circle" | "square" | "diamond" | "asterisk" | "pill";
 export type AccentTheme =
   | "red"
   | "purple"
@@ -23,6 +23,10 @@ export type SidebarSectionId = "places" | "recent" | "tips";
 export type StartupMode = "resume" | "workspace" | "start";
 
 export type Settings = {
+  remoteThumbnails: boolean;
+  confirmRemoteOpen: boolean;
+  remoteVideoThumbnails: boolean;
+  remoteShowHidden: boolean;
   autoCheckUpdates: boolean;
   updateDelayHours: 0 | 24 | 72 | 168;
   sidebarOpen: boolean;
@@ -45,12 +49,16 @@ export type Settings = {
   showRecycleBinButton: boolean;
   showDriveToggle: boolean;
   collapseDrivePickerOnBlur: boolean;
+  showDriveDetails: boolean;
   showTopbarFolderChevrons: boolean;
+  fullWidthBreadcrumbs: boolean;
   showWorkProgressFill: boolean;
   smoothScroll: boolean;
+  deferOffscreenRemovals: boolean;
   smartTabJump: boolean;
   terminalTabNavigation: boolean;
   accentTheme: AccentTheme;
+  pinShape: PinShape;
   terminalTheme: TerminalThemeId;
   terminalFontFamily: string | null;
   terminalFontSize: number;
@@ -60,6 +68,8 @@ export type Settings = {
   darkMode: boolean;
   categoryTinting: boolean;
   showParentEntry: boolean;
+  // Lists items Windows marks hidden in local folders, like Explorer's "Hidden items".
+  showHiddenItems: boolean;
   keepFilterOnNavigation: boolean;
   confirmDelete: boolean;
   confirmClose: boolean;
@@ -96,7 +106,6 @@ export type Settings = {
   thumbnailsEnabled: boolean;
   thumbnailSize: number;
   thumbnailQuality: number;
-  thumbnailFormat: ThumbnailFormat;
   thumbnailFolders: boolean;
   thumbnailVideos: boolean;
   thumbnailSvgs: boolean;
@@ -106,5 +115,6 @@ export type Settings = {
   /** Applies to audio and video. Keep the stored key for existing profiles and backups. */
   videoAutoplay: boolean;
   galleryAudio: boolean;
+  galleryUpscale: boolean;
   ffmpegPath: string;
 };

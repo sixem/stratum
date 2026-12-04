@@ -1,0 +1,99 @@
+Third-party notices
+
+Stratum is free software under the GNU General Public License, version 3 or
+later. It includes the third-party works listed below. Each entry names the
+license Stratum uses it under, and the full text of every license follows at
+the end.
+
+Fonts and icons
+===============
+
+Inter (interface font)
+https://github.com/rsms/inter
+Copyright (c) 2016 The Inter Project Authors
+License: OFL-1.1
+
+Tabler Icons (interface icons)
+https://github.com/tabler/tabler-icons
+Copyright (c) 2020-2024 Paweł Kuna
+License: MIT
+
+Lucide Icons (interface and file icons)
+https://github.com/lucide-icons/lucide
+Copyright (c) 2026 Lucide Icons and Contributors
+License: ISC
+Some Lucide icons are derived from Feather (https://github.com/feathericons/feather),
+Copyright (c) 2013-present Cole Bemis, License: MIT
+
+SVG Spinners (loading indicator)
+https://github.com/n3r4zzurr0/svg-spinners
+Copyright (c) Utkarsh Verma
+License: MIT
+
+Terminal symbols
+----------------
+These fallback fonts are modified subsets of Symbols Nerd Font Mono 3.5.1.
+Source: https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.1
+Upstream has assembled, resized, remapped and in some cases corrected the glyphs.
+Stratum retained selected private-use glyphs, separated Material Design from
+the other families, renamed the fonts and converted them to WOFF2.
+Build recipe: scripts/build-terminal-symbols.py
+Brand names and logos belong to their respective owners and identify the
+corresponding products. Their inclusion does not imply endorsement.
+
+Nerd Fonts
+https://github.com/ryanoasis/nerd-fonts/tree/v3.5.1/patched-fonts/NerdFontsSymbolsOnly
+Copyright (c) 2014 Ryan L McIntyre
+License: MIT
+
+Seti UI and custom symbols
+https://github.com/jesseweed/seti-ui/tree/v0.8.1
+Copyright (c) 2014 Jesse Weed, and the Nerd Fonts contributors
+License: MIT
+
+Devicon
+https://github.com/devicons/devicon/tree/v2.17.0
+Copyright (c) 2015 konpa
+License: MIT
+
+Font Awesome
+https://fontawesome.com/license/free
+Copyright (c) 2022 Fonticons, Inc., with Reserved Font Name "Font Awesome"
+License: OFL-1.1 for the font glyphs, CC-BY-4.0 for the icons
+
+Font Awesome Extension
+https://github.com/AndreLZGava/font-awesome-extension
+Copyright (c) 2017 André Luiz Gava
+License: MIT
+
+Octicons
+https://github.com/primer/octicons
+Copyright (c) 2023 GitHub Inc.
+License: MIT
+
+Powerline
+https://github.com/powerline/powerline
+Copyright 2013 Kim Silkebækken and other contributors
+License: MIT
+
+Powerline Extra
+https://github.com/ryanoasis/powerline-extra-symbols
+Copyright (c) 2016 Ryan L McIntyre
+License: MIT
+
+Codicons
+https://github.com/microsoft/vscode-codicons
+Copyright (c) Microsoft Corporation and contributors
+License: CC-BY-4.0
+Nerd Fonts corrected the original Codicons glyphs at U+EA91 and U+EBF0.
+
+Weather Icons
+https://github.com/erikflowers/weather-icons
+Copyright (c) Erik Flowers and Lukas Bischoff
+License: OFL-1.1
+
+Material Design Icons
+https://pictogrammers.com/library/mdi/
+Copyright (c) Pictogrammers and contributors
+License: Apache-2.0
+Nerd Fonts corrected the Material Design glyph at U+F1522.

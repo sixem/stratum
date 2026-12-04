@@ -56,7 +56,7 @@ export const useDragOutHandler = ({
       try {
         outcome = await startDrag(unique, id, unique.length === 1 && unique[0] === folderPath);
       } catch (error) {
-        const message = toMessage(error, "Failed to start drag.");
+        const message = toMessage(error, "Couldn't start the drag.");
         log("drag-out: failed %s", message);
         usePromptStore.getState().showPrompt({
           title: "Drag failed",

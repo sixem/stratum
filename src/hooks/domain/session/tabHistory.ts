@@ -1,10 +1,10 @@
 // History store for per-tab navigation stacks.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Tab } from "@/types";
-import type { TabHistory, TabHistoryDirection } from "@/types/tabs";
+import type { FolderVisit, TabHistory, TabHistoryDirection } from "@/types/tabs";
 import { folderPathKey } from "@/lib";
 import { mapTabHistoryLocations, subscribeToFolderRename } from "@/modules/renamedFolderLocations";
-import { jumpThroughTabHistory } from "./tabHistoryStacks";
+import { jumpThroughTabHistory, visitPath } from "./tabHistoryStacks";
 
 type UseTabHistoryOptions = {
   tabs: Tab[];
@@ -52,15 +52,12 @@ export const useTabHistory = ({
   }, []);
 
   const recordHistory = useCallback(
-    (tabId: string, fromPath: string, toPath: string) => {
-      const trimmedFrom = fromPath.trim();
-      const trimmedTo = toPath.trim();
-      if (!trimmedFrom || !trimmedTo) return;
-      const fromKey = folderPathKey(trimmedFrom);
-      const toKey = folderPathKey(trimmedTo);
-      if (!fromKey || !toKey || fromKey === toKey) return;
+    (tabId: string, fromPath: FolderVisit, toPath: string) => {
+      const fromKey = folderPathKey(visitPath(fromPath));
+      const toKey = folderPathKey(toPath);
+      if (!fromKey || !toKey || (typeof fromPath === "string" && fromKey === toKey)) return;
       const history = getHistory(tabId);
-      history.back.push(trimmedFrom);
+      history.back.push(fromPath);
       history.forward = [];
       trimHistory(history, limit);
       bump();
@@ -69,13 +66,13 @@ export const useTabHistory = ({
   );
 
   const getHistoryPaths = useCallback((tabId: string, direction: TabHistoryDirection) => (
-    historyRef.current.get(tabId)?.[direction].slice().reverse() ?? []
+    historyRef.current.get(tabId)?.[direction].map(visitPath).reverse() ?? []
   ), []);
 
   const jumpHistory = useCallback((
     tabId: string,
     direction: TabHistoryDirection,
-    currentPath: string,
+    currentPath: FolderVisit,
     offset: number,
     expectedPath?: string,
   ) => {

@@ -13,7 +13,7 @@ export const CONTEXT_MENU_ACTION_GROUPS = [
       { id: "open-tab", label: "Open in new tab", items: ["entry-open-new-tab", "place-target-open-new-tab"] },
       { id: "open-pane", label: "Open in other pane", items: ["entry-open-other-pane", "place-target-open-other-pane"] },
       { id: "open-parent-folder", label: "Open parent folder", items: ["place-target-open-parent"] },
-      { id: "open-search-location", label: "Open result location", items: ["indexed-open-current-tab", "indexed-open-containing-folder"] },
+      { id: "open-search-location", label: "Open result location", items: ["indexed-open-current-tab", "indexed-open-containing-folder", "indexed-open-containing-folder-background"] },
     ],
   },
   {
@@ -44,6 +44,7 @@ export const CONTEXT_MENU_ACTION_GROUPS = [
       { id: "new-folder", label: "New folder", items: ["layout-new-folder"] },
       { id: "new-file", label: "New file", items: ["layout-new-file"] },
       { id: "sort", label: "Sort", items: ["sort-name", "sort-size", "sort-modified"] },
+      { id: "show-hidden", label: "Show hidden items", items: ["layout-show-hidden"] },
       { id: "columns", label: "Columns", items: ["list-columns"] },
     ],
   },

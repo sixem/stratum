@@ -1,9 +1,12 @@
+import { resolveCrumbTrailPath } from "@/lib/crumbTrail";
 // Keeps tab state synced with the current path and persisted history.
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { SortState, Tab } from "@/types";
+import type { NavigationReveal } from "@/types/tabs";
 import type { LoadDirOptions } from "@/hooks/domain/filesystem/fileManager.types";
 import { folderPathKey } from "@/lib";
 import { subscribeToFolderRename } from "@/modules/renamedFolderLocations";
+import { clearTabReveal, remapTabReveals } from "./pendingTabReveal";
 
 type SetTabs = (next: Tab[] | ((prev: Tab[]) => Tab[])) => void;
 
@@ -14,7 +17,7 @@ type PendingNavigation = {
   path: string;
   sort?: SortState;
   search?: string;
-  revealPath?: string | null;
+  revealPath?: NavigationReveal | null;
   waitForListing?: boolean;
   resetFilter?: { tabId: string; previousSearch: string };
   notifyLink?: () => void;
@@ -35,37 +38,6 @@ type UseTabPersistenceOptions = {
   setRecentJumps: SetRecentJumps;
   recentLimit: number;
   shouldSyncEmptyTab: (tabId: string) => boolean;
-};
-
-// Breadcrumb trail helpers keep future crumbs visible when navigating up.
-const splitPathKey = (pathKey: string) => {
-  if (!pathKey) return [];
-  return pathKey.split("\\").filter(Boolean);
-};
-
-const isPathKeyPrefix = (prefixKey: string, fullKey: string) => {
-  const prefixParts = splitPathKey(prefixKey);
-  const fullParts = splitPathKey(fullKey);
-  if (prefixParts.length === 0) return false;
-  if (prefixParts.length > fullParts.length) return false;
-  return prefixParts.every((part, index) => part === fullParts[index]);
-};
-
-const resolveCrumbTrailPath = (currentPath: string, trailPath: string) => {
-  const trimmedCurrent = currentPath.trim();
-  if (!trimmedCurrent) return "";
-  const trimmedTrail = trailPath.trim();
-  if (!trimmedTrail) return trimmedCurrent;
-  const currentKey = folderPathKey(trimmedCurrent);
-  const trailKey = folderPathKey(trimmedTrail);
-  if (!currentKey || !trailKey) return trimmedCurrent;
-  if (currentKey === trailKey) return trimmedCurrent;
-  // Keep the deepest path when navigating up within the same branch.
-  if (isPathKeyPrefix(currentKey, trailKey)) return trimmedTrail;
-  // Update the trail when navigating deeper under the same branch.
-  if (isPathKeyPrefix(trailKey, currentKey)) return trimmedCurrent;
-  // Reset the trail when the branch changes.
-  return trimmedCurrent;
 };
 
 export const useTabPersistence = ({
@@ -91,12 +63,15 @@ export const useTabPersistence = ({
   );
   const restoreRequestedRef = useRef(false);
   const appliedRevisionRef = useRef(restoreRevision);
+  const knownTabIdsRef = useRef(tabs.map(tab => tab.id));
   // Hold the target until its listing commits, including any pending filter reset.
   const pendingNavigationRef = useRef<PendingNavigation | null>(null);
 
   useLayoutEffect(() => subscribeToFolderRename((mapPath) => {
+    remapTabReveals(mapPath);
     const pending = pendingNavigationRef.current;
-    if (pending?.revealPath) pending.revealPath = mapPath(pending.revealPath);
+    if (pending?.revealPath) pending.revealPath = typeof pending.revealPath === "string"
+      ? mapPath(pending.revealPath) : pending.revealPath.map(mapPath);
     const path = pending?.path ?? loadingPath ?? activeTab?.path;
     if (!path) return;
     const nextPath = mapPath(path);
@@ -111,12 +86,13 @@ export const useTabPersistence = ({
 
   useLayoutEffect(() => {
     if (appliedRevisionRef.current !== restoreRevision) {
+      for (const id of knownTabIdsRef.current) clearTabReveal(id);
       appliedRevisionRef.current = restoreRevision;
       restorePathRef.current = null;
       emptyTabIdsRef.current.clear();
       // Invalidate the outgoing request before it can write into the new tabs.
       clearDir({ silent: true });
-      const path = activeTab?.path.trim();
+      const path = activeTab?.path;
       pendingNavigationRef.current = path ? { path, tabId: activeTabId } : null;
       if (path && activeTab) {
         void loadDir(path, { sort: activeTab.sort, search: activeTab.search });
@@ -147,12 +123,13 @@ export const useTabPersistence = ({
         return;
       }
       pendingNavigationRef.current = null;
+      if (pending.revealPath && pending.tabId === activeTabId) clearTabReveal(activeTabId);
     }
     setTabs((prev) => {
       const index = prev.findIndex((tab) => tab.id === activeTabId);
       if (index === -1) return prev;
       const tab = prev[index];
-      if (tab.terminal) return prev;
+      if (tab.kind !== "folder") return prev;
       // A search entered during the load belongs to the newly opened folder.
       const reset = pending?.resetFilter;
       const nextSearch =
@@ -179,6 +156,8 @@ export const useTabPersistence = ({
     });
     pending?.notifyLink?.();
   }, [activeTab, activeTabId, clearDir, currentPath, loadDir, loadingPath, restoreRevision, setTabs, shouldSyncEmptyTab]);
+
+  useLayoutEffect(() => { knownTabIdsRef.current = tabs.map(tab => tab.id); }, [tabs]);
 
   useEffect(() => {
     // Restore the last active tab path once on startup.

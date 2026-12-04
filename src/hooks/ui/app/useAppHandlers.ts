@@ -17,7 +17,7 @@ type UseAppHandlersOptions = {
   jumpTo: (path: string) => void;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
-  reopenClosedTab: () => boolean;
+  reopenClosedTab: (which?: number) => boolean;
   newTab: () => void;
   openInNewTab: (path: string, options?: OpenNewTabOptions) => void;
   setSort: (next: SortState) => void;
@@ -95,9 +95,9 @@ export const useAppHandlers = ({
     newTab();
   }, [newTab, stashActiveScroll]);
 
-  const handleReopenClosedTab = useCallback(() => {
+  const handleReopenClosedTab = useCallback((which?: number) => {
     stashActiveScroll();
-    return reopenClosedTab();
+    return reopenClosedTab(which);
   }, [reopenClosedTab, stashActiveScroll]);
 
   const handleOpenInNewTab = useCallback(

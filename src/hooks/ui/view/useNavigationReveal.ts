@@ -1,11 +1,12 @@
 // Select and position the entry a navigation is meant to reveal.
 import { useLayoutEffect, useRef } from "react";
 import type { ScrollAlignment } from "@/hooks/perf/scroll";
+import type { NavigationReveal } from "@/types/tabs";
 import { folderPathKey } from "@/lib/paths";
 import type { FileViewModel } from "./useFileViewModel";
 
 type NavigationRevealOptions = {
-  path: string | null;
+  path: NavigationReveal | null;
   viewKey: string;
   loading: boolean;
   viewModel: FileViewModel;
@@ -16,7 +17,7 @@ type NavigationRevealOptions = {
 export const useNavigationReveal = ({
   path, viewKey, loading, viewModel, setSelection, scrollToIndex,
 }: NavigationRevealOptions) => {
-  const revealed = useRef<{ path: string; viewKey: string } | null>(null);
+  const revealed = useRef<{ path: NavigationReveal; viewKey: string } | null>(null);
   useLayoutEffect(() => {
     if (!path) {
       revealed.current = null;
@@ -24,18 +25,27 @@ export const useNavigationReveal = ({
     }
     if (loading || (revealed.current?.path === path && revealed.current.viewKey === viewKey)) return;
 
-    const key = folderPathKey(path);
-    const exactEntry = viewModel.entryByPath.get(path);
-    const matchingItem = exactEntry ? undefined : viewModel.items.find(
-      (item) => item.type === "entry" && folderPathKey(item.entry.path) === key,
-    );
-    const entry = exactEntry ?? (matchingItem?.type === "entry" ? matchingItem.entry : undefined);
-    if (!entry) return;
-    const index = viewModel.indexMap.get(entry.path);
-    if (index == null) return;
-
+    const paths = typeof path === "string" ? [path] : path;
+    let normalizedEntries: Map<string, string> | undefined;
+    const matches = [...new Set(paths.flatMap((item) => {
+      let entry = viewModel.entryByPath.get(item);
+      if (!entry) {
+        if (!normalizedEntries) {
+          normalizedEntries = new Map();
+          for (const candidate of viewModel.entryByPath.values()) {
+            const key = folderPathKey(candidate.path);
+            if (!normalizedEntries.has(key)) normalizedEntries.set(key, candidate.path);
+          }
+        }
+        const match = normalizedEntries.get(folderPathKey(item));
+        if (match) entry = viewModel.entryByPath.get(match);
+      }
+      return entry && (typeof path === "string" || !entry.isDir) && viewModel.indexMap.has(entry.path) ? [entry.path] : [];
+    }))];
+    if (!matches.length && typeof path === "string") return;
     revealed.current = { path, viewKey };
-    setSelection([entry.path], entry.path);
-    scrollToIndex(index, "center");
+    if (!matches.length) return;
+    setSelection(matches, matches[0]);
+    scrollToIndex(viewModel.indexMap.get(matches[0])!, "center");
   }, [loading, path, scrollToIndex, setSelection, viewKey, viewModel]);
 };

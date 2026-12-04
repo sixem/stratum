@@ -1,5 +1,6 @@
 // Centralizes context menu items and pointer handlers for layout + entries.
 import { useCallback, useEffect, useMemo } from "react";
+import type { PlaceReference } from "@/lib/placeLocation";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { flushSync } from "react-dom";
 import { openPathProperties, type ShellMenuTarget } from "@/api";
@@ -9,6 +10,8 @@ import { applyContextMenuVisibility } from "@/lib/contextMenuVisibility";
 import { setTabAnchored } from "@/lib/tabAnchors";
 import { useClipboardStore, usePromptStore, useSettingsStore } from "@/modules";
 import { showBottomPane } from "@/modules/bottomPaneStore";
+import { hasConnectedHost } from "@/modules/remoteQuickMoveFolders";
+import { useRemoteHosts } from "@/modules/remoteHosts";
 import { openQuickMove } from "@/modules/quickMoveSession";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { getDefaultTabGridSize, readTabGridSize } from "@/modules/tabGridSize";
@@ -17,6 +20,7 @@ import type {
   ContextMenuItem,
   EntryContextTarget,
   FileEntry,
+  FolderMapCommands,
   Place,
   PlaceContextTarget,
   ShellAvailability,
@@ -27,9 +31,10 @@ import { useEntryMenuItems } from "../menus/useEntryMenuItems";
 import { appendWindowsMenuItem } from "../menus/appendWindowsMenuItem";
 import { useLayoutMenuItems } from "../menus/useLayoutMenuItems";
 import { useListColumnMenu } from "../menus/useListColumnMenu";
-import { usePaneTransferTarget } from "../menus/usePaneTransferTarget";
+import { useLocalPaneDirectory } from "../menus/usePaneTransferTarget";
+import { usePaneTransferCommand } from "../menus/usePaneTransferCommand";
+import type { TransferAction } from "@/lib/transferCommand";
 import { buildFolderSelectionItems, invertFolderSelection, selectFolderExtension } from "../menus/entryMenu/buildFolderSelectionItems";
-import { canTransferToPane, type PaneTransfer } from "../menus/entryMenu/buildPaneTransferItems";
 import { withContextMenuShortcuts } from "../menus/contextMenuShortcuts";
 import { resolveContextTargets } from "../menus/entryMenu/shared";
 import type { CreateFolderWithSelection } from "../menus/entryMenu/showFolderWithSelectionPrompt";
@@ -37,6 +42,8 @@ import { getKeyboardMenuRequest } from "../menus/keyboardContextMenu";
 import { beginSplitPicker, hasSplitTarget } from "@/modules/terminalSplit";
 import type { useTabSession } from "@/hooks/domain/session/useTabSession";
 import { useWindowsContextMenu } from "../menus/useWindowsContextMenu";
+import { showEntryRenamePrompt } from "../menus/showEntryRenamePrompt";
+import { getPathName } from "@/lib/paths";
 import { buildPlaceTargetMenuItems, isSidebarPlaceTarget } from "../menus/placeTargetMenuItems";
 import { resolveGalleryStartPath } from "../view/previewGallerySource";
 import type { useAppMenuState } from "./useAppMenuState";
@@ -93,10 +100,10 @@ type UseAppContextMenusOptions = {
   onOpenConvertModal: (request: ConversionModalRequest) => void;
   onQuickConvertImages: (request: ConversionModalRequest, targetFormat: string) => void;
   places: Place[];
-  onAddPlace: (path: string, name?: string, options?: { pinned?: boolean }) => void;
-  onPinPlace: (path: string) => void;
-  onUnpinPlace: (path: string) => void;
-  onRemovePlace: (path: string) => void;
+  onAddPlace: (path: PlaceReference, name?: string, options?: { pinned?: boolean }) => void;
+  onPinPlace: (path: PlaceReference) => void;
+  onUnpinPlace: (path: PlaceReference) => void;
+  onRemovePlace: (path: PlaceReference) => void;
   onRemoveRecentJump?: (path: string) => void;
 };
 
@@ -172,31 +179,31 @@ export const useAppContextMenus = ({
   onRemoveRecentJump,
 }: UseAppContextMenusOptions) => {
   const defaultTabGridSize = useSettingsStore(getDefaultTabGridSize);
-  const quickMoveEnabled = useSettingsStore((state) => state.indexedSearchEnabled);
+  const localIndexEnabled = useSettingsStore(state => state.indexedSearchEnabled);
+  const connectedHost = useRemoteHosts(hasConnectedHost);
+  const quickMoveEnabled = localIndexEnabled || connectedHost;
   const menuUseWindowsForItems = useSettingsStore((state) => state.menuUseWindowsForItems);
   const includeAudio = useSettingsStore((state) => state.galleryAudio);
   const menuPaneTransfers = useSettingsStore((state) => state.menuPaneTransfers);
   const menuSelectionActions = useSettingsStore((state) => state.menuSelectionActions);
   const menuOpenBackgroundTab = useSettingsStore((state) => state.menuOpenBackgroundTab);
+  const showHiddenItems = useSettingsStore((state) => state.showHiddenItems);
+  const hiddenItems = useMemo(() => ({
+    shown: showHiddenItems,
+    onToggle: () => useSettingsStore.getState().updateSettings({ showHiddenItems: !showHiddenItems }),
+  }), [showHiddenItems]);
   const hiddenMenuActions = useSettingsStore((state) => state.hiddenContextMenuActions);
   const keybinds = useSettingsStore((state) => state.keybinds);
-  const canPaste = useClipboardStore((state) => Boolean(state.clipboard?.paths.length));
-  // A shortcut remains usable when its menu entry is hidden.
-  const transfersEnabled = menuPaneTransfers || Boolean(keybinds.copyToOtherPane || keybinds.moveToOtherPane);
-  const transferTarget = usePaneTransferTarget(pane, transfersEnabled ? currentPath : "", onRefreshTransferDestination);
-  const transfer = useCallback<PaneFileCommands["transfer"]>((mode, paths) => {
-    if (!transferTarget) return false;
-    const visiblePaths = paths.filter((path) => entryByPath.has(path));
-    if (!canTransferToPane(visiblePaths, transferTarget.path)) return false;
-    void transferTarget.run((destination) => mode === "copy"
-      ? onCopyEntries(visiblePaths, destination)
-      : onMoveEntries(visiblePaths, destination));
-    return true;
-  }, [entryByPath, onCopyEntries, onMoveEntries, transferTarget]);
-  const paneTransfer = useMemo<PaneTransfer | undefined>(() => transferTarget && ({
-    destination: transferTarget.path,
-    run: transfer,
-  }), [transfer, transferTarget]);
+  const canPaste = useClipboardStore((state) => Boolean(state.clipboard?.paths.length || state.remote?.entries.length));
+  useLocalPaneDirectory(pane, currentPath, onRefreshTransferDestination);
+  const localSelection = useCallback((paths: string[]) => ({
+    kind: "local" as const, paths: paths.filter(path => entryByPath.has(path)),
+  }), [entryByPath]);
+  const localTransfer = useCallback((action: TransferAction, paths: string[], destination: string) =>
+    action === "copy" ? onCopyEntries(paths, destination) : onMoveEntries(paths, destination), [onCopyEntries, onMoveEntries]);
+  const paneTransfer = usePaneTransferCommand(pane, currentPath, localSelection, localTransfer);
+  const transfer = useCallback<PaneFileCommands["transfer"]>((mode, paths) =>
+    paneTransfer(paths)?.run(mode) ?? false, [paneTransfer]);
   const paneFileCommands = useMemo<PaneFileCommands>(() => ({
     transfer,
     selectSameExtension: (path) => Boolean(currentPath) && selectFolderExtension(entryByPath, onSelectionChange, path),
@@ -224,7 +231,7 @@ export const useAppContextMenus = ({
       case "entry":
         return { paths: resolveContextTargets(contextMenu.entry, selected, viewParentPath) };
       case "place-target":
-        return contextMenu.target.path ? { paths: [contextMenu.target.path] } : null;
+        return !contextMenu.target.hostId && contextMenu.target.path ? { paths: [contextMenu.target.path] } : null;
       case "sort":
         return currentPath ? { backgroundPath: currentPath } : null;
       case "actions":
@@ -279,7 +286,7 @@ export const useAppContextMenus = ({
       if (event.button !== 2) return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.shiftKey && target.path && openWindowsMenu({ paths: [target.path] }, eventPoint(event), true)) return;
+      if (event.shiftKey && !target.hostId && target.path && openWindowsMenu({ paths: [target.path] }, eventPoint(event), true)) return;
       openPlaceTargetMenu(event, target);
     },
     [openPlaceTargetMenu, openWindowsMenu],
@@ -302,6 +309,8 @@ export const useAppContextMenus = ({
       const target = event.target as Element | null;
       if (target?.closest(".sidebar")) return;
       if (isEditableElement(target)) return;
+      // Like Explorer, right-clicking empty space in a list or grid targets the folder, not the selection.
+      if (selected.size > 0 && target?.closest("[data-tab-content='list'], [data-tab-content='thumbs']")) onClearSelection();
       if (event.shiftKey && currentPath &&
           openWindowsMenu({ backgroundPath: currentPath }, eventPoint(event), true)) {
         event.preventDefault();
@@ -310,7 +319,7 @@ export const useAppContextMenus = ({
       }
       openSortMenu(event);
     },
-    [currentPath, openSortMenu, openWindowsMenu],
+    [currentPath, onClearSelection, openSortMenu, openWindowsMenu, selected],
   );
 
   const handleEntryContextMenuDown = useCallback(
@@ -340,6 +349,19 @@ export const useAppContextMenus = ({
     [galleryAction, menuUseWindowsForItems, onSelectionChange, openEntryMenu, openWindowsMenu, selected, viewParentPath],
   );
 
+  const folderMapCommands = useMemo<FolderMapCommands>(() => ({
+    openMenu: handlePlaceTargetContextMenu,
+    closeMenuOnPress: handlePlaceTargetContextMenuDown,
+    openMenuAt: (target, point, native) => {
+      if (native && !target.hostId && openWindowsMenu({ paths: [target.path] }, point)) return;
+      openContextMenuAt({ kind: "place-target", target, ...point, focusFirstItem: true });
+    },
+    renameFolder: (path, onRenamed) => showEntryRenamePrompt({ path, name: getPathName(path) }, async (from, name) => {
+      await onRenameFolder(from, name);
+      onRenamed?.();
+    }, "Rename folder"),
+  }), [handlePlaceTargetContextMenu, handlePlaceTargetContextMenuDown, onRenameFolder, openContextMenuAt, openWindowsMenu]);
+
   // Context menu content is derived from the current target + sort state.
   const layoutMenuItems = useLayoutMenuItems({
     currentPath,
@@ -353,6 +375,7 @@ export const useAppContextMenus = ({
     menuOpenPwsh,
     menuOpenWsl,
     onOpenShell,
+    hiddenItems,
   });
   const otherPane = useMemo(() => onOpenDirInMainPane
     ? { label: "Open in main pane", open: onOpenDirInMainPane }
@@ -425,6 +448,7 @@ export const useAppContextMenus = ({
   }
   const placeTargetMenuItems = buildPlaceTargetMenuItems({
     target: placeTarget,
+    pane,
     places,
     tabActions,
     onOpenPath: terminalSidebarMenu ? undefined : onOpenDir,
@@ -444,7 +468,7 @@ export const useAppContextMenus = ({
       void openPathProperties(path).catch((error) => {
         usePromptStore.getState().showPrompt({
           title: "Couldn't open properties",
-          content: toMessage(error, "Unable to open the properties dialog."),
+          content: toMessage(error, "Couldn't open the properties dialog."),
           confirmLabel: "OK",
           cancelLabel: null,
         });
@@ -492,5 +516,6 @@ export const useAppContextMenus = ({
     handleLayoutContextMenuDown,
     handleEntryContextMenu,
     handleEntryContextMenuDown,
+    folderMapCommands,
   };
 };

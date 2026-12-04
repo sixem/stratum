@@ -301,6 +301,14 @@
     top: 100%;
     bottom: auto;
   }
+
+  // Beside a sidebar folder, the bridge spans the gap on the left.
+  &[data-placement="right"]::before {
+    inset-block: 0;
+    inset-inline: auto 100%;
+    width: var(--drop-submenu-gap);
+    height: auto;
+  }
 }
 
 .drop-submenu {
