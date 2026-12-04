@@ -43,7 +43,7 @@ pub(super) fn scan_drive_into_catalog(
     let started_at = now_epoch_ms();
 
     ensure_scan_not_cancelled(should_cancel)?;
-    eprintln!("[indexed-search] scan: filesystem baseline start drive={drive_path}");
+    crate::app_log!("[indexed-search] scan: filesystem baseline start drive={drive_path}");
     #[cfg(windows)]
     if let Some(summary) =
         super::resumable_scan::scan(catalog, capture, started_at, should_cancel, validate_mount)?
@@ -93,7 +93,7 @@ fn refresh_published_drive(
             batch.clear();
         }
         if entries_indexed >= next_progress_log {
-            eprintln!(
+            crate::app_log!(
                 "[indexed-search] scan: recursive progress drive={drive_path} indexed={entries_indexed} dirs={directories_seen}"
             );
             next_progress_log = next_progress_log.saturating_add(SCAN_PROGRESS_LOG_INTERVAL);
@@ -117,9 +117,11 @@ fn refresh_published_drive(
             validate_mount()
         },
     )?;
-    eprintln!(
+    crate::app_log!(
         "[indexed-search] scan: filesystem baseline complete drive={} entries={} dirs={}",
-        drive_path, entries_indexed, directories_seen
+        drive_path,
+        entries_indexed,
+        directories_seen
     );
 
     Ok(DriveScanSummary {

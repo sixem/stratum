@@ -171,7 +171,7 @@ impl IndexedSearchHandle {
         // Do not hold the queue lock while the cancelled worker unwinds.
         if let Some(thread) = thread {
             if thread.join().is_err() {
-                eprintln!("[indexed-search] indexing worker panicked");
+                crate::app_log!("[indexed-search] indexing worker panicked");
             }
         }
     }

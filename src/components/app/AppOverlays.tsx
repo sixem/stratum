@@ -1,5 +1,5 @@
 // Groups overlay layers to keep App render structure small and explicit.
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { AboutModal } from "@/components/overlay/AboutModal";
 import { BatchRenameDialog } from "@/components/overlay/BatchRenameDialog";
 import { ContextMenu } from "@/components/overlay/ContextMenu";
@@ -14,6 +14,7 @@ import { usePromptStore } from "@/modules/promptStore";
 import { useUpdateStore } from "@/modules/updateStore";
 import { UpdateDialog } from "@/components/overlay/UpdateDialog";
 import type { ComponentProps } from "react";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { QuickMoveOverlay } from "./QuickMoveOverlay";
 
 const LazyConversionModal = lazy(async () => {
@@ -108,6 +109,23 @@ function usePrewarmedGallery(open: boolean, close: () => void) {
   return gallery?.QuickPreviewOverlay;
 }
 
+type OverlayBoundaryProps = { name: string; open: boolean; onClose: () => void; children: ReactNode };
+
+// A crash inside an overlay closes it and says so, instead of taking down the whole window.
+const OverlayBoundary = ({ name, open, onClose, children }: OverlayBoundaryProps) => (
+  <ErrorBoundary name={name} resetKey={open} fallback={() => null} onError={(error) => {
+    onClose();
+    usePromptStore.getState().showPrompt({
+      title: `Couldn't show the ${name}`,
+      content: `${error.message || "Something went wrong."} The details are saved in the log.`,
+      confirmLabel: "OK",
+      cancelLabel: null,
+    });
+  }}>
+    {children}
+  </ErrorBoundary>
+);
+
 type AppOverlaysProps = {
   about: ComponentProps<typeof AboutModal>;
   contextMenu: ComponentProps<typeof ContextMenu>;
@@ -137,30 +155,41 @@ export const AppOverlays = ({
       <AboutModal {...about} />
       <ContextMenu {...contextMenu} />
       {conversionMounted ? (
-        <Suspense fallback={null}>
-          <LazyConversionModal {...conversion} />
-        </Suspense>
+        <OverlayBoundary name="conversion dialog" open={conversion.open} onClose={conversion.onClose}>
+          <Suspense fallback={null}>
+            <LazyConversionModal {...conversion} />
+          </Suspense>
+        </OverlayBoundary>
       ) : null}
       {batchRename ? (
-        <BatchRenameDialog
-          items={batchRename.items}
-          onApply={batchRename.onApply}
-          remote={batchRename.remote}
-          onValidate={batchRename.onValidate}
-          onClose={() => useBatchRenameStore.getState().close(batchRename)}
-        />
+        <OverlayBoundary name="batch rename dialog" open
+          onClose={() => useBatchRenameStore.getState().close(batchRename)}>
+          <BatchRenameDialog
+            items={batchRename.items}
+            onApply={batchRename.onApply}
+            remote={batchRename.remote}
+            onValidate={batchRename.onValidate}
+            onClose={() => useBatchRenameStore.getState().close(batchRename)}
+          />
+        </OverlayBoundary>
       ) : null}
       <PromptModal />
       {settingsMounted ? (
-        <Suspense fallback={null}>
-          <LazySettingsOverlay {...settings} />
-        </Suspense>
+        <OverlayBoundary name="settings" open={settings.open} onClose={settings.onClose}>
+          <Suspense fallback={null}>
+            <LazySettingsOverlay {...settings} />
+          </Suspense>
+        </OverlayBoundary>
       ) : null}
       <IndexedSearchModal {...indexedSearch} previewOpen={quickPreview.open} />
       {updateOpen && <UpdateDialog />}
       <QuickMoveOverlay />
       <TooltipDisplay />
-      {Gallery && quickPreview.open ? <Gallery {...quickPreview} /> : null}
+      {Gallery && quickPreview.open ? (
+        <OverlayBoundary name="gallery" open={quickPreview.open} onClose={quickPreview.onClose}>
+          <Gallery {...quickPreview} />
+        </OverlayBoundary>
+      ) : null}
     </>
   );
 };

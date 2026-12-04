@@ -434,7 +434,7 @@ pub(crate) async fn remote_transfer_batch(
     }
     if !changed.is_empty() {
         if let Err(error) = indexed_search.queue_reconcile_paths(changed) {
-            eprintln!(
+            crate::app_log!(
                 "Could not queue indexed search reconciliation after remote transfer: {error}"
             );
         }

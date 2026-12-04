@@ -46,7 +46,7 @@ pub(crate) fn run_if_requested() -> bool {
         return false;
     }
     if let Err(error) = worker::run() {
-        eprintln!("Windows context menu host: {error}");
+        crate::app_log!("Windows context menu host: {error}");
     }
     true
 }

@@ -84,7 +84,7 @@ impl IndexedSearchHandle {
         let drives = match discover_drives() {
             Ok(drives) => drives,
             Err(error) => {
-                eprintln!("[indexed-search] Volume discovery failed: {error}");
+                crate::app_log!("[indexed-search] Volume discovery failed: {error}");
                 return;
             }
         };

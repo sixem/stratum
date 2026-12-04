@@ -48,7 +48,7 @@ pub(super) fn scan(
     };
     let resumed_at = build.entries;
     if resumed_at > 0 {
-        eprintln!(
+        crate::app_log!(
             "[indexed-search] scan: resuming {} with {resumed_at} durable entries",
             capture.drive_path
         );
@@ -85,7 +85,7 @@ pub(super) fn scan(
         ensure_scan_not_cancelled(should_cancel)?;
         validate_mount()
     })?;
-    eprintln!(
+    crate::app_log!(
         "[indexed-search] scan: recursive baseline complete drive={} entries={} resumed_at={resumed_at}",
         capture.drive_path, build.entries
     );

@@ -13,7 +13,7 @@ fn queue_indexed_search_reconcile(
     context: &'static str,
 ) {
     if let Err(error) = indexed_search.queue_reconcile_paths(paths) {
-        eprintln!("Indexed-search queue failed after {context}: {error}");
+        crate::app_log!("Indexed-search queue failed after {context}: {error}");
     }
 }
 
@@ -662,7 +662,7 @@ async fn update_dir_watch(
         if let Some(path) = target.filter(|_| installed) {
             if let Some(index) = app.try_state::<indexed_search::IndexedSearchHandle>() {
                 if let Err(error) = index.queue_visited_folder(path) {
-                    eprintln!("[indexed-search] Could not queue a visited folder: {error}");
+                    crate::app_log!("[indexed-search] Could not queue a visited folder: {error}");
                 }
             }
         }

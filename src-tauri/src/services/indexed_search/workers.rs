@@ -247,7 +247,7 @@ impl IndexedSearchHandle {
             // The pseudo-handle refers to this thread and does not need closing.
             SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)
         } {
-            eprintln!("[indexed-search] could not enter background processing mode: {error}");
+            crate::app_log!("[indexed-search] could not enter background processing mode: {error}");
         }
         if !self.initialize_catalog() {
             let mut queue = self
@@ -415,7 +415,7 @@ impl IndexedSearchHandle {
             Ok(Some(count)) => count,
             Ok(None) => return,
             Err(error) => {
-                eprintln!("[indexed-search] {error}");
+                crate::app_log!("[indexed-search] {error}");
                 return;
             }
         };
@@ -482,7 +482,7 @@ impl IndexedSearchHandle {
                     .expect("indexed search work queue");
                 if !self.should_cancel_work(generation) {
                     let message = format!("Indexed-search migration failed: {error}");
-                    eprintln!("{message}");
+                    crate::app_log!("{message}");
                     self.set_service_state(IndexedSearchServiceState::Error, Some(message));
                 }
             }
@@ -516,7 +516,7 @@ impl IndexedSearchHandle {
                 (step.changed, step.reschedule)
             }
             Err(error) => {
-                eprintln!("[indexed-search] {error}");
+                crate::app_log!("[indexed-search] {error}");
                 (false, false)
             }
         }
@@ -738,7 +738,9 @@ impl IndexedSearchHandle {
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        eprintln!("[indexed-search] Folder notification update failed: {error}")
+                        crate::app_log!(
+                            "[indexed-search] Folder notification update failed: {error}"
+                        )
                     }
                 }
                 if self.should_cancel_work(generation) {
@@ -816,7 +818,9 @@ impl IndexedSearchHandle {
                     self.bump_catalog_revision();
                 }
                 Ok(None) => {}
-                Err(error) => eprintln!("[indexed-search] Visited folder update failed: {error}"),
+                Err(error) => {
+                    crate::app_log!("[indexed-search] Visited folder update failed: {error}")
+                }
             }
             if self.should_cancel_work(generation) && !self.is_shutting_down() {
                 let mut queue = self

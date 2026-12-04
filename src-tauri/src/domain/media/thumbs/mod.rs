@@ -76,7 +76,7 @@ const TRIM_UNKNOWN_SCAN_GROWTH_BYTES: u64 = 32 * 1024 * 1024;
 pub fn init(app_handle: AppHandle) -> ThumbnailHandle {
     let cache_dir = cache::resolve_cache_dir(&app_handle);
     if let Err(err) = fs::create_dir_all(&cache_dir) {
-        eprintln!("thumb cache init failed: {err}");
+        crate::app_log!("thumb cache init failed: {err}");
     }
 
     let state = Arc::new(ThumbnailState {
@@ -163,7 +163,7 @@ fn worker_loop(state: ThumbnailHandle) {
     let _com_guard = match StaComGuard::new() {
         Ok(guard) => Some(guard),
         Err(error) => {
-            eprintln!("thumb worker COM init failed: {error}");
+            crate::app_log!("thumb worker COM init failed: {error}");
             None
         }
     };

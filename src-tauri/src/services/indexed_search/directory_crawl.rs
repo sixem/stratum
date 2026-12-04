@@ -231,7 +231,7 @@ fn list_queued_directories(
     if let Err(error) =
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }
     {
-        eprintln!("[indexed-search] could not enter background processing mode: {error}");
+        crate::app_log!("[indexed-search] could not enter background processing mode: {error}");
     }
     let mut buffer = vec![0u64; LIST_BUFFER_BYTES / size_of::<u64>()];
     while let Some(item) = queue.pop() {

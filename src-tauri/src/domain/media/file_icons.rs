@@ -46,7 +46,7 @@ pub fn get_file_icons(
 ) -> Result<Vec<FileIconHit>, String> {
     let cache_dir = resolve_cache_dir(app_handle);
     if let Err(err) = fs::create_dir_all(&cache_dir) {
-        eprintln!("icon cache init failed: {err}");
+        crate::app_log!("icon cache init failed: {err}");
     }
 
     let mut hits = Vec::new();
@@ -75,12 +75,12 @@ pub fn get_file_icons(
                 Ok(image) => {
                     if let Some(parent) = icon_path.parent() {
                         if let Err(err) = fs::create_dir_all(parent) {
-                            eprintln!("icon cache dir failed: {err}");
+                            crate::app_log!("icon cache dir failed: {err}");
                             continue;
                         }
                     }
                     if let Err(err) = write_icon_file(&icon_path, image) {
-                        eprintln!("icon cache write failed: {err}");
+                        crate::app_log!("icon cache write failed: {err}");
                         continue;
                     }
                     hits.push(FileIconHit {
@@ -89,7 +89,7 @@ pub fn get_file_icons(
                     });
                 }
                 Err(err) => {
-                    eprintln!("icon render failed: {err}");
+                    crate::app_log!("icon render failed: {err}");
                 }
             }
         }

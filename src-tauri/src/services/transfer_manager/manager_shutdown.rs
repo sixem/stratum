@@ -131,7 +131,7 @@ impl TransferManagerHandle {
         tauri::async_runtime::spawn_blocking(move || match manager.wait_for_shutdown(ticket) {
             Ok(true) => app.exit(code.unwrap_or(0)),
             Ok(false) => {}
-            Err(error) => eprintln!("Could not finish jobs before exiting: {error}"),
+            Err(error) => crate::app_log!("Could not finish jobs before exiting: {error}"),
         });
         true
     }

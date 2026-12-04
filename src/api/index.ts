@@ -55,6 +55,7 @@ export {
   openPathWithHandler,
 } from "./opener";
 export { getImageInfo } from "./images";
+export { getLogFolder, logFrontendError } from "./diagnostics";
 export { convertMediaEntries } from "./conversion";
 export { getFileIcons, toFileIconUrl } from "./fileIcons";
 export {

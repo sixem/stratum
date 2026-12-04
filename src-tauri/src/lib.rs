@@ -76,6 +76,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            app::log::init(app.path().app_log_dir()?);
             // Keep a failed or stalled WebView startup from leaving an invisible process.
             if let Some(window) = app.get_webview_window("main") {
                 tauri::async_runtime::spawn(async move {
@@ -87,13 +88,13 @@ pub fn run() {
             }
             #[cfg(target_os = "windows")]
             if let Err(error) = platform::windows::profile_instance::register_window(app.handle()) {
-                eprintln!("Failed to register the profile window: {error}");
+                crate::app_log!("Failed to register the profile window: {error}");
             }
             #[cfg(target_os = "windows")]
             if let Err(error) =
                 platform::windows::console::install_console_exit_handler(&app.handle().clone())
             {
-                eprintln!("Failed to install console exit handler: {error}");
+                crate::app_log!("Failed to install console exit handler: {error}");
             }
 
             #[cfg(target_os = "windows")]
@@ -118,7 +119,7 @@ pub fn run() {
             app.manage(journal.clone());
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(error) = journal.recover() {
-                    eprintln!("Could not recover local overwrites: {error}");
+                    crate::app_log!("Could not recover local overwrites: {error}");
                 }
             });
             app.manage(events);
@@ -137,6 +138,8 @@ pub fn run() {
             services::webhooks::webhook_dismiss,
             services::webhooks::webhook_retry_all,
             services::webhooks::webhook_dismiss_all,
+            app::commands::log_folder,
+            app::commands::log_frontend_error,
             app::commands::updates::check_app_update,
             app::commands::updates::apply_app_update,
             app::commands::open_stratum_backup,

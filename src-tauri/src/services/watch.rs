@@ -234,11 +234,13 @@ pub fn open_dir_watch(
                 if !payload.watch_failed {
                     if let Some(index) = indexed_search.as_ref() {
                         if let Err(error) = index.queue_visited_folder(&target_path) {
-                            eprintln!("[indexed-search] Could not queue a watcher rescan: {error}");
+                            crate::app_log!(
+                                "[indexed-search] Could not queue a watcher rescan: {error}"
+                            );
                         }
                     }
                 } else if let Err(error) = &result {
-                    eprintln!("[watch] Directory watch stopped: {error}");
+                    crate::app_log!("[watch] Directory watch stopped: {error}");
                 }
                 // The rescan covers every change still waiting in the batch.
                 let app_handle = app_handle.clone();
@@ -347,7 +349,7 @@ fn queue_indexed_rename(
         return;
     }
     if let Err(error) = index.queue_watched_paths(&paths, false) {
-        eprintln!("[indexed-search] Could not queue a folder notification: {error}");
+        crate::app_log!("[indexed-search] Could not queue a folder notification: {error}");
     }
 }
 
@@ -367,7 +369,7 @@ fn deliver_watch_batch(
             }
             let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
             if let Err(error) = index.queue_watched_paths(&paths, size_only) {
-                eprintln!("[indexed-search] Could not queue a folder notification: {error}");
+                crate::app_log!("[indexed-search] Could not queue a folder notification: {error}");
             }
         }
     }
