@@ -62,10 +62,13 @@ fn thumbnail_rgba(pixmap: Pixmap, backed: bool) -> Vec<u8> {
                 *channel = (u16::from(*channel) + (background * (255 - alpha) + 127) / 255) as u8;
             }
             pixel[3] = 255;
-        } else if alpha != 0 {
+        } else {
             // tiny-skia premultiplies RGB. The thumbnail encoder takes straight RGBA.
+            // Fully transparent pixels (alpha 0) are left as they are.
             for channel in &mut pixel[..3] {
-                *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha) as u8;
+                if let Some(straight) = (u16::from(*channel) * 255 + alpha / 2).checked_div(alpha) {
+                    *channel = straight as u8;
+                }
             }
         }
     }

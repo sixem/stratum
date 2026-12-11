@@ -1,4 +1,5 @@
 // Resolve individual cache files on demand and trim old thumbnails in the background.
+use crate::sync::MutexExt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -69,7 +70,7 @@ fn maybe_trim_cache_at(
 
     let now = SystemTime::now();
     let (_maintenance, pending_for_scan) = {
-        let mut trim_state = trim.lock().expect("thumb trim lock");
+        let mut trim_state = trim.lock_or_recover();
 
         if added_bytes > 0 {
             trim_state.pending_growth_bytes =
@@ -133,7 +134,7 @@ fn maybe_trim_cache_at(
         }
     }
 
-    let mut trim_state = trim.lock().expect("thumb trim lock");
+    let mut trim_state = trim.lock_or_recover();
     trim_state.approx_total_bytes = Some(total);
     trim_state.pending_growth_bytes = trim_state
         .pending_growth_bytes
@@ -145,10 +146,7 @@ pub(super) fn get_cache_dir(app_handle: &AppHandle) -> PathBuf {
 }
 
 pub(super) fn clear_cache(state: &ThumbnailState) -> Result<(), String> {
-    let _maintenance = state
-        .cache_maintenance
-        .lock()
-        .expect("thumb maintenance lock");
+    let _maintenance = state.cache_maintenance.lock_or_recover();
     state
         .cache_generation
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -172,7 +170,7 @@ pub(super) fn get_cache_size(app_handle: &AppHandle) -> Result<u64, String> {
 }
 
 fn reset_trim_state(trim_state: &std::sync::Mutex<CacheTrimState>) {
-    let mut trim_state = trim_state.lock().expect("thumb trim lock");
+    let mut trim_state = trim_state.lock_or_recover();
     trim_state.last_trim = None;
     trim_state.approx_total_bytes = Some(0);
     trim_state.pending_growth_bytes = 0;

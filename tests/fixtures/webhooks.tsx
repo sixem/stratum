@@ -9,7 +9,7 @@ import { SettingsOverlay } from "@/components/overlay/SettingsOverlay";
 import type { Webhook, WebhookEdit } from "@/components/settings/WebhookEditor";
 import { TransferStatusButton } from "@/components/transfer/TransferStatusButton";
 import { captureStratumBackup } from "@/modules/backup/profile";
-import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
+import { captureWorkspaceLayout } from "@/modules/captureWorkspaceLayout";
 import { saveWorkspace, useWorkspaceStore } from "@/modules/workspaceStore";
 import "@/styles/app.scss";
 

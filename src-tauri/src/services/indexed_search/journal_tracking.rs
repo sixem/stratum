@@ -1,4 +1,5 @@
 // Verify mounted volumes and maintain the standard user's saved index.
+use crate::sync::MutexExt;
 use std::time::Instant;
 
 use crate::domain::indexed_search::{IndexedDriveState, IndexedSearchServiceState};
@@ -89,15 +90,11 @@ impl IndexedSearchHandle {
             }
         };
         let mounts_to_check = {
-            let mut queue = self
-                .inner
-                .work_queue
-                .lock()
-                .expect("indexed search work queue");
+            let mut queue = self.inner.work_queue.lock_or_recover();
             if self.should_cancel_work(generation) {
                 return;
             }
-            let mut state = self.inner.state.lock().expect("indexed search state lock");
+            let mut state = self.inner.state.lock_or_recover();
             let changed = state.update_mounts(drives);
             let mut mounts_to_check = prepare_volume_checks(&state, &mut queue);
             let newly_verified = expose_saved_volumes(&mut state, &mut queue, &mounts_to_check);
@@ -120,7 +117,7 @@ impl IndexedSearchHandle {
 
     pub(super) fn continue_volume_journal(&self, drive: &str, generation: u64) {
         let (mount, previous) = {
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             let Some(mount) = state.volumes.active_mount(drive) else {
                 return;
             };
@@ -143,8 +140,7 @@ impl IndexedSearchHandle {
     ) {
         self.inner
             .work_queue
-            .lock()
-            .expect("indexed search work queue")
+            .lock_or_recover()
             .note_journal_check(&mount.drive_path, Instant::now());
         let Some(previous) = previous else {
             // Jumping to the current cursor would miss changes made between
@@ -199,7 +195,7 @@ impl IndexedSearchHandle {
             }) => {
                 // Update the in-memory cursor even if enable/disable happened
                 // just after the catalog transaction committed.
-                let mut state = self.inner.state.lock().expect("indexed search state lock");
+                let mut state = self.inner.state.lock_or_recover();
                 if let Some(snapshot) = state.volumes.snapshots.get_mut(&mount.key()) {
                     if snapshot.volume_id.as_deref() == Some(&mount.identity) {
                         snapshot.journal_checkpoint = Some(next);
@@ -224,15 +220,11 @@ impl IndexedSearchHandle {
             return;
         }
 
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.should_cancel_work(generation) {
             return;
         }
-        let mut state = self.inner.state.lock().expect("indexed search state lock");
+        let mut state = self.inner.state.lock_or_recover();
         let key = mount.key();
         if state.volumes.mounted.get(&key) != Some(mount)
             || queue.has_queued_rebuild(&mount.drive_path)
@@ -259,15 +251,11 @@ impl IndexedSearchHandle {
         has_checkpoint: bool,
     ) {
         let still_mounted = mount.verify().is_ok();
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.should_cancel_work(generation) {
             return;
         }
-        let mut state = self.inner.state.lock().expect("indexed search state lock");
+        let mut state = self.inner.state.lock_or_recover();
         let key = mount.key();
         if state.volumes.mounted.get(&key) != Some(mount) {
             return;
@@ -321,15 +309,11 @@ impl IndexedSearchHandle {
         generation: u64,
         message: &str,
     ) {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.should_cancel_work(generation) {
             return;
         }
-        let mut state = self.inner.state.lock().expect("indexed search state lock");
+        let mut state = self.inner.state.lock_or_recover();
         let key = mount.key();
         if state.volumes.mounted.get(&key) != Some(mount)
             || queue.has_queued_rebuild(&mount.drive_path)

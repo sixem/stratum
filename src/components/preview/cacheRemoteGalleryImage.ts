@@ -1,5 +1,5 @@
 // Derive a small thumbnail from an image the gallery has already decoded.
-import { invoke } from "@tauri-apps/api/core";
+import { storeRemoteGalleryThumbnail } from "@/api/remotes";
 import { useSettingsStore } from "@/modules/settings.store";
 import { REMOTE_THUMBNAIL_UPDATED } from "@/components/remote/remoteThumbnailCache";
 
@@ -18,9 +18,7 @@ export function cacheRemoteGalleryImage(image: HTMLImageElement, token: string) 
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const data = canvas.toDataURL("image/jpeg", 0.8);
       if (!data.startsWith("data:image/jpeg;base64,")) return;
-      void invoke<boolean>("store_remote_gallery_thumbnail", {
-        token, image: data, cacheMb: useSettingsStore.getState().thumbnailCacheMb,
-      }).then(stored => { if (stored) window.dispatchEvent(new Event(REMOTE_THUMBNAIL_UPDATED)); }).catch(() => {});
+      void storeRemoteGalleryThumbnail(token, data, useSettingsStore.getState().thumbnailCacheMb).then(stored => { if (stored) window.dispatchEvent(new Event(REMOTE_THUMBNAIL_UPDATED)); }).catch(() => {});
     } catch { /* A rejected canvas or closed preview simply keeps the normal icon. */ }
   }, 0);
 }

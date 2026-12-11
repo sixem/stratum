@@ -1,5 +1,6 @@
 // Keep the source selection and pane callback stable throughout destination search.
-import { invoke } from "@tauri-apps/api/core";
+import { quickMoveDestinationExists } from "@/api/indexedSearch";
+import { resolveRemoteTarget } from "@/api/remotes";
 import { create } from "zustand";
 import type { DestinationCheck } from "@/lib/moveDestination";
 import { createTransferCheck } from "@/lib/transferCommand";
@@ -10,7 +11,7 @@ import { dispatchTransfer } from "./remoteTransfer";
 import { currentMoveSession, hasConnectedHost, type RemoteMoveLocation } from "./remoteQuickMoveFolders";
 import { useRemoteHosts } from "./remoteHosts";
 import { toMessage } from "@/lib/fsUtils";
-import type { RemoteEntry } from "@/components/remote/remoteDirectory";
+import type { RemoteEntry } from "@/types/remote";
 import { useWorkspaceStore } from "./workspaceStore";
 
 type MoveEntries = (paths: string[], destination: string) => void;
@@ -60,12 +61,10 @@ export const confirmQuickMove = async (request: QuickMoveRequest, target: MoveDe
     if (request.isDestinationDisabled(target) === true) return "Choose a different folder.";
     if (typeof target === "string") {
       if (!useSettingsStore.getState().indexedSearchEnabled ||
-          !await invoke<boolean>("quick_move_destination_exists", { path: target })) return "Folder unavailable.";
+          !await quickMoveDestinationExists(target)) return "Folder unavailable.";
     } else {
       if (!currentMoveSession(target)) return "The destination host disconnected. Select a connected folder.";
-      const resolved = await invoke<{ kind: string; path: string }>("remote_resolve_target", {
-        profileId: target.profileId, sessionId: target.sessionId, path: target.path,
-      });
+      const resolved = await resolveRemoteTarget({ profileId: target.profileId, sessionId: target.sessionId }, target.path);
       if (!currentMoveSession(target)) return "The destination session changed. Select the folder again.";
       if (resolved.kind !== "directory") return "The remote destination is no longer a folder.";
       destination = { ...target, path: resolved.path };

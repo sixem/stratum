@@ -1,5 +1,5 @@
 // Saved hosts survive restart. Connections, errors, and in-flight operations belong to this app session.
-import { invoke } from "@tauri-apps/api/core";
+import { closeRemoteConnection, openRemoteConnection } from "@/api/remotes";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { toMessage } from "@/lib/fsUtils";
@@ -16,7 +16,6 @@ export type RemoteConnection = {
   sessionId?: number;
   error?: string;
 };
-type Connected = { path: string; sessionId: number };
 type Disconnected = { profileId: string; sessionId: number };
 
 export const useRemoteHosts = create<{
@@ -93,7 +92,7 @@ function connectShared(profile: RemoteProfile): Promise<string> {
     await Promise.all([watchConnections(), watchRemoteDirectoryChanges()]);
     // The user may have cancelled while the event listener was starting.
     if (connection(id)?.epoch !== epoch) throw new Error("Connection closed.");
-    const result = await invoke<Connected>("remote_connect", { profileId: id, host: destination, startPath });
+    const result = await openRemoteConnection(id, destination, startPath);
     if (connection(id)?.epoch !== epoch || exitedWhileConnecting.get(id) === result.sessionId) {
       throw new Error("Connection closed.");
     }
@@ -122,10 +121,10 @@ export function disconnectRemote(id: string): Promise<void> {
   const request = Promise.resolve().then(async () => {
     // Interrupt an active SSH handshake immediately. A second disconnect after
     // the pending request settles also covers cancellation during native startup.
-    await invoke("remote_disconnect", { profileId: id });
+    await closeRemoteConnection(id);
     if (pending) {
       await pending.catch(() => {});
-      await invoke("remote_disconnect", { profileId: id });
+      await closeRemoteConnection(id);
     }
   }).finally(() => disconnecting.delete(id));
   disconnecting.set(id, request);
@@ -141,14 +140,14 @@ function persist(profiles: RemoteProfile[]) {
 // Aborting closes the probe connection, which interrupts a slow SSH handshake.
 export async function verifyRemote(profile: RemoteProfile, signal?: AbortSignal) {
   const probe = crypto.randomUUID();
-  const cancel = () => { void invoke("remote_disconnect", { profileId: probe }).catch(() => {}); };
+  const cancel = () => { void closeRemoteConnection(probe).catch(() => {}); };
   signal?.addEventListener("abort", cancel, { once: true });
   try {
-    await invoke("remote_connect", { profileId: probe, host: profile.destination, startPath: profile.startPath });
+    await openRemoteConnection(probe, profile.destination, profile.startPath);
     signal?.throwIfAborted();
   } finally {
     signal?.removeEventListener("abort", cancel);
-    await invoke("remote_disconnect", { profileId: probe });
+    await closeRemoteConnection(probe);
   }
 }
 

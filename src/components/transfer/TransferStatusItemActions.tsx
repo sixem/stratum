@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { cancelTransferJob, pauseTransferJob, resumeTransferJob } from "@/api";
 import { ContextOpenFolderIcon } from "@/components/icons/contextMenuIcons";
 import type { TransferDestination } from "@/types";
+import { commandErrorMessage as getActionErrorMessage } from "@/lib/commandErrors";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton } from "@/components/primitives/PressButton";
 import { usePromptStore } from "@/modules";
@@ -15,16 +16,6 @@ type TransferStatusItemActionsProps = {
 };
 
 type PendingOperationAction = "pause" | "resume" | "cancel" | null;
-
-const getActionErrorMessage = (error: unknown, fallback: string) => {
-  if (error instanceof Error && error.message.trim()) {
-    return error.message;
-  }
-  if (typeof error === "string" && error.trim()) {
-    return error;
-  }
-  return fallback;
-};
 
 const PauseIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true">

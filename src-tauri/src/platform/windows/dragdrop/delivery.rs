@@ -52,7 +52,7 @@ impl DropDelivery {
         let paths = extract_hdrop_paths(data);
         if paths.is_empty() {
             return self.finish(
-                materialize_virtual_drop(data, &incoming.staging_slots),
+                materialize_virtual_drop(data, &incoming.staging_slots, || None),
                 None,
             );
         }

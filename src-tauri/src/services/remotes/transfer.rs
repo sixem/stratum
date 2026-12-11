@@ -1,6 +1,6 @@
 // Primitives and queue commands for local/remote copies. Completed downloads
 // are published only after their remote sources have been checked again.
-use super::{browse::check_path, Remotes};
+use super::{browse::check_path, ProfileSession, Remotes};
 use crate::domain::filesystem::staging::{rename_new, StageDirectory};
 use crate::domain::filesystem::transfer::EntryKind;
 use std::{
@@ -282,9 +282,7 @@ fn staged_upload_paths(items: &[BatchRequestItem], moving: bool) -> Result<Vec<S
 
 fn prepare_batch(
     webview: &tauri::Webview,
-    remotes: &Remotes,
-    profile_id: &str,
-    session_id: u32,
+    source: ProfileSession<'_>,
     items: Vec<BatchRequestItem>,
     transfer_id: &str,
     moving: bool,
@@ -293,7 +291,12 @@ fn prepare_batch(
     if items.is_empty() || items.len() > 100_000 {
         return Err("Select between 1 and 100000 items.".into());
     }
-    remotes.current(profile_id, Some(session_id))?;
+    let ProfileSession {
+        remotes,
+        profile: profile_id,
+        session: session_id,
+    } = source;
+    source.current()?;
     let stage = drop_stage
         .map(|id| {
             let paths = staged_upload_paths(&items, moving)?;
@@ -390,9 +393,7 @@ pub(crate) async fn remote_transfer_batch(
     let remotes = super::manager(&webview)?;
     let batch = prepare_batch(
         &webview,
-        &remotes,
-        &profile_id,
-        session_id,
+        ProfileSession::new(&remotes, &profile_id, session_id),
         items,
         &transfer_id,
         moving,
@@ -584,9 +585,7 @@ fn destination(folder: &Path, remote_path: &str) -> Result<PathBuf, String> {
 // Copy a single regular file. The caller owns the connection, progress, and
 // cancellation policy; no remote or existing local file is changed.
 pub(super) async fn download_file(
-    remotes: &Remotes,
-    profile: &str,
-    session: u32,
+    sftp: ProfileSession<'_>,
     remote_path: &str,
     folder: &Path,
     copied: Option<&mut move_source::CopiedSource>,
@@ -612,9 +611,7 @@ pub(super) async fn download_file(
             .map_err(|error| format!("Could not create the download: {error}"))?;
         let mut file = tokio::fs::File::from_std(file);
         super::file::download_to(
-            remotes,
-            profile,
-            session,
+            sftp,
             remote_path,
             &mut file,
             super::file::ModifiedTime::Required,
@@ -667,7 +664,7 @@ mod tests {
         }];
         assert_eq!(
             staged_upload_paths(&items, false).unwrap(),
-            [source.clone()]
+            std::slice::from_ref(&source)
         );
         assert!(staged_upload_paths(&items, true).is_err());
         items.push(BatchRequestItem {
@@ -730,9 +727,7 @@ mod tests {
             fs::create_dir(&folder).unwrap();
             let transferred = std::cell::Cell::new(0);
             let cancelled = download_file(
-                &remotes,
-                "download-test",
-                connected.session_id,
+                ProfileSession::new(&remotes, "download-test", connected.session_id),
                 &remote,
                 &folder,
                 None,
@@ -755,9 +750,7 @@ mod tests {
             let raced_target = folder.join(name);
             let made_conflict = std::cell::Cell::new(false);
             let conflict = download_file(
-                &remotes,
-                "download-test",
-                connected.session_id,
+                ProfileSession::new(&remotes, "download-test", connected.session_id),
                 &remote,
                 &folder,
                 None,
@@ -774,9 +767,7 @@ mod tests {
             assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
             fs::remove_file(&raced_target).unwrap();
             let target = download_file(
-                &remotes,
-                "download-test",
-                connected.session_id,
+                ProfileSession::new(&remotes, "download-test", connected.session_id),
                 &remote,
                 &folder,
                 None,
@@ -793,9 +784,7 @@ mod tests {
             assert_eq!(downloaded.len() as u64, expected.size);
             assert_eq!(&downloaded[..expected.bytes.len()], &expected.bytes);
             let conflict = download_file(
-                &remotes,
-                "download-test",
-                connected.session_id,
+                ProfileSession::new(&remotes, "download-test", connected.session_id),
                 &remote,
                 &folder,
                 None,
@@ -832,9 +821,7 @@ mod tests {
             fs::write(&source, &data).unwrap();
             let transferred = std::cell::Cell::new(0);
             let cancelled = upload_file(
-                &remotes,
-                "upload-test",
-                connection.session_id,
+                ProfileSession::new(&remotes, "upload-test", connection.session_id),
                 &source,
                 &folder,
                 &mut || {
@@ -858,9 +845,7 @@ mod tests {
                 .unwrap()
                 .is_empty());
             let remote = upload_file(
-                &remotes,
-                "upload-test",
-                connection.session_id,
+                ProfileSession::new(&remotes, "upload-test", connection.session_id),
                 &source,
                 &folder,
                 &mut || Ok(()),
@@ -884,9 +869,7 @@ mod tests {
             assert_eq!(read.bytes, data);
             fs::write(&source, b"replacement").unwrap();
             assert!(upload_file(
-                &remotes,
-                "upload-test",
-                connection.session_id,
+                ProfileSession::new(&remotes, "upload-test", connection.session_id),
                 &source,
                 &folder,
                 &mut || Ok(()),

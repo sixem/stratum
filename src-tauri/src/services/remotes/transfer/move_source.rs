@@ -1,5 +1,5 @@
 // Track exactly what was copied before removing a staged remote source.
-use super::Remotes;
+use super::ProfileSession;
 use crate::services::remotes::{
     browse,
     file::{download_to, ModifiedTime},
@@ -41,9 +41,7 @@ fn stamp(attrs: &crate::services::remotes::wire::Attrs) -> Result<Stamp, String>
 }
 
 async fn snapshot(
-    remotes: &Remotes,
-    profile: &str,
-    session: u32,
+    sftp: ProfileSession<'_>,
     root: &str,
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Snapshot, String> {
@@ -54,10 +52,10 @@ async fn snapshot(
         if depth > 64 || found.len() >= 100_000 {
             return Err("The source folder is too large or deeply nested.".into());
         }
-        let attrs = remotes.stat(profile, session, &path).await?;
+        let attrs = sftp.stat(&path).await?;
         let value = stamp(&attrs)?;
         if value.kind == 0o040000 {
-            let listing = remotes.list(profile, &path, Some(session)).await?;
+            let listing = sftp.list(&path).await?;
             if listing.path != path || listing.omitted_entries != 0 {
                 return Err("A source folder changed or contains unsupported names.".into());
             }
@@ -97,13 +95,11 @@ impl FileDigest<'_> {
 
 impl CopiedSource {
     pub async fn capture(
-        remotes: &Remotes,
-        profile: &str,
-        session: u32,
+        sftp: ProfileSession<'_>,
         root: &str,
         checkpoint: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<Self, String> {
-        let entries = snapshot(remotes, profile, session, root, checkpoint)
+        let entries = snapshot(sftp, root, checkpoint)
             .await?
             .into_iter()
             .map(|(path, stamp)| {
@@ -133,15 +129,13 @@ impl CopiedSource {
 
     pub async fn remove(
         self,
-        remotes: &Remotes,
-        profile: &str,
-        id: u32,
+        sftp: ProfileSession<'_>,
         root: &str,
         session: &Arc<Session>,
         checkpoint: &mut dyn FnMut() -> Result<(), String>,
         begin_removal: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let current = snapshot(remotes, profile, id, root, checkpoint).await?;
+        let current = snapshot(sftp, root, checkpoint).await?;
         if current.len() != self.entries.len()
             || self
                 .entries
@@ -162,7 +156,7 @@ impl CopiedSource {
             .skip(1)
             .take_while(|(_, entry)| entry.stamp.kind == 0o100000)
         {
-            verify_contents(remotes, profile, id, path, entry, checkpoint).await?;
+            verify_contents(sftp, path, entry, checkpoint).await?;
         }
         let mut begin_removal = Some(begin_removal);
         for (index, (path, entry)) in paths.into_iter().enumerate() {
@@ -172,7 +166,7 @@ impl CopiedSource {
             let expected = &entry.stamp;
             if expected.kind == 0o100000 {
                 // SFTP v3 has no conditional unlink. Check the actual bytes again at this file's turn.
-                verify_contents(remotes, profile, id, &path, &entry, &mut check).await?;
+                verify_contents(sftp, &path, &entry, &mut check).await?;
             }
             let parent = path
                 .rsplit_once('/')
@@ -227,9 +221,7 @@ impl CopiedSource {
 }
 
 async fn verify_contents(
-    remotes: &Remotes,
-    profile: &str,
-    id: u32,
+    sftp: ProfileSession<'_>,
     path: &str,
     entry: &SourceEntry,
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
@@ -239,9 +231,7 @@ async fn verify_contents(
         .ok_or("The source does not have a confirmed copy.")?;
     let mut digest = Sha256::new();
     download_to(
-        remotes,
-        profile,
-        id,
+        sftp,
         path,
         &mut tokio::io::sink(),
         ModifiedTime::Required,

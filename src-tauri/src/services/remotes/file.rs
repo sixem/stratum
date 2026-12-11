@@ -94,13 +94,21 @@ pub(super) async fn metadata(wire: &mut Wire, handle: &[u8]) -> Result<(u64, Opt
 }
 
 // Check the path and open handle in one round trip before a copy window.
-pub(super) async fn source_metadata(pipe: &Pipe, path: &str, handle: &[u8]) -> Result<(Attrs, Attrs)> {
+pub(super) async fn source_metadata(
+    pipe: &Pipe,
+    path: &str,
+    handle: &[u8],
+) -> Result<(Attrs, Attrs)> {
     let mut path_payload = Vec::new();
     put_string(&mut path_payload, path.as_bytes());
     let mut handle_payload = Vec::new();
     put_string(&mut handle_payload, handle);
-    let named = pipe.start(Request::Lstat, &path_payload, Reply::Attrs).await?;
-    let opened = pipe.start(Request::Fstat, &handle_payload, Reply::Attrs).await?;
+    let named = pipe
+        .start(Request::Lstat, &path_payload, Reply::Attrs)
+        .await?;
+    let opened = pipe
+        .start(Request::Fstat, &handle_payload, Reply::Attrs)
+        .await?;
     let named = named.finish().await;
     let opened = opened.finish().await;
     if let Err(error @ Error::Transport(_)) = opened {

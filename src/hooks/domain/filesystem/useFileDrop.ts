@@ -14,7 +14,7 @@ import {
 import { usePromptStore, useTransferStore } from "@/modules";
 import { dispatchTransfer } from "@/modules/remoteTransfer";
 import { captureRemoteTabDrop, prepareRemoteTabDrop } from "@/modules/remoteTabDrop";
-import { getPaneDirectory, type RemotePaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { getPaneDirectory, type RemotePaneDirectory } from "@/modules/paneDirectories";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { captureMoveHistoryWorkspace } from "@/modules/recentMoveStore";
 import type { PromptConfig } from "@/modules";

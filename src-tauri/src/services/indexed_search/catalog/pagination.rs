@@ -184,9 +184,7 @@ fn read_filtered_page(
     if verified_volumes.is_empty() {
         return Ok(IndexedPathPage::default());
     }
-    if let Some((scope, plan)) = folder_scope
-        .and_then(|scope| FolderPathPlan::parse(&query.search.query).map(|plan| (scope, plan)))
-    {
+    if let Some((scope, plan)) = folder_scope.zip(FolderPathPlan::parse(&query.search.query)) {
         return read_folder_path_page(connection, query, verified_volumes, scope, plan);
     }
     let fts_ready = !search_index::needs_backfill(connection)?;

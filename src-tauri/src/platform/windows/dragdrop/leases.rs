@@ -1,5 +1,6 @@
 // Keep an offered stage with its WebView until a native transfer takes ownership.
 use super::{stage_slots::StageSlots, staging::DropStage};
+use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -29,7 +30,7 @@ struct PendingStage {
 
 impl IncomingDrops {
     pub fn subscribe(&self, label: &str) {
-        let mut state = self.state.lock().expect("drop registry poisoned");
+        let mut state = self.state.lock_or_recover();
         if state.receivers.contains_key(label) {
             return;
         }
@@ -55,17 +56,12 @@ impl IncomingDrops {
     }
 
     fn detach_receiver(&self, label: &str) -> Option<DropReceiver> {
-        self.state
-            .lock()
-            .expect("drop registry poisoned")
-            .receivers
-            .remove(label)
+        self.state.lock_or_recover().receivers.remove(label)
     }
 
     pub(super) fn generation(&self, label: &str) -> Option<u64> {
         self.state
-            .lock()
-            .expect("drop registry poisoned")
+            .lock_or_recover()
             .receivers
             .get(label)
             .map(|receiver| receiver.generation)
@@ -79,7 +75,7 @@ impl IncomingDrops {
         paths: &[String],
     ) -> Option<u64> {
         let sources = paths.iter().cloned().collect();
-        let mut state = self.state.lock().expect("drop registry poisoned");
+        let mut state = self.state.lock_or_recover();
         state.next_stage += 1;
         let id = state.next_stage;
         let receiver = state
@@ -97,7 +93,7 @@ impl IncomingDrops {
         paths: &[String],
     ) -> Result<DropStage, String> {
         let unavailable = || "The dropped files are no longer available. Drop them again.";
-        let mut state = self.state.lock().expect("drop registry poisoned");
+        let mut state = self.state.lock_or_recover();
         let receiver = state.receivers.get_mut(label).ok_or_else(unavailable)?;
         let stage = receiver.pending.get(&id).ok_or_else(unavailable)?;
         // The conflict UI can skip part of a drop. Every remaining root must
@@ -112,8 +108,7 @@ impl IncomingDrops {
     pub fn release(&self, label: &str, id: u64) {
         let pending = self
             .state
-            .lock()
-            .expect("drop registry poisoned")
+            .lock_or_recover()
             .receivers
             .get_mut(label)
             .and_then(|receiver| receiver.pending.remove(&id));

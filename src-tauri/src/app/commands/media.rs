@@ -1,4 +1,5 @@
 // Media-oriented command handlers (thumbnails, icons, conversion).
+use super::workers::{run_blocking, run_blocking_value};
 use crate::domain::media::{conversion_jobs, file_icons, images, thumbs};
 use crate::services::preview_protocol::PreviewGrants;
 use crate::services::transfer_manager;
@@ -22,9 +23,7 @@ pub async fn create_preview_grant(
         }
     }
     let grants = grants.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || grants.create(request, Path::new(&path)))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || grants.create(request, Path::new(&path))).await
 }
 
 #[tauri::command]
@@ -45,11 +44,10 @@ pub async fn request_thumbnails(
     state: tauri::State<'_, thumbs::ThumbnailHandle>,
 ) -> Result<Vec<thumbs::ThumbHit>, String> {
     let handle = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_value(move || {
         thumbs::request_thumbnails(handle.as_ref(), requests, options, key, scope)
     })
     .await
-    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -87,17 +85,13 @@ pub async fn clear_thumb_cache(
     state: tauri::State<'_, thumbs::ThumbnailHandle>,
 ) -> Result<(), String> {
     let handle = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || thumbs::clear_cache(handle.as_ref()))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || thumbs::clear_cache(handle.as_ref())).await
 }
 
 #[tauri::command]
 pub async fn get_thumb_cache_size(app: tauri::AppHandle) -> Result<u64, String> {
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || thumbs::get_cache_size(&handle))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || thumbs::get_cache_size(&handle)).await
 }
 
 #[tauri::command]
@@ -105,9 +99,7 @@ pub async fn get_file_icons(
     app: tauri::AppHandle,
     extensions: Vec<String>,
 ) -> Result<Vec<file_icons::FileIconHit>, String> {
-    tauri::async_runtime::spawn_blocking(move || file_icons::get_file_icons(&app, extensions))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || file_icons::get_file_icons(&app, extensions)).await
 }
 
 #[tauri::command]
@@ -115,16 +107,12 @@ pub async fn get_executable_icons(
     app: tauri::AppHandle,
     paths: Vec<String>,
 ) -> Result<Vec<file_icons::ExecutableIconHit>, String> {
-    tauri::async_runtime::spawn_blocking(move || file_icons::get_executable_icons(&app, paths))
-        .await
-        .map_err(|err| err.to_string())
+    run_blocking_value(move || file_icons::get_executable_icons(&app, paths)).await
 }
 
 #[tauri::command]
 pub async fn get_image_info(path: String) -> Result<images::ImageInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || images::get_image_info(path))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || images::get_image_info(path)).await
 }
 
 #[tauri::command]
@@ -135,9 +123,5 @@ pub async fn convert_media_entries(
     transfer_id: Option<String>,
 ) -> Result<conversion_jobs::ConversionReport, String> {
     let manager = transfer_manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        manager.convert_media_entries(window, items, transfer_id)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || manager.convert_media_entries(window, items, transfer_id)).await
 }

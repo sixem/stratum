@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertMediaEntries, statEntries } from "@/api";
 import { formatFailures, toMessage } from "@/lib";
-import { isManagedJobCancelledError, getManagedJobErrorMessage } from "@/hooks/domain/filesystem/transferJobErrors";
+import { isTransferCancelledError, getTransferErrorMessage } from "@/lib/transferJobErrors";
 import { usePromptStore, useTransferStore } from "@/modules";
 import type { ConversionModalDraft, ConversionModalRequest } from "@/types";
 import {
@@ -182,14 +182,14 @@ export const useConversionController = ({
             void refreshAfterConversion();
           }
         } catch (error) {
-          if (isManagedJobCancelledError(error)) {
+          if (isTransferCancelledError(error)) {
             void refreshAfterConversion();
             return;
           }
           recordTransferJobOutcome(job.id, { failures: 1 });
           showPrompt(
             "Conversion failed",
-            getManagedJobErrorMessage(error, "Couldn't convert the selected items."),
+            getTransferErrorMessage(error, "Couldn't convert the selected items."),
           );
         }
       })();

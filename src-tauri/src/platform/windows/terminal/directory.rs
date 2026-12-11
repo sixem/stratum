@@ -1,3 +1,4 @@
+use crate::sync::MutexExt;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -78,7 +79,7 @@ impl DirectoryBridge {
     }
 
     pub fn update_link(&self, version: u32, path: Option<String>) -> Result<(), String> {
-        let mut linked_version = self.linked_version.lock().unwrap();
+        let mut linked_version = self.linked_version.lock_or_recover();
         if version <= *linked_version {
             return Ok(());
         }

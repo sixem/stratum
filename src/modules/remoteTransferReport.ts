@@ -1,17 +1,7 @@
-// Both SFTP transfer commands return the native queue's per-root outcomes.
-import type { TransferOutcomeCounts, TransferTerminalStatus } from "@/types/fs";
+// Turns the per-root outcomes of an SFTP transfer into moved paths and a notice.
+import type { RemoteTransferReport } from "@/api/remotes";
 
-export type RemoteTransferReport = {
-  status: TransferTerminalStatus;
-  counts: TransferOutcomeCounts;
-  items: {
-    index: number;
-    outcome: "copied" | "moved" | "failed" | "skipped" | "cancelled" | "notStarted";
-    result: { path: string; backup: string | null; warning: string | null } | null;
-    error: string | null;
-  }[];
-  error: string | null;
-};
+export type { RemoteTransferReport };
 
 type Action = "Move" | "Copy";
 export type RemoteTransferNotice = { title: string; content: string };

@@ -1,5 +1,5 @@
 // Shared helpers for delete/trash workflow reporting and prompts.
-import { getManagedJobErrorMessage } from "@/hooks/domain/filesystem/transferJobErrors";
+import { getTransferErrorMessage } from "@/lib/transferJobErrors";
 import { formatFailures, normalizePath } from "@/lib";
 import type { DeletePromptApi } from "./fileManagerDelete.types";
 
@@ -34,7 +34,7 @@ export const showDeleteError = (
 ) => {
   promptStore.showPrompt({
     title: "Delete failed",
-    content: getManagedJobErrorMessage(error, fallback),
+    content: getTransferErrorMessage(error, fallback),
     confirmLabel: "OK",
     cancelLabel: null,
   });

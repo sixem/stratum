@@ -1,5 +1,5 @@
 // Materialize an explicitly opened remote file without modifying the server.
-use super::{browse::check_path, file, manager, Remotes};
+use super::{browse::check_path, file, manager, ProfileSession, Remotes};
 mod local_copy;
 use crate::platform::windows::file_names::plain_component;
 use local_copy::{attachment_zone_hash, remove_unchanged_copy};
@@ -163,16 +163,26 @@ fn emit(app: &tauri::AppHandle, update: Update) {
     let _ = app.emit_to("main", "remote-open-progress", update);
 }
 
-async fn run(
-    app: tauri::AppHandle,
+// One accepted open request, owned by its background download task.
+struct OpenRequest {
+    id: String,
     remotes: Remotes,
     profile: String,
     session: u32,
     path: String,
+    // The connected host, recorded as the local copy's source.
     host: String,
-    id: String,
-    mut cancel: watch::Receiver<bool>,
-) {
+}
+
+async fn run(app: tauri::AppHandle, request: OpenRequest, mut cancel: watch::Receiver<bool>) {
+    let OpenRequest {
+        id,
+        remotes,
+        profile,
+        session,
+        path,
+        host,
+    } = request;
     let mut done = 0u64;
     let mut total = 0u64;
     let result: Result<PathBuf, String> = async {
@@ -198,9 +208,7 @@ async fn run(
             .map_err(|e| format!("Could not create local copy: {e}"))?;
         let mut hash = Sha256::new();
         file::download_to(
-            &remotes,
-            &profile,
-            session,
+            ProfileSession::new(&remotes, &profile, session),
             &path,
             &mut file,
             file::ModifiedTime::IfAvailable,
@@ -350,9 +358,15 @@ pub(crate) fn remote_start_open(
         active.insert(id.clone(), sender);
     }
     let app = webview.app_handle().clone();
-    tauri::async_runtime::spawn(run(
-        app, remotes, profile_id, session_id, path, host, id, receiver,
-    ));
+    let request = OpenRequest {
+        id,
+        remotes,
+        profile: profile_id,
+        session: session_id,
+        path,
+        host,
+    };
+    tauri::async_runtime::spawn(run(app, request, receiver));
     Ok(())
 }
 
@@ -464,11 +478,11 @@ fn cleanup_at(base: &Path, now: SystemTime) {
         let Ok(meta) = entry.metadata() else {
             continue;
         };
-        if !meta
+        if meta
             .modified()
             .ok()
             .and_then(|time| now.duration_since(time).ok())
-            .is_some_and(|age| age >= RETENTION)
+            .is_none_or(|age| age < RETENTION)
         {
             continue;
         }

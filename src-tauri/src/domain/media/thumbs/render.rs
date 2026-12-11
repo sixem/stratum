@@ -60,7 +60,7 @@ pub(super) fn publish_thumbnail(
 }
 
 fn clamp_thumb_size(size: u32) -> u32 {
-    size.max(1).min(MAX_THUMB_SIZE)
+    size.clamp(1, MAX_THUMB_SIZE)
 }
 
 fn load_thumbnail(job: &ThumbJob, target_size: u32) -> Result<image::DynamicImage, String> {

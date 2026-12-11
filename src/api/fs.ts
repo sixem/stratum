@@ -159,3 +159,16 @@ export const startDirWatch = (path: string, pane: "main" | "bottom" = "main", re
 
 export const stopDirWatch = (pane: "main" | "bottom" = "main") =>
   invoke<void>("stop_dir_watch", { pane, generation: nextWatchGeneration() });
+
+// An overwrite that was interrupted and left the previous version beside the destination.
+export type OverwriteNotice = {
+  id: string;
+  destination: string;
+  conversionOutput?: string;
+  previous: string | null;
+  incoming: string | null;
+  message: string;
+};
+
+export const listLocalOverwriteRecovery = () => invoke<OverwriteNotice[]>("local_overwrite_recovery");
+export const acknowledgeLocalOverwrite = (id: string) => invoke<void>("acknowledge_local_overwrite", { id });

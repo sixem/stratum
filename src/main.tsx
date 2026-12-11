@@ -63,7 +63,7 @@ const startApp = async () => {
 
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <ErrorBoundary name="App" fallback={(error) => <AppCrashScreen error={error} />}>
+      <ErrorBoundary name="App" fallback={(error, _reset, componentStack) => <AppCrashScreen error={error} componentStack={componentStack} />}>
         <PerfProfiler id="app">
           <App showWelcome={showWelcome} />
         </PerfProfiler>

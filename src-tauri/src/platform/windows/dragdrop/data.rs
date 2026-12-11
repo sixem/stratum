@@ -1,5 +1,8 @@
 // Drop data inspection and virtual file extraction.
-use super::{stage_slots::StageSlots, staging::ReceivedFiles};
+use super::{
+    stage_slots::StageSlots,
+    staging::{ReceivedFiles, StagingProgress},
+};
 mod virtual_files;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -22,6 +25,8 @@ pub(super) enum DropDataError {
     InsufficientSpace,
     StagingBusy,
     StagingFailed,
+    // The user pressed Cancel in the staging progress dialog.
+    Cancelled,
 }
 
 impl DropDataError {
@@ -34,6 +39,21 @@ impl DropDataError {
             Self::InsufficientSpace => "There isn't enough space on the drive that holds the Windows temporary folder. Free some space or save the files directly to the destination.",
             Self::StagingBusy => "Temporary drop storage is busy. Finish or cancel a pending drop and try again.",
             Self::StagingFailed => "Windows could not save the dropped files to temporary storage. Check the available disk space and try again.",
+            Self::Cancelled => "The drop was cancelled.",
+        }
+    }
+
+    // The same failures, worded for Paste instead of a drop.
+    pub(super) fn clipboard_message(self) -> &'static str {
+        match self {
+            Self::InvalidSource => "Windows could not read the copied files from the source application. Copy them again.",
+            Self::UnsupportedShellItems => "The clipboard does not contain files or folders Stratum can copy safely. Save the selection to a local folder first.",
+            Self::TooManyItems => "The clipboard contains too many entries. Paste up to 4,096 files and folders at a time.",
+            Self::TooDeep => "The copied folders are nested more than 32 levels deep. Save the files to a local folder first.",
+            Self::InsufficientSpace => "There isn't enough space on the drive that holds the Windows temporary folder. Free some space and paste again.",
+            Self::StagingBusy => "Temporary storage is busy. Finish or cancel a pending drop or paste and try again.",
+            Self::StagingFailed => "Windows could not save the copied files to temporary storage. Check the available disk space and try again.",
+            Self::Cancelled => "The paste was cancelled.",
         }
     }
 
@@ -69,7 +89,7 @@ fn has_format(data: &IDataObject, format: u16, tymed: u32) -> bool {
 
 pub(super) fn extract_hdrop_paths(data: &IDataObject) -> Vec<String> {
     let format_etc = FORMATETC {
-        cfFormat: CF_HDROP.0 as u16,
+        cfFormat: CF_HDROP.0,
         ptd: std::ptr::null_mut(),
         dwAspect: DVASPECT_CONTENT.0,
         lindex: -1,
@@ -112,8 +132,9 @@ pub(super) fn extract_hdrop_paths(data: &IDataObject) -> Vec<String> {
 pub(super) fn materialize_virtual_paths(
     data: &IDataObject,
     slots: &StageSlots,
+    progress: Option<StagingProgress>,
 ) -> Result<Option<ReceivedFiles>, DropDataError> {
-    virtual_files::materialize(data, slots)
+    virtual_files::materialize(data, slots, progress)
 }
 
 fn file_descriptor_format() -> u16 {

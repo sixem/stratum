@@ -1,9 +1,9 @@
 // Resolve only breadcrumbs whose directory identity is unknown from the listing.
+import { resolveRemoteTarget } from "@/api/remotes";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { useDisplayedRemoteDirectory, type RemotePaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { useDisplayedRemoteDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import type { RemotePaneDirectory } from "@/modules/paneDirectories";
 import type { PathCrumb } from "@/lib/pathCrumbs";
-import type { LinkTarget } from "./useRemoteLinks";
 
 function listedPath(directory: RemotePaneDirectory, path: string) {
   if (path === directory.displayedPath) return directory.path;
@@ -20,9 +20,7 @@ export function useRemoteCrumbTargets(pane: "main" | "bottom", profileId: string
       const paths = new Map<string, string>();
       for (const crumb of crumbs) {
         if (listedPath(directory, crumb.path)) continue;
-        const target = await invoke<LinkTarget>("remote_resolve_target", {
-          profileId: directory.profileId, sessionId: directory.sessionId, path: crumb.path,
-        }).catch(() => undefined);
+        const target = await resolveRemoteTarget({ profileId: directory.profileId, sessionId: directory.sessionId }, crumb.path).catch(() => undefined);
         if (!active) return;
         if (target?.kind === "directory") {
           paths.set(crumb.path, target.path);

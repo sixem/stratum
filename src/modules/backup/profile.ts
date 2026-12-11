@@ -1,7 +1,7 @@
 // Capture and apply the portable profile using the same stores as regular workspace changes.
 import { SETTINGS_STORAGE_VERSION, PREVIEW_STRIP_OPEN_KEY, PREVIEW_VOLUME_KEY, AUDIO_PREVIEW_VOLUME_KEY, PREVIEW_MUTED_KEY } from "@/constants/settings";
 import { DEFAULT_PREVIEW_VOLUME, readPreviewMuted, readPreviewVolume } from "@/lib/previewVolume";
-import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
+import { captureWorkspaceLayout } from "@/modules/captureWorkspaceLayout";
 import { serializeBatchRenamePresets, useBatchRenamePresetStore } from "../batchRenamePresetStore";
 import type { BatchRenamePreset } from "../batchRenamePresetStore";
 import { DEFAULT_BOTTOM_PANE_LAYOUT, serializeBottomPane, useBottomPaneStore } from "../bottomPaneStore";

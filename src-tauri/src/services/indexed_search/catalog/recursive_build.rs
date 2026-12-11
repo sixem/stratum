@@ -65,7 +65,9 @@ impl RecursiveBuild {
             let tx = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(database_error)?;
-            let state: Option<(String, Option<String>, Option<i64>, Option<i64>)> = tx
+            // Lifecycle state, volume ID, journal ID and next USN.
+            type SavedDriveState = (String, Option<String>, Option<i64>, Option<i64>);
+            let state: Option<SavedDriveState> = tx
                 .query_row(
                     "SELECT lifecycle_state, volume_id, journal_id, journal_next_usn
                      FROM indexed_drive_catalog_state WHERE drive_path = ?1",

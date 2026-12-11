@@ -12,7 +12,9 @@ use ::windows::Win32::{
         Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
         Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE},
     },
-    UI::Shell::{DragQueryFileW, CFSTR_PREFERREDDROPEFFECT, HDROP},
+    UI::Shell::{
+        DragQueryFileW, CFSTR_FILEDESCRIPTORW, CFSTR_PREFERREDDROPEFFECT, CFSTR_SHELLIDLIST, HDROP,
+    },
 };
 use std::{collections::HashSet, fs, path::Path, thread, time::Duration};
 
@@ -283,19 +285,32 @@ fn decode_paths(drop: HDROP) -> Result<Vec<String>, String> {
 }
 
 fn read_locked(_guard: &OpenGuard) -> Result<FileClipboard, String> {
-    let (paths, mode) = if unsafe { IsClipboardFormatAvailable(CF_HDROP.0.into()) }.is_ok() {
-        let handle =
-            unsafe { GetClipboardData(CF_HDROP.0.into()) }.map_err(|err| err.to_string())?;
-        (decode_paths(HDROP(handle.0))?, read_mode()?)
-    } else {
-        (Vec::new(), ClipboardMode::Copy)
-    };
+    let (paths, mode, virtual_files) =
+        if unsafe { IsClipboardFormatAvailable(CF_HDROP.0.into()) }.is_ok() {
+            let handle =
+                unsafe { GetClipboardData(CF_HDROP.0.into()) }.map_err(|err| err.to_string())?;
+            (decode_paths(HDROP(handle.0))?, read_mode()?, false)
+        } else {
+            (Vec::new(), ClipboardMode::Copy, has_virtual_files())
+        };
     // Delayed data rendering can increment this number on the first read.
     Ok(FileClipboard {
         paths,
         mode,
         sequence: unsafe { GetClipboardSequenceNumber() },
+        virtual_files,
     })
+}
+
+// Shell items without paths (phones, cameras, archives) arrive as an IDList or
+// file descriptors. Only the format is checked: reading it can wake a device.
+fn has_virtual_files() -> bool {
+    [CFSTR_SHELLIDLIST, CFSTR_FILEDESCRIPTORW]
+        .into_iter()
+        .any(|name| {
+            let format = unsafe { RegisterClipboardFormatW(name) };
+            format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+        })
 }
 
 pub fn get_file_clipboard() -> Result<FileClipboard, String> {

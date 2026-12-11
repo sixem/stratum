@@ -55,14 +55,16 @@ fn hbitmap_to_image(bitmap: HBITMAP) -> Result<image::DynamicImage, String> {
         return Err("Invalid thumbnail bitmap size".to_string());
     }
 
-    let mut info = BITMAPINFO::default();
-    info.bmiHeader = BITMAPINFOHEADER {
-        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: width,
-        biHeight: -height,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -92,9 +94,7 @@ fn hbitmap_to_image(bitmap: HBITMAP) -> Result<image::DynamicImage, String> {
     }
 
     for chunk in buffer.chunks_exact_mut(4) {
-        let blue = chunk[0];
-        chunk[0] = chunk[2];
-        chunk[2] = blue;
+        chunk.swap(0, 2);
     }
 
     let image = image::RgbaImage::from_raw(width as u32, height as u32, buffer)

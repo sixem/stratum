@@ -1,6 +1,6 @@
 // The native profile owns subscriptions. Only receiver origins appear in the list.
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { getWebhookSettings, removeWebhook, saveWebhook, testWebhook, type WebhookConfig } from "@/api/webhooks";
 import { listen } from "@tauri-apps/api/event";
 import { DeleteActionIcon, PlayIcon, PlusIcon } from "@/components/icons";
 import { ContextRenameIcon } from "@/components/icons/contextMenuIcons";
@@ -16,12 +16,11 @@ export const WEBHOOK_ITEM = {
   description: "Send file and transfer events to a URL. Retry failed deliveries in Work.",
   keywords: "subscriptions automation integration destination event JSON bearer token privacy backup",
 };
-type Config = { hooks: Webhook[]; eventTypes: string[] };
 type TestResult = "Queued" | "Delivered" | "Delivery failed · Retry in Work";
-const load = () => invoke<Config>("webhook_settings");
+const load = getWebhookSettings;
 
 export function SettingsWebhooksSection() {
-  const [config, setConfig] = useState<Config>();
+  const [config, setConfig] = useState<WebhookConfig>();
   const [editor, setEditor] = useState<Webhook | "new" | null>(null);
   const [remove, setRemove] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -54,14 +53,14 @@ export function SettingsWebhooksSection() {
   }
 
   async function save(data: WebhookEdit) {
-    await invoke("webhook_save", { edit: data });
+    await saveWebhook(data);
     setEditor(null);
     setConfig(await load());
   }
 
   async function sendTest(id: string) {
     setTests(prev => ({ ...prev, [id]: "Queued" }));
-    try { await invoke("webhook_test", { id }); }
+    try { await testWebhook(id); }
     catch (cause) { setTests(prev => ({ ...prev, [id]: undefined })); throw cause; }
   }
 
@@ -91,7 +90,7 @@ export function SettingsWebhooksSection() {
             <div className="settings-actions">
               <PressButton type="button" className="btn ghost" disabled={busy} onClick={() => setRemove(null)}>Cancel</PressButton>
               <PressButton type="button" className="btn" disabled={busy} onClick={() => void act(async () => {
-                await invoke("webhook_remove", { id: hook.id });
+                await removeWebhook(hook.id);
                 setRemove(null);
                 setConfig(await load());
               })}>Remove</PressButton>

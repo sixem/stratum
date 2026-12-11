@@ -8,10 +8,13 @@ import { useScrollRequest } from "@/hooks/perf/scroll";
 import type { ScrollAlignment } from "@/hooks/perf/scroll";
 import { useRemoteNavigation } from "@/components/remote/useRemoteNavigation";
 import { RemoteTabPane } from "@/components/remote/RemoteTabPane";
+import { DeviceTabPane } from "@/components/device/DeviceTabPane";
+import { useDeviceNavigation } from "@/components/device/useDeviceNavigation";
 import { TerminalPane } from "@/components/terminal/TerminalPane";
 import { TerminalDirectoryBar } from "@/components/terminal/TerminalDirectoryBar";
 import { TerminalSplitControls } from "@/components/terminal/TerminalSplitControls";
 import { TerminalSplitView } from "@/components/terminal/TerminalSplitView";
+import { PaneErrorBoundary } from "@/components/app/PaneErrorBoundary";
 import { FileView } from "../FileView";
 import { PathCrumbsBar } from "../PathCrumbsBar";
 import { TabsBar } from "@/components/navigation/TabsBar";
@@ -66,6 +69,9 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   const { dir, meta, tabs, model, selection, viewKey, busy } = folder;
   const terminal = tabs.activeTab?.terminal;
   const remote = tabs.activeTab?.kind === "remote" ? tabs.activeTab : null;
+  const device = tabs.activeTab?.kind === "device" ? tabs.activeTab : null;
+  // Remote and phone tabs keep their own location, which the toolbar drives instead of a folder path.
+  const located = remote ?? device;
   const handleHistoryMenu = useTabHistoryMenu(tabs, menu.openActionMenu);
   const root = useRef<HTMLElement>(null);
   const files = useRef<HTMLDivElement>(null);
@@ -86,6 +92,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     state.remoteTarget.pane === "bottom" ? state.remoteTarget.path : null);
   const showBreadcrumbs = useBottomPaneStore(state => state.showBreadcrumbs);
   const path = dir.currentPath;
+  // Opening another tab, folder or folder map gives crashed content a fresh try.
+  const contentKey = JSON.stringify([tabs.activeTabId, remote?.path ?? device?.device.path ?? path, tabs.activeTab?.mapVisit?.id ?? null]);
   const { currentDriveInfo } = useDriveInfo({
     currentPath: path, drives: upper.drives, driveInfo: upper.driveInfo,
   });
@@ -100,14 +108,16 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     [mapVisible, meta.entryMeta, selection.selected],
   );
   useLayoutEffect(() => {
-    onSummary({ path, countLabel, selection: selectionStatus, loadingPath: remote || terminal ? null : dir.loadingPath,
-      failedPath: !remote && !terminal && dir.failedPath && folderPathKey(dir.failedPath) === folderPathKey(tabs.displayPath)
+    onSummary({ path, countLabel, selection: selectionStatus, loadingPath: located || terminal ? null : dir.loadingPath,
+      failedPath: !located && !terminal && dir.failedPath && folderPathKey(dir.failedPath) === folderPathKey(tabs.displayPath)
         ? dir.failedPath : null });
-  }, [onSummary, path, countLabel, selectionStatus, remote, terminal, dir.loadingPath, dir.failedPath, tabs.displayPath]);
+  }, [onSummary, path, countLabel, selectionStatus, located, terminal, dir.loadingPath, dir.failedPath, tabs.displayPath]);
   // The listing can commit one render before its tab is updated.
   const remoteNav = useRemoteNavigation(remote, "bottom");
+  const deviceNav = useDeviceNavigation(device, "bottom");
+  const nav = device ? deviceNav : remoteNav;
   // The bottom pane has no breadcrumbs, so keep the end of a long path (the open folder) in view.
-  const addressValue = remote ? remoteNav.path : draft;
+  const addressValue = located ? nav.path : draft;
   const revealAddressEnd = useCallback(() => {
     const input = address.current;
     if (input && document.activeElement !== input) input.scrollLeft = input.scrollWidth;
@@ -116,7 +126,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
   // A refresh of the displayed query can keep its viewport mounted while it reads.
   const refreshingView = busy && folderPathKey(dir.loadingPath ?? "") === folderPathKey(path) &&
     dir.displayedQueryKey === buildQueryKey(path, { search: tabs.searchValue, sort: tabs.sortState });
-  const ready = !remote && !!path && (!busy || refreshingView) && !tabs.restoringTabs && folderPathKey(path) === folderPathKey(tabs.displayPath);
+  const ready = !located && !!path && (!busy || refreshingView) && !tabs.restoringTabs && folderPathKey(path) === folderPathKey(tabs.displayPath);
   useTabReveal(files, {
     tabId: tabs.activeTabId,
     ready: ready || (!tabs.displayPath && !busy && !tabs.restoringTabs),
@@ -260,8 +270,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       <ToolbarIconButton
         label="Back"
         ariaLabel="Bottom pane back"
-        disabled={remote ? !remoteNav.steps.canGoBack : !tabs.canGoBack}
-        onClick={remote ? remoteNav.steps.onBack : tabs.goBack}
+        disabled={located ? !nav.steps.canGoBack : !tabs.canGoBack}
+        onClick={located ? nav.steps.onBack : tabs.goBack}
         onContextMenu={(event) => handleHistoryMenu(event, "back")}
         pressOnPointerDown={false}
       >
@@ -270,8 +280,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       <ToolbarIconButton
         label="Forward"
         ariaLabel="Bottom pane forward"
-        disabled={remote ? !remoteNav.steps.canGoForward : !tabs.canGoForward}
-        onClick={remote ? remoteNav.steps.onForward : tabs.goForward}
+        disabled={located ? !nav.steps.canGoForward : !tabs.canGoForward}
+        onClick={located ? nav.steps.onForward : tabs.goForward}
         onContextMenu={(event) => handleHistoryMenu(event, "forward")}
         pressOnPointerDown={false}
       >
@@ -280,8 +290,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       <ToolbarIconButton
         label="Parent folder"
         ariaLabel="Bottom pane parent folder"
-        disabled={remote ? !remoteNav.steps.canGoUp : !dir.parentPath || busy}
-        onClick={remote ? remoteNav.steps.onUp : () => dir.parentPath && navigate(dir.parentPath)}
+        disabled={located ? !nav.steps.canGoUp : !dir.parentPath || busy}
+        onClick={located ? nav.steps.onUp : () => dir.parentPath && navigate(dir.parentPath)}
         pressOnPointerDown={false}
       >
         <ChevronUpIcon />
@@ -289,14 +299,14 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       <ToolbarIconButton
         label="Down one level"
         ariaLabel="Bottom pane down one level"
-        disabled={remote ? !remoteNav.steps.canGoDown : !nextTrailPath}
-        onClick={remote ? remoteNav.steps.onDown : () => nextTrailPath && navigate(nextTrailPath)}
+        disabled={located ? !nav.steps.canGoDown : !nextTrailPath}
+        onClick={located ? nav.steps.onDown : () => nextTrailPath && navigate(nextTrailPath)}
         pressOnPointerDown={false}
       >
         <ChevronDownIcon />
       </ToolbarIconButton>
-      <form onSubmit={event => { event.preventDefault(); if (remote) remoteNav.submit(); else navigate(normalizeTypedPath(draft.trim())); focusFiles(); }}>
-        <input ref={address} aria-label="Bottom pane folder" value={addressValue} placeholder="Folder path" onBlur={revealAddressEnd} onChange={event => (remote ? remoteNav.setPath : setDraft)(event.target.value)} />
+      <form onSubmit={event => { event.preventDefault(); if (located) nav.submit(); else navigate(normalizeTypedPath(draft.trim())); focusFiles(); }}>
+        <input ref={address} aria-label="Bottom pane folder" value={addressValue} placeholder="Folder path" onBlur={revealAddressEnd} onChange={event => (located ? nav.setPath : setDraft)(event.target.value)} />
       </form>
       <label className="bottom-search">
         <FileFilterHint id={filterHintId}><FilterIcon /></FileFilterHint>
@@ -304,10 +314,10 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
           ref={searchInput}
           aria-label="Search bottom folder"
           aria-describedby={filterHintId}
-          value={remote ? remote.search : tabs.searchValue}
-          onChange={event => (remote ? remoteNav.setSearch : tabs.setSearch)(event.currentTarget.value)}
-          {...(remote ? {} : filterSelectionKeys)}
-          disabled={!remote && !tabs.activeTab?.path}
+          value={located ? located.search : tabs.searchValue}
+          onChange={event => (located ? nav.setSearch : tabs.setSearch)(event.currentTarget.value)}
+          {...(located ? {} : filterSelectionKeys)}
+          disabled={!located && !tabs.activeTab?.path}
           placeholder="Search"
           spellCheck={false}
           autoComplete="off"
@@ -348,7 +358,9 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
       dropTargetId={drop.dropTargetTabId} dropTargetPath={drop.dropTargetPath} tabDropSubmenu={drop.tabDropSubmenu}
       dragPoint={drop.dragPoint} onSubmenuHoverTargetChange={drop.setDropTarget} onSubmenuCloseRequest={drop.clearDragState} />
     {remote ? showBreadcrumbs && <PathCrumbsBar pane="bottom" remoteHost={remoteNav.host} remoteProfileId={remote.remote.hostId}
-      dropTargetPath={remoteCrumbDropPath} trailPath={remote.crumbTrailPath} path={remote.remote.path} onNavigate={remoteNav.navigate} onNavigateNewTab={remoteNav.openTab} /> : terminal ? <TerminalDirectoryBar directory={terminal.directory} /> : showBreadcrumbs ? (
+      dropTargetPath={remoteCrumbDropPath} trailPath={remote.crumbTrailPath} path={remote.remote.path} onNavigate={remoteNav.navigate} onNavigateNewTab={remoteNav.openTab} />
+    : device ? showBreadcrumbs && <PathCrumbsBar pane="bottom" remoteHost={deviceNav.host} trailPath={device.crumbTrailPath}
+      path={device.device.path} onNavigate={deviceNav.navigate} onNavigateNewTab={deviceNav.openTab} /> : terminal ? <TerminalDirectoryBar directory={terminal.directory} /> : showBreadcrumbs ? (
       <PathCrumbsBar pane="bottom" path={tabs.displayPath} trailPath={tabs.activeTab?.crumbTrailPath} reserveSpace
         dropTargetPath={remoteDrop?.kind === "entry" ? remoteDrop.path : drop.hoveredPane === "bottom" ? drop.dropTargetPath : null}
         onNavigate={browseFromView} onNavigateNewTab={openLocationTab}
@@ -356,15 +368,17 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
         onCrumbContextMenuDown={paneActions.handlePlaceTargetContextMenuDown} />
     ) : null}
     <TerminalSplitView pane="bottom" tab={tabs.activeTab} filePaneRef={files} onSelectTab={tabs.selectTab} commandsBlocked={commandsBlocked}>
-    <div ref={files} className="main bottom-files" tabIndex={-1} aria-busy={busy} data-file-pane="bottom" data-pane-path={ready ? path : ""} data-remote-pane={remote ? true : undefined}
+    <div ref={files} className="main bottom-files" tabIndex={-1} aria-busy={busy} data-file-pane="bottom" data-pane-path={ready ? path : ""} data-remote-pane={located ? true : undefined}
       data-drop-background={drop.backgroundHovered && drop.hoveredPane === "bottom" ||
         remoteDrop?.kind === "pane" || remoteDrop?.kind === "remote-pane" || undefined}
       onScrollCapture={event => {
         const el = event.target as HTMLElement;
         if (el.matches(".list-body,.thumb-viewport")) scrollTop.current = el.scrollTop;
       }}>
-      {!remote && busy && <div className="folder-load-progress" role="progressbar" aria-label="Loading bottom folder" />}
-      {remote ? <RemoteTabPane key={remote.id} tab={remote} pane="bottom" preview={bottomPreview} onPreviewRelease={upper.onEntryPreviewRelease} /> : terminal ? <TerminalPane terminal={terminal} /> : !ready && tabs.displayPath ? <div className="pane-loading">{busy ? "Loading folder…" : <button className="btn ghost" type="button" onClick={() => navigate(tabs.displayPath)}>Retry opening folder</button>}</div> :
+      {!located && busy && <div className="folder-load-progress" role="progressbar" aria-label="Loading bottom folder" />}
+      <PaneErrorBoundary name="bottom pane content" resetKey={contentKey}>
+      {remote ? <RemoteTabPane key={remote.id} tab={remote} pane="bottom" preview={bottomPreview} onPreviewRelease={upper.onEntryPreviewRelease} />
+      : device ? <DeviceTabPane key={device.id} tab={device} pane="bottom" /> : terminal ? <TerminalPane terminal={terminal} /> : !ready && tabs.displayPath ? <div className="pane-loading">{busy ? "Loading folder…" : <button className="btn ghost" type="button" onClick={() => navigate(tabs.displayPath)}>Retry opening folder</button>}</div> :
       <FileView {...upper} {...model} pane="bottom" dropTargetPath={remoteDrop?.kind === "entry" ? remoteDrop.path :
         drop.hoveredPane === "bottom" ? drop.dropTargetPath : null} currentPath={path} viewMode={tabs.viewMode} viewKey={viewKey}
         showLander={!path} recentJumps={tabs.recentJumps} onOpenPlace={navigate} onOpenRecent={navigate} onOpenDrive={navigate}
@@ -390,6 +404,7 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
         onEntryPreviewPress={bottomPreview.onPress} onEntryPreviewRelease={upper.onEntryPreviewRelease}
         onGridColumnsChange={updateGridColumns}
       />}
+      </PaneErrorBoundary>
     </div>
     </TerminalSplitView>
     {createPortal(<ContextMenu

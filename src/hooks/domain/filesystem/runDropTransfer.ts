@@ -14,7 +14,7 @@ import type { UndoMoveEntry } from "./fileManagerUndo";
 import {
   getTransferErrorMessage,
   isTransferCancelledError,
-} from "@/hooks/domain/filesystem/transferJobErrors";
+} from "@/lib/transferJobErrors";
 import type { ResolvedDropTransferPlan } from "./dropTransferPlanning";
 
 type PromptStoreLike = {

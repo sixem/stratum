@@ -1,6 +1,6 @@
 // Request a preview capability for the current selection and release it on exit.
+import { createRemotePreviewGrant } from "@/api/remotes";
 import { useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { createPreviewGrant, releasePreviewGrant } from "@/api/preview";
 import { buildPreviewUrl } from "@/lib/previewUrl";
 
@@ -25,7 +25,7 @@ export const usePreviewSource = (path: string | null, remote?: { profileId: stri
     const authorize = async () => {
       try {
         const grant = request.profileId && request.sessionId !== undefined
-          ? await invoke<string>("create_remote_preview_grant", { path: selectedPath, profileId: request.profileId, sessionId: request.sessionId })
+          ? await createRemotePreviewGrant({ profileId: request.profileId, sessionId: request.sessionId }, selectedPath)
           : await createPreviewGrant(selectedPath);
         if (!active) {
           void release(grant);

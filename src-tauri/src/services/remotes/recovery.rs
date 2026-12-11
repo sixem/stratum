@@ -76,7 +76,9 @@ impl Drop for ActiveMove {
 
 impl RecoveryJournal {
     #[cfg(test)]
-    pub(crate) fn for_test(path: PathBuf) -> Self { Self(path) }
+    pub(crate) fn for_test(path: PathBuf) -> Self {
+        Self(path)
+    }
 
     pub(crate) fn for_webview(webview: &Webview) -> Result<Self, String> {
         let directory = webview
@@ -486,7 +488,9 @@ pub(super) async fn restore_active(
 ) -> Result<RecoveredMove, String> {
     let entry = journal.get(id)?.ok_or("Recovery entry not found.")?;
     if entry.state == "restored_partial" {
-        return Err("The remaining original was already restored. Review its location in Work.".into());
+        return Err(
+            "The remaining original was already restored. Review its location in Work.".into(),
+        );
     }
     if entry.state == "planned" {
         return Err(
@@ -602,12 +606,12 @@ pub(super) async fn recover_active(
     ))
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RecoveredTransfers {
-    restored: Vec<String>,
-    warnings: Vec<String>,
-    delete_notice_ids: Vec<String>,
+    pub(super) restored: Vec<String>,
+    pub(super) warnings: Vec<String>,
+    pub(super) delete_notice_ids: Vec<String>,
 }
 
 // On reconnect, restore interrupted originals and report remaining copies.
@@ -629,20 +633,21 @@ pub(super) async fn check_interrupted(
     session_id: u32,
 ) -> Result<RecoveredTransfers, String> {
     let session = remotes.current(profile_id, Some(session_id))?;
-    let mut restored = Vec::new();
-    let mut warnings = Vec::new();
-    let mut delete_notice_ids = Vec::new();
+    let mut report = RecoveredTransfers::default();
     super::delete_recovery::recover_interrupted_deletes(
         remotes,
         journal,
         &session.host,
         profile_id,
         session_id,
-        &mut restored,
-        &mut warnings,
-        &mut delete_notice_ids,
+        &mut report,
     )
     .await?;
+    let RecoveredTransfers {
+        mut restored,
+        mut warnings,
+        delete_notice_ids,
+    } = report;
     for entry in journal
         .list()?
         .into_iter()
@@ -672,7 +677,10 @@ pub(super) async fn check_interrupted(
                     } else {
                         ""
                     };
-                    warnings.push(format!("Could not restore {}: {error} Check {} on {}.{risk}", entry.original, entry.stage, entry.host));
+                    warnings.push(format!(
+                        "Could not restore {}: {error} Check {} on {}.{risk}",
+                        entry.original, entry.stage, entry.host
+                    ));
                 }
             }
         }
@@ -817,14 +825,18 @@ mod tests {
             assert!(output.status.success(), "{output:?}");
             drop(stage);
             journal
-                .track_destination(&DestinationStage {
-                    id: id.into(),
-                    kind: "local".into(),
-                    host: String::new(),
-                    folder: root.to_string_lossy().into_owned(),
-                    path: path.to_string_lossy().into_owned(),
-                    identity: Some(identity),
-                }, "source", "/original")
+                .track_destination(
+                    &DestinationStage {
+                        id: id.into(),
+                        kind: "local".into(),
+                        host: String::new(),
+                        folder: root.to_string_lossy().into_owned(),
+                        path: path.to_string_lossy().into_owned(),
+                        identity: Some(identity),
+                    },
+                    "source",
+                    "/original",
+                )
                 .unwrap();
             let old = root.join("old-stage");
             fs::rename(&path, &old).unwrap();
@@ -851,14 +863,18 @@ mod tests {
             fs::create_dir(&unknown_path).unwrap();
             fs::write(unknown_path.join("keep"), b"keep").unwrap();
             reopened
-                .track_destination(&DestinationStage {
-                    id: unknown_id.into(),
-                    kind: "local".into(),
-                    host: String::new(),
-                    folder: root.to_string_lossy().into_owned(),
-                    path: unknown_path.to_string_lossy().into_owned(),
-                    identity: None,
-                }, "source", "/original")
+                .track_destination(
+                    &DestinationStage {
+                        id: unknown_id.into(),
+                        kind: "local".into(),
+                        host: String::new(),
+                        folder: root.to_string_lossy().into_owned(),
+                        path: unknown_path.to_string_lossy().into_owned(),
+                        identity: None,
+                    },
+                    "source",
+                    "/original",
+                )
                 .unwrap();
             assert!(
                 cleanup_destination(&Remotes::default(), &reopened, unknown_id, None, None)
@@ -893,14 +909,18 @@ mod tests {
             ];
             for id in ids {
                 journal
-                    .track_destination(&DestinationStage {
-                        id: id.into(),
-                        kind: "remote".into(),
-                        host: host.clone(),
-                        folder: folder.clone(),
-                        path: format!("{folder}/.stratum-move-copy-{id}"),
-                        identity: (id != ids[2]).then(|| "created".into()),
-                    }, "source", "/original")
+                    .track_destination(
+                        &DestinationStage {
+                            id: id.into(),
+                            kind: "remote".into(),
+                            host: host.clone(),
+                            folder: folder.clone(),
+                            path: format!("{folder}/.stratum-move-copy-{id}"),
+                            identity: (id != ids[2]).then(|| "created".into()),
+                        },
+                        "source",
+                        "/original",
+                    )
                     .unwrap();
             }
             cleanup_destination(

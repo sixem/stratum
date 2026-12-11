@@ -10,7 +10,18 @@ use crate::domain::filesystem as fs;
 use crate::domain::filesystem::transfer::job_plan::PlannedTransferJob;
 use crate::domain::filesystem::transfer::types::TransferJobStatus;
 use crate::domain::media::conversion_jobs;
+#[cfg(windows)]
+use crate::services::remotes::ProfileSession;
 use std::sync::{Arc, Mutex};
+
+/// The planned job an operation runs for, and where its progress is reported.
+#[derive(Clone, Copy)]
+struct JobContext<'a> {
+    inner: &'a Arc<TransferManagerInner>,
+    job_id: &'a str,
+    plan: &'a PlannedTransferJob,
+    event_emitter: &'a TransferEventEmitter,
+}
 
 pub(super) fn run_operation(
     inner: &Arc<TransferManagerInner>,
@@ -20,93 +31,59 @@ pub(super) fn run_operation(
     control: TransferJobControlHandle,
     operation: TransferOperation,
 ) -> TransferOperationOutcome {
+    let context = JobContext {
+        inner,
+        job_id,
+        plan,
+        event_emitter,
+    };
     match operation {
         #[cfg(windows)]
         TransferOperation::Remote(job) => super::remote_events::run(
             &inner.events,
             job_id,
             std::slice::from_ref(&job),
-            |settled| {
-                execute_remote_job(inner, job_id, plan, event_emitter, control, &job, settled)
-            },
+            |settled| execute_remote_job(context, control, &job, settled),
         ),
         #[cfg(windows)]
         TransferOperation::RemoteBatch(batch) => {
             super::remote_events::run(&inner.events, job_id, &batch.items, |settled| {
-                execute_remote_batch(inner, job_id, plan, event_emitter, control, &batch, settled)
+                execute_remote_batch(context, control, &batch, settled)
             })
         }
         #[cfg(windows)]
-        TransferOperation::RemoteDelete(job) => {
-            execute_remote_delete(inner, job_id, plan, event_emitter, control, job)
-        }
+        TransferOperation::RemoteDelete(job) => execute_remote_delete(context, control, job),
         TransferOperation::Copy {
             paths,
             destination,
             options,
-        } => execute_copy_job(
-            inner,
-            job_id,
-            plan,
-            event_emitter,
-            control,
-            paths,
-            destination,
-            options,
-        ),
+        } => execute_copy_job(context, control, paths, destination, options),
         TransferOperation::Transfer {
             paths,
             destination,
             options,
             #[cfg(windows)]
                 drop_stage: _drop_stage,
-        } => execute_transfer_job(
-            inner,
-            job_id,
-            plan,
-            event_emitter,
-            control,
-            paths,
-            destination,
-            options,
-        ),
+        } => execute_transfer_job(context, control, paths, destination, options),
         TransferOperation::Delete {
             paths,
             expected_identities,
-        } => execute_delete_job(
-            inner,
-            job_id,
-            plan,
-            event_emitter,
-            control,
-            paths,
-            expected_identities,
-        ),
-        TransferOperation::Trash { paths, identities } => execute_trash_job(
-            inner,
-            job_id,
-            plan,
-            event_emitter,
-            control,
-            paths,
-            identities,
-        ),
-        TransferOperation::Conversion { items } => {
-            execute_conversion_job(inner, job_id, plan, event_emitter, control, items)
+        } => execute_delete_job(context, control, paths, expected_identities),
+        TransferOperation::Trash { paths, identities } => {
+            execute_trash_job(context, control, paths, identities)
         }
+        TransferOperation::Conversion { items } => execute_conversion_job(context, control, items),
     }
 }
 
 #[cfg(windows)]
 fn execute_remote_delete(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     job: crate::services::remotes::operations::RemoteDelete,
 ) -> TransferOperationOutcome {
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    let JobContext { inner, job_id, .. } = context;
+    run_with_progress_dispatcher(context, move |callback| {
         let report = tauri::async_runtime::block_on(async {
             use crate::services::operation_events::{DeleteMethod, ItemSuccess, Location, Origin};
             let source = |entry: &crate::services::remotes::operations::SelectedEntry| {
@@ -188,10 +165,7 @@ fn execute_remote_delete(
 
 #[cfg(windows)]
 fn execute_remote_job(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     job: &crate::services::remotes::transfer::Transfer,
     settled: &mut super::remote_events::Settled<'_>,
@@ -199,7 +173,7 @@ fn execute_remote_job(
     use crate::services::remotes::transfer::{
         BatchItemResult, BatchResult, Direction, TransferResult,
     };
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    run_with_progress_dispatcher(context, move |callback| {
         if let Direction::Rename {
             parent,
             destination,
@@ -223,9 +197,7 @@ fn execute_remote_job(
                     });
                     let result = tauri::async_runtime::block_on(
                         crate::services::remotes::operations::move_entry(
-                            &job.remotes,
-                            &job.profile,
-                            job.session,
+                            ProfileSession::new(&job.remotes, &job.profile, job.session),
                             parent,
                             destination,
                             entry,
@@ -298,10 +270,7 @@ fn execute_remote_job(
 
 #[cfg(windows)]
 fn execute_remote_batch(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     batch: &crate::services::remotes::transfer::TransferBatch,
     settled: &mut super::remote_events::Settled<'_>,
@@ -309,7 +278,7 @@ fn execute_remote_batch(
     use crate::services::remotes::transfer::{
         BatchItemResult, BatchResult, Direction, RootOutcome,
     };
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    run_with_progress_dispatcher(context, move |callback| {
         let total = batch.items.len();
         let mut items = Vec::with_capacity(total);
         callback(fs::TransferProgressUpdate {
@@ -539,9 +508,7 @@ fn run_remote_item(
                 remote_path,
                 local_folder,
             } => download_entry(
-                &job.remotes,
-                &job.profile,
-                job.session,
+                ProfileSession::new(&job.remotes, &job.profile, job.session),
                 remote_path,
                 local_folder,
                 on_control,
@@ -589,9 +556,7 @@ fn run_remote_item(
                 local_path,
                 remote_folder,
             } => upload_entry(
-                &job.remotes,
-                &job.profile,
-                job.session,
+                ProfileSession::new(&job.remotes, &job.profile, job.session),
                 local_path,
                 remote_folder,
                 on_control,
@@ -624,16 +589,14 @@ pub(super) fn terminal_status_for_error(error: &str) -> TransferJobStatus {
 }
 
 fn execute_copy_job(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     paths: Vec<String>,
     destination: String,
     options: Option<fs::CopyOptions>,
 ) -> TransferOperationOutcome {
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    let JobContext { inner, job_id, .. } = context;
+    run_with_progress_dispatcher(context, move |callback| {
         let mut on_control = move || control.checkpoint();
         super::local_events::run_transfer(&inner.events, job_id, &paths, 0, |on_root| {
             let result = fs::transfer::copy_entries_reported(
@@ -653,16 +616,14 @@ fn execute_copy_job(
 }
 
 fn execute_transfer_job(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     paths: Vec<String>,
     destination: String,
     options: Option<fs::TransferOptions>,
 ) -> TransferOperationOutcome {
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    let JobContext { inner, job_id, .. } = context;
+    run_with_progress_dispatcher(context, move |callback| {
         let mut on_control = move || control.checkpoint();
         let skipped = options.as_ref().map_or(0, |o| o.skipped_by_prompt);
         super::local_events::run_transfer(&inner.events, job_id, &paths, skipped, |on_root| {
@@ -692,15 +653,18 @@ fn execute_transfer_job(
 }
 
 fn execute_delete_job(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     paths: Vec<String>,
     expected_identities: Option<fs::DeleteIdentities>,
 ) -> TransferOperationOutcome {
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    let JobContext {
+        inner,
+        job_id,
+        plan,
+        ..
+    } = context;
+    run_with_progress_dispatcher(context, move |callback| {
         let mut on_control = move || control.checkpoint();
         match fs::delete_entries(
             paths,
@@ -728,15 +692,18 @@ fn execute_delete_job(
 }
 
 fn execute_trash_job(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     paths: Vec<String>,
     identities: fs::DeleteIdentities,
 ) -> TransferOperationOutcome {
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    let JobContext {
+        inner,
+        job_id,
+        plan,
+        ..
+    } = context;
+    run_with_progress_dispatcher(context, move |callback| {
         let mut on_control = move || control.checkpoint();
         match fs::trash_entries(
             paths,
@@ -764,14 +731,12 @@ fn execute_trash_job(
 }
 
 fn execute_conversion_job(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
+    context: JobContext<'_>,
     control: TransferJobControlHandle,
     items: Vec<conversion_jobs::ConversionJobItem>,
 ) -> TransferOperationOutcome {
-    run_with_progress_dispatcher(inner, job_id, plan, event_emitter, move |callback| {
+    let JobContext { inner, .. } = context;
+    run_with_progress_dispatcher(context, move |callback| {
         let mut on_control = move || control.checkpoint();
         let result = conversion_jobs::convert_items(
             &inner.overwrites,
@@ -791,16 +756,16 @@ fn execute_conversion_job(
     })
 }
 
-fn run_with_progress_dispatcher<F, R>(
-    inner: &Arc<TransferManagerInner>,
-    job_id: &str,
-    plan: &PlannedTransferJob,
-    event_emitter: &TransferEventEmitter,
-    run: F,
-) -> R
+fn run_with_progress_dispatcher<F, R>(context: JobContext<'_>, run: F) -> R
 where
     F: FnOnce(&mut fs::TransferProgressCallback) -> R,
 {
+    let JobContext {
+        inner,
+        job_id,
+        plan,
+        event_emitter,
+    } = context;
     let dispatcher = Arc::new(Mutex::new(TransferProgressDispatcher::new(
         Arc::clone(inner),
         job_id.to_string(),

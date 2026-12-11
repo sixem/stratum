@@ -6,6 +6,7 @@
 // threads only read the filesystem. Results reach the caller's callback on the
 // calling thread, and a folder always arrives before any of its children, so
 // callers can persist results in order and resume safely after an interruption.
+use crate::sync::{CondvarExt, MutexExt};
 use std::{
     ffi::OsStr,
     fs::File,
@@ -187,14 +188,14 @@ struct QueueState {
 
 impl WorkQueue {
     fn push(&self, items: impl IntoIterator<Item = PendingDirectory>) {
-        let mut state = self.state.lock().expect("indexed search crawl queue");
+        let mut state = self.state.lock_or_recover();
         state.pending.extend(items);
         drop(state);
         self.available.notify_all();
     }
 
     fn pop(&self) -> Option<PendingDirectory> {
-        let mut state = self.state.lock().expect("indexed search crawl queue");
+        let mut state = self.state.lock_or_recover();
         loop {
             if state.closed {
                 return None;
@@ -202,15 +203,12 @@ impl WorkQueue {
             if let Some(item) = state.pending.pop() {
                 return Some(item);
             }
-            state = self
-                .available
-                .wait(state)
-                .expect("indexed search crawl queue");
+            state = self.available.wait_or_recover(state);
         }
     }
 
     fn close(&self) {
-        let mut state = self.state.lock().expect("indexed search crawl queue");
+        let mut state = self.state.lock_or_recover();
         state.closed = true;
         state.pending.clear();
         drop(state);

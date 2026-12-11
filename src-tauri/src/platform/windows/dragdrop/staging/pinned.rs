@@ -9,6 +9,8 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
 
+// One short-lived value per drop, so the larger staged variant isn't worth boxing.
+#[allow(clippy::large_enum_variant)]
 pub(in crate::platform::windows::dragdrop) enum PreparedHdrop {
     Direct(Vec<String>),
     Temporary(PinnedDrop),

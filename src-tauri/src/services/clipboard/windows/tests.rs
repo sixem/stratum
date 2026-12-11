@@ -20,6 +20,7 @@ fn snapshot(formats: &FileFormats, seq: u32) -> FileClipboard {
         paths: decode_paths(HDROP(formats.files.0 .0)).unwrap(),
         mode: decode_mode(Some(formats.effect.0)).unwrap(),
         sequence: seq,
+        virtual_files: false,
     }
 }
 

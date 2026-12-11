@@ -1,6 +1,7 @@
 // SFTP v3 framing over an authenticated OpenSSH subsystem. Requests share the
 // stream and replies are matched by id. Remote strings and counts are bounded
 // before allocating.
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -163,7 +164,7 @@ struct Shared {
 
 impl Shared {
     fn fail(&self, message: &str) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock_or_recover();
         pending.failure.get_or_insert_with(|| message.to_owned());
         let mut waiters: Vec<_> = pending.waiters.drain().map(|(_, waiter)| waiter).collect();
         waiters.extend(pending.version.take());
@@ -178,7 +179,7 @@ impl Shared {
     async fn send(&self, kind: u8, number: u32, payload: &[u8]) -> Result<()> {
         #[cfg(test)]
         {
-            self.request_counts.lock().unwrap()[kind as usize] += 1;
+            self.request_counts.lock_or_recover()[kind as usize] += 1;
         }
         let mut packet = Vec::with_capacity(9 + payload.len());
         packet.extend_from_slice(&((5 + payload.len()) as u32).to_be_bytes());
@@ -225,7 +226,7 @@ async fn read_replies(shared: Weak<Shared>, mut output: BufReader<ChildStdout>) 
             Err(error) => return shared.fail(error.message()),
         };
         let waiter = {
-            let mut pending = shared.pending.lock().unwrap();
+            let mut pending = shared.pending.lock_or_recover();
             if reply[0] == Reply::Version as u8 {
                 pending.version.take()
             } else {
@@ -263,12 +264,14 @@ impl Pipe {
         let (sender, reply) = oneshot::channel();
         let number = self.0.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         {
-            let mut pending = self.0.pending.lock().unwrap();
+            let mut pending = self.0.pending.lock_or_recover();
             if let Some(failure) = &pending.failure {
                 return Err(Error::Transport(failure.clone()));
             }
             if pending.waiters.insert(number, sender).is_some() {
-                return Err(Error::Transport("Too many SFTP requests are pending.".into()));
+                return Err(Error::Transport(
+                    "Too many SFTP requests are pending.".into(),
+                ));
             }
         }
         // Remove the waiter if the packet never reaches the writer.
@@ -276,7 +279,7 @@ impl Pipe {
         impl Drop for Unsent<'_> {
             fn drop(&mut self) {
                 if !self.2 {
-                    self.0.pending.lock().unwrap().waiters.remove(&self.1);
+                    self.0.pending.lock_or_recover().waiters.remove(&self.1);
                 }
             }
         }
@@ -290,7 +293,7 @@ impl Pipe {
     }
     #[cfg(test)]
     pub fn request_counts(&self) -> [usize; 256] {
-        *self.0.request_counts.lock().unwrap()
+        *self.0.request_counts.lock_or_recover()
     }
 }
 
@@ -329,7 +332,7 @@ impl Wire {
         if !self.initialized {
             let (sender, version) = oneshot::channel();
             {
-                let mut pending = self.pipe.0.pending.lock().unwrap();
+                let mut pending = self.pipe.0.pending.lock_or_recover();
                 if let Some(failure) = &pending.failure {
                     return Err(Error::Transport(failure.clone()));
                 }

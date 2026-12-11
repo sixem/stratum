@@ -3,6 +3,7 @@
 // Queries are read-only catalog work, but repeated keystrokes can ask the same
 // question several times while the catalog revision is unchanged. This module
 // keeps that cache policy away from lifecycle and worker code.
+use crate::sync::MutexExt;
 use std::sync::{atomic::Ordering, Arc};
 
 use crate::domain::{
@@ -92,7 +93,7 @@ impl IndexedSearchHandle {
         }
         let key = normalize_drive_key(drive_path);
         let mount = {
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             if !state.volumes.verified.contains(&key) {
                 return false;
             }
@@ -103,7 +104,7 @@ impl IndexedSearchHandle {
                 return false;
             }
             // Physical verification can race a settings change or unmount.
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             state.volumes.verified.contains(&key) && state.volumes.mounted.get(&key) == Some(&mount)
         })
     }
@@ -129,7 +130,7 @@ impl IndexedSearchHandle {
         // A drive letter can change between background checks. Check the
         // physical binding before either the cache lookup or the SQL read.
         let (revision, mounts) = {
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             (self.catalog_revision(), state.volumes.verified_mounts())
         };
         let volumes = mounts
@@ -147,8 +148,7 @@ impl IndexedSearchHandle {
         let cached = cache_key.as_ref().and_then(|key| {
             self.inner
                 .query_cache
-                .lock()
-                .expect("indexed search query cache lock")
+                .lock_or_recover()
                 .get(key, revision, &volumes)
         });
         let mut page = match cached {
@@ -159,11 +159,12 @@ impl IndexedSearchHandle {
                     cancellation.check()?;
                 }
                 if let Some(key) = cache_key {
-                    self.inner
-                        .query_cache
-                        .lock()
-                        .expect("indexed search query cache lock")
-                        .store(key, revision, volumes.clone(), page.clone());
+                    self.inner.query_cache.lock_or_recover().store(
+                        key,
+                        revision,
+                        volumes.clone(),
+                        page.clone(),
+                    );
                 }
                 page
             }
@@ -179,7 +180,7 @@ impl IndexedSearchHandle {
         if self.catalog_revision() != revision {
             // Unmount or invalidation can race a read. Exclude any result
             // whose original binding is no longer in the verified scope.
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             let current = state.volumes.verified_mounts();
             page.matches.retain(|hit| {
                 hit.drive_path.as_ref().is_some_and(|drive| {
@@ -205,11 +206,7 @@ impl IndexedSearchHandle {
     }
 
     pub(super) fn clear_query_cache(&self) {
-        self.inner
-            .query_cache
-            .lock()
-            .expect("indexed search query cache lock")
-            .clear();
+        self.inner.query_cache.lock_or_recover().clear();
     }
 }
 

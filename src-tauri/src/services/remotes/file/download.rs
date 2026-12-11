@@ -1,7 +1,7 @@
 // Stream a whole download without holding the session lock. Reads stay in flight
 // on the session's pipe while each block is written to disk.
 use super::{metadata, open_regular, ReadStream, WINDOW_BYTES};
-use crate::services::remotes::{browse::check_path, Remotes, Session};
+use crate::services::remotes::{browse::check_path, ProfileSession, Session};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
@@ -41,9 +41,7 @@ impl Drop for DownloadHandle {
 }
 
 pub(in crate::services::remotes) async fn download_to(
-    remotes: &Remotes,
-    profile: &str,
-    session_id: u32,
+    sftp: ProfileSession<'_>,
     path: &str,
     output: &mut (impl tokio::io::AsyncWrite + Unpin),
     modified_time: ModifiedTime,
@@ -52,7 +50,7 @@ pub(in crate::services::remotes) async fn download_to(
 ) -> Result<(), String> {
     checkpoint()?;
     check_path(path, false).map_err(|e| e.message().to_owned())?;
-    let session = remotes.current(profile, Some(session_id))?;
+    let session = sftp.current()?;
     let handle = {
         let mut wire = session.wire.lock().await;
         session.complete(open_regular(&mut wire, path), 60).await?
@@ -101,7 +99,7 @@ pub(in crate::services::remotes) async fn download_to(
                 .await?
         };
         // An open handle still reads the original if its directory entry was replaced.
-        let named = remotes.stat(profile, session_id, path).await?;
+        let named = sftp.stat(path).await?;
         if final_handle != version
             || named.kind() != 0o100000
             || named.size != Some(size)

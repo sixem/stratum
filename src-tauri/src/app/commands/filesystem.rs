@@ -1,4 +1,5 @@
 // Filesystem-centric command handlers.
+use super::workers::{run_blocking, run_blocking_value};
 use crate::domain::filesystem as fs;
 use crate::services::indexed_search;
 use crate::services::operation_events::{EntryKind, OperationEvents};
@@ -7,7 +8,9 @@ use crate::services::watch;
 use std::path::Path;
 use tauri::Manager;
 
-fn queue_indexed_search_reconcile(
+// Asks the search index to recheck paths a command changed. A failure only
+// delays the index, so it is logged instead of failing the command.
+fn queue_index_reconcile(
     indexed_search: indexed_search::IndexedSearchHandle,
     paths: Vec<String>,
     context: &'static str,
@@ -17,58 +20,11 @@ fn queue_indexed_search_reconcile(
     }
 }
 
-fn queue_reconcile_after_create(
+// Runs a filesystem command on a blocking worker and, when it succeeds, queues
+// `reconcile_paths` for the search index.
+async fn run_then_reconcile<T, F>(
     indexed_search: indexed_search::IndexedSearchHandle,
-    paths: Vec<String>,
-    context: &'static str,
-) {
-    queue_indexed_search_reconcile(indexed_search, paths, context);
-}
-
-fn queue_reconcile_after_copy(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    source_paths: &[String],
-    destination: &str,
-    context: &'static str,
-) {
-    let reconcile_paths = build_expected_destination_paths(source_paths, destination);
-    queue_indexed_search_reconcile(indexed_search, reconcile_paths, context);
-}
-
-fn queue_reconcile_after_move(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    source_paths: &[String],
-    destination: &str,
-    context: &'static str,
-) {
-    let destination_paths = build_expected_destination_paths(source_paths, destination);
-    let mut reconcile_paths = source_paths.to_vec();
-    reconcile_paths.extend(destination_paths);
-    queue_indexed_search_reconcile(indexed_search, reconcile_paths, context);
-}
-
-fn queue_reconcile_after_move_paths(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    removed_paths: Vec<String>,
-    created_paths: Vec<String>,
-    context: &'static str,
-) {
-    let mut reconcile_paths = removed_paths;
-    reconcile_paths.extend(created_paths);
-    queue_indexed_search_reconcile(indexed_search, reconcile_paths, context);
-}
-
-fn queue_reconcile_after_delete(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    paths: Vec<String>,
-    context: &'static str,
-) {
-    queue_indexed_search_reconcile(indexed_search, paths, context);
-}
-
-async fn run_reconcile_after_create_command<T, F>(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    paths: Vec<String>,
+    reconcile_paths: Vec<String>,
     context: &'static str,
     command: F,
 ) -> Result<T, String>
@@ -76,64 +32,16 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
 {
-    let result = tauri::async_runtime::spawn_blocking(command)
-        .await
-        .map_err(|err| err.to_string())??;
-    queue_reconcile_after_create(indexed_search, paths, context);
+    let result = run_blocking(command).await?;
+    queue_index_reconcile(indexed_search, reconcile_paths, context);
     Ok(result)
 }
 
-async fn run_reconcile_after_copy_command<T, F>(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    source_paths: Vec<String>,
-    destination: String,
-    context: &'static str,
-    command: F,
-) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
-{
-    let result = tauri::async_runtime::spawn_blocking(command)
-        .await
-        .map_err(|err| err.to_string())??;
-    queue_reconcile_after_copy(indexed_search, &source_paths, &destination, context);
-    Ok(result)
-}
-
-async fn run_reconcile_after_move_command<T, F>(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    source_paths: Vec<String>,
-    destination: String,
-    context: &'static str,
-    command: F,
-) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
-{
-    let result = tauri::async_runtime::spawn_blocking(command)
-        .await
-        .map_err(|err| err.to_string())??;
-    queue_reconcile_after_move(indexed_search, &source_paths, &destination, context);
-    Ok(result)
-}
-
-async fn run_reconcile_after_delete_command<T, F>(
-    indexed_search: indexed_search::IndexedSearchHandle,
-    paths: Vec<String>,
-    context: &'static str,
-    command: F,
-) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
-{
-    let result = tauri::async_runtime::spawn_blocking(command)
-        .await
-        .map_err(|err| err.to_string())??;
-    queue_reconcile_after_delete(indexed_search, paths, context);
-    Ok(result)
+// A move changes both its sources and the entries it creates in the destination.
+fn moved_entry_paths(sources: &[String], destination: &str) -> Vec<String> {
+    let mut paths = sources.to_vec();
+    paths.extend(build_expected_destination_paths(sources, destination));
+    paths
 }
 
 fn build_expected_destination_paths(paths: &[String], destination: &str) -> Vec<String> {
@@ -171,9 +79,7 @@ pub async fn list_drives() -> Vec<String> {
 
 #[tauri::command]
 pub async fn drive_info(path: String) -> Result<fs::DriveInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || fs::drive_info(path))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || fs::drive_info(path)).await
 }
 
 #[tauri::command]
@@ -182,10 +88,9 @@ pub async fn ensure_dir(
     path: String,
 ) -> Result<(), String> {
     let indexed_search = indexed_search.inner().clone();
-    let reconcile_path = path.clone();
-    run_reconcile_after_create_command(
+    run_then_reconcile(
         indexed_search,
-        vec![reconcile_path],
+        vec![path.clone()],
         "ensure_dir",
         move || fs::ensure_dir(path),
     )
@@ -200,10 +105,9 @@ pub async fn create_folder(
 ) -> Result<(), String> {
     let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
-    let reconcile_path = path.clone();
-    run_reconcile_after_create_command(
+    run_then_reconcile(
         indexed_search,
-        vec![reconcile_path],
+        vec![path.clone()],
         "create_folder",
         move || events.create_entry(path, EntryKind::Directory),
     )
@@ -222,7 +126,7 @@ pub async fn create_tracked_folder(
         .join(&name)
         .to_string_lossy()
         .into_owned();
-    run_reconcile_after_create_command(
+    run_then_reconcile(
         indexed_search.inner().clone(),
         vec![path],
         "create_tracked_folder",
@@ -238,7 +142,7 @@ pub async fn remove_created_folder_if_empty(
     folder: fs::CreatedFolder,
 ) -> Result<bool, String> {
     let events = events.inner().clone();
-    run_reconcile_after_delete_command(
+    run_then_reconcile(
         indexed_search.inner().clone(),
         vec![folder.path.clone()],
         "remove_created_folder_if_empty",
@@ -255,10 +159,9 @@ pub async fn create_file(
 ) -> Result<(), String> {
     let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
-    let reconcile_path = path.clone();
-    run_reconcile_after_create_command(
+    run_then_reconcile(
         indexed_search,
-        vec![reconcile_path],
+        vec![path.clone()],
         "create_file",
         move || events.create_entry(path, EntryKind::File),
     )
@@ -270,9 +173,7 @@ pub async fn list_dir(
     path: String,
     options: Option<fs::ListDirOptions>,
 ) -> Result<fs::ListDirResult, String> {
-    tauri::async_runtime::spawn_blocking(move || fs::list_dir(path, options))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || fs::list_dir(path, options)).await
 }
 
 #[tauri::command]
@@ -280,9 +181,7 @@ pub async fn list_dir_with_parent(
     path: String,
     options: Option<fs::ListDirOptions>,
 ) -> Result<fs::ListDirWithParentResult, String> {
-    tauri::async_runtime::spawn_blocking(move || fs::list_dir_with_parent(path, options))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || fs::list_dir_with_parent(path, options)).await
 }
 
 #[tauri::command]
@@ -298,11 +197,8 @@ pub async fn stat_dir_children(
     paths: Vec<String>,
     show_hidden: Option<bool>,
 ) -> Result<fs::DirChildrenResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        fs::stat_dir_children(folder, paths, show_hidden.unwrap_or(true))
-    })
-    .await
-    .map_err(|error| error.to_string())
+    run_blocking_value(move || fs::stat_dir_children(folder, paths, show_hidden.unwrap_or(true)))
+        .await
 }
 
 #[tauri::command]
@@ -330,11 +226,10 @@ pub async fn matching_drop_paths(
     paths: Vec<std::path::PathBuf>,
     allow_missing: Option<bool>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         fs::file_identity::matching_drop_paths(&destination, paths, allow_missing.unwrap_or(false))
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -378,9 +273,7 @@ pub(crate) async fn acknowledge_local_overwrite(
 pub async fn inspect_overwrite_targets(
     paths: Vec<std::path::PathBuf>,
 ) -> Result<fs::transfer::OverwriteTargets, String> {
-    tauri::async_runtime::spawn_blocking(move || fs::transfer::inspect_overwrite_targets(paths))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || fs::transfer::inspect_overwrite_targets(paths)).await
 }
 
 #[tauri::command]
@@ -388,9 +281,7 @@ pub async fn plan_copy_entries(
     paths: Vec<String>,
     destination: String,
 ) -> Result<fs::CopyPlan, String> {
-    tauri::async_runtime::spawn_blocking(move || fs::plan_copy_entries(paths, destination))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || fs::plan_copy_entries(paths, destination)).await
 }
 
 #[tauri::command]
@@ -405,21 +296,17 @@ pub async fn copy_entries(
 ) -> Result<fs::CopyReport, String> {
     let manager = transfer_manager.inner().clone();
     let indexed_search = indexed_search.inner().clone();
-    let reconcile_sources = paths.clone();
-    let reconcile_destination = destination.clone();
-    run_reconcile_after_copy_command(
-        indexed_search,
-        reconcile_sources,
-        reconcile_destination,
-        "copy_entries",
-        move || manager.copy_entries(window, paths, destination, options, transfer_id),
-    )
+    let reconcile_paths = build_expected_destination_paths(&paths, &destination);
+    run_then_reconcile(indexed_search, reconcile_paths, "copy_entries", move || {
+        manager.copy_entries(window, paths, destination, options, transfer_id)
+    })
     .await
 }
 
+// The index handle comes from the webview's app state rather than its own
+// `State` argument, which keeps the command within Clippy's argument limit.
 #[tauri::command]
 pub async fn transfer_entries(
-    indexed_search: tauri::State<'_, indexed_search::IndexedSearchHandle>,
     transfer_manager: tauri::State<'_, transfer_manager::TransferManagerHandle>,
     webview: tauri::Webview,
     paths: Vec<String>,
@@ -435,7 +322,6 @@ pub async fn transfer_entries(
             use crate::platform::windows::{
                 dragdrop::IncomingDrops, file_names::has_ambiguous_trailing_space,
             };
-            use tauri::Manager;
 
             if !matches!(
                 options.as_ref().and_then(|options| options.mode),
@@ -457,13 +343,14 @@ pub async fn transfer_entries(
     let _ = drop_stage;
 
     let manager = transfer_manager.inner().clone();
-    let indexed_search = indexed_search.inner().clone();
-    let reconcile_sources = paths.clone();
-    let reconcile_destination = destination.clone();
-    run_reconcile_after_move_command(
+    let indexed_search = webview
+        .state::<indexed_search::IndexedSearchHandle>()
+        .inner()
+        .clone();
+    let reconcile_paths = moved_entry_paths(&paths, &destination);
+    run_then_reconcile(
         indexed_search,
-        reconcile_sources,
-        reconcile_destination,
+        reconcile_paths,
         "transfer_entries",
         move || {
             manager.transfer_entries(
@@ -510,9 +397,7 @@ pub async fn cancel_transfer_job(
 ) -> Result<bool, String> {
     let manager = transfer_manager.inner().clone();
     // Canceling a queued drop may release its staged files.
-    tauri::async_runtime::spawn_blocking(move || manager.cancel_job(job_id.trim()))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || manager.cancel_job(job_id.trim())).await
 }
 
 #[tauri::command]
@@ -526,13 +411,9 @@ pub async fn delete_entries(
 ) -> Result<fs::DeleteReport, String> {
     let manager = transfer_manager.inner().clone();
     let indexed_search = indexed_search.inner().clone();
-    let reconcile_paths = paths.clone();
-    run_reconcile_after_delete_command(
-        indexed_search,
-        reconcile_paths,
-        "delete_entries",
-        move || manager.delete_entries(window, paths, transfer_id, expected_identities),
-    )
+    run_then_reconcile(indexed_search, paths.clone(), "delete_entries", move || {
+        manager.delete_entries(window, paths, transfer_id, expected_identities)
+    })
     .await
 }
 
@@ -546,13 +427,9 @@ pub async fn trash_entries(
 ) -> Result<fs::TrashReport, String> {
     let manager = transfer_manager.inner().clone();
     let indexed_search = indexed_search.inner().clone();
-    let reconcile_paths = paths.clone();
-    run_reconcile_after_delete_command(
-        indexed_search,
-        reconcile_paths,
-        "trash_entries",
-        move || manager.trash_entries(window, paths, transfer_id),
-    )
+    run_then_reconcile(indexed_search, paths.clone(), "trash_entries", move || {
+        manager.trash_entries(window, paths, transfer_id)
+    })
     .await
 }
 
@@ -564,11 +441,8 @@ pub async fn restore_recycle_items(
 ) -> Result<fs::RestoreRecycleReport, String> {
     let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
-    let report =
-        tauri::async_runtime::spawn_blocking(move || events.restore_recycle_items(receipt_id))
-            .await
-            .map_err(|err| err.to_string())??;
-    queue_reconcile_after_create(
+    let report = run_blocking(move || events.restore_recycle_items(receipt_id)).await?;
+    queue_index_reconcile(
         indexed_search,
         report.restored_paths.clone(),
         "restore_recycle_items",
@@ -580,9 +454,7 @@ pub async fn restore_recycle_items(
 pub async fn validate_batch_rename(
     requests: Vec<fs::BatchRenameRequest>,
 ) -> Result<Vec<Option<String>>, String> {
-    tauri::async_runtime::spawn_blocking(move || fs::validate_batch_rename(requests))
-        .await
-        .map_err(|error| error.to_string())
+    run_blocking_value(move || fs::validate_batch_rename(requests)).await
 }
 
 #[tauri::command]
@@ -597,15 +469,13 @@ pub async fn rename_entry(
     let events = events.inner().clone();
     let indexed_search = indexed_search.inner().clone();
     let reconcile_source = path.clone();
-    let renamed = tauri::async_runtime::spawn_blocking(move || {
+    let renamed = run_blocking(move || {
         events.rename(operation_id.as_deref(), path, new_name, expected_identity)
     })
-    .await
-    .map_err(|err| err.to_string())??;
-    queue_reconcile_after_move_paths(
+    .await?;
+    queue_index_reconcile(
         indexed_search,
-        vec![reconcile_source],
-        vec![renamed.path.clone()],
+        vec![reconcile_source, renamed.path.clone()],
         "rename_entry",
     );
     Ok(renamed)
@@ -650,7 +520,7 @@ async fn update_dir_watch(
     generation: Option<u64>,
     restart: bool,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let target = target.as_deref();
         let installed = state.set_target(
             pane.unwrap_or_default(),
@@ -669,5 +539,4 @@ async fn update_dir_watch(
         Ok(())
     })
     .await
-    .map_err(|err| err.to_string())?
 }

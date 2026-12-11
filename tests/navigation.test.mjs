@@ -4,7 +4,7 @@ import { folderPathKey } from "../src/lib/paths.ts";
 import { DirectoryCache } from "../src/hooks/domain/filesystem/directoryCache.ts";
 import { buildQueryKey, DirectoryRequests } from "../src/hooks/domain/filesystem/directoryRequests.ts";
 import { nextMetadataBatch } from "../src/hooks/domain/metadata/metadataBatch.ts";
-import { jumpThroughTabHistory } from "../src/hooks/domain/session/tabHistoryStacks.ts";
+import { jumpThroughTabHistory } from "../src/lib/tabHistoryStacks.ts";
 
 const byName = { sort: { key: "name", dir: "asc" }, search: "" };
 const open = (requests, path, cached = false, options) =>

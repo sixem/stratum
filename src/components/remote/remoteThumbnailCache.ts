@@ -1,5 +1,5 @@
 // Share small previews across tabs for the lifetime of an SSH session.
-import { invoke } from "@tauri-apps/api/core";
+import { beginRemoteThumbnail, cancelRemoteThumbnail, readRemoteThumbnail } from "@/api/remotes";
 import { remoteSessionRequest } from "@/modules/remoteSessionRequest";
 import { useSettingsStore } from "@/modules/settings.store";
 import { canPreviewRemoteVideo, type RemoteEntry } from "./remoteDirectory";
@@ -82,10 +82,9 @@ export function requestRemoteThumbnail(profileId: string, sessionId: number, ent
   const work = canPreviewRemoteVideo(entry)
     ? requestRemoteVideoThumbnail(profileId, sessionId, entry, controller.signal)
     : remoteSessionRequest(controller.signal,
-      () => invoke<string>("remote_begin_thumbnail", remote),
-      requestId => invoke<string | null>("remote_thumbnail", { ...remote, requestId, path: entry.path,
-        cacheMb: useSettingsStore.getState().thumbnailCacheMb }),
-      requestId => invoke("remote_cancel_thumbnail", { ...remote, requestId }));
+      () => beginRemoteThumbnail(remote),
+      requestId => readRemoteThumbnail(remote, entry.path, useSettingsStore.getState().thumbnailCacheMb, requestId),
+      requestId => cancelRemoteThumbnail(remote, requestId));
   const request: PendingThumbnail = { controller, consumers: 0, settled: false, promise: Promise.resolve(null) };
   request.promise = work
     .then(image => {

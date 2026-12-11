@@ -153,7 +153,7 @@ export const useShellViewInteractions = ({
   const mainLoading = dataPipeline.blockReveal;
   useLayoutEffect(() => {
     const root = mainRef.current;
-    if (!root || mainLoading || tabSession.activeTab?.kind === "remote") return;
+    if (!root || mainLoading || tabSession.activeTab?.kind === "remote" || tabSession.activeTab?.kind === "device") return;
     currentMainGallery.current = mainGallery;
     const unregister = registerMainPreview({
       getGallery: () => mainGallery,

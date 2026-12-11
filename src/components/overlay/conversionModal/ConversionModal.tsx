@@ -1,11 +1,12 @@
 // Conversion planning modal: thin container that wires feature-local model
 // state into smaller presentational sections.
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { DialogCloseButton } from "@/components/overlay/DialogCloseButton";
 import { WindowDragRegion } from "@/components/primitives";
 import { useModalFocusTrap } from "@/hooks";
 import { isPlainEscape, releaseInputFocusOnEscape } from "@/hooks/ui/inputs/inputFocus";
-import { useShellStore } from "@/modules";
+import { ensureFfmpegStatus, useFfmpegStore } from "@/modules";
+import { showFfmpegSetupPrompt } from "@/components/overlay/FfmpegSetupPrompt";
 import { findRuleFormat } from "./conversionModalConfig";
 import type {
   ConversionModalDraft,
@@ -43,7 +44,7 @@ export const ConversionModal = ({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const shouldCloseRef = useRef(false);
-  const availability = useShellStore(state => state.availability);
+  const ffmpeg = useFfmpegStore(state => state.status);
   const model = useConversionModalModel({
     open,
     request,
@@ -60,13 +61,25 @@ export const ConversionModal = ({
     initialFocusRef: cancelButtonRef,
   });
 
+  // Videos need FFmpeg. Check when the dialog opens with videos (cached after the first
+  // time) and explain how to get it if it's missing.
+  const needsFfmpeg = open && model.hasVideoItems;
+  useEffect(() => {
+    if (!needsFfmpeg) return;
+    let active = true;
+    void ensureFfmpegStatus().then((status) => {
+      if (active && !status.available) showFfmpegSetupPrompt();
+    });
+    return () => { active = false; };
+  }, [needsFfmpeg]);
+
   if (!open || !request || !draft) return null;
 
   // An invalid configured path can still resolve to a working automatic installation.
-  const ffmpegStatus = model.hasVideoItems && availability && (!availability.ffmpeg || availability.ffmpegMessage)
+  const ffmpegStatus = model.hasVideoItems && ffmpeg && (!ffmpeg.available || ffmpeg.message)
     ? {
-        available: availability.ffmpeg,
-        detail: availability.ffmpegMessage ?? "Choose ffmpeg.exe in Settings.",
+        available: ffmpeg.available,
+        detail: ffmpeg.message ?? "Choose ffmpeg.exe in Settings.",
       }
     : null;
 
@@ -124,6 +137,7 @@ export const ConversionModal = ({
                 runInProgress={model.runInProgress}
                 onOutputModeChange={model.setOutputMode}
                 onSuffixChange={model.setSuffix}
+                onSetUpFfmpeg={showFfmpegSetupPrompt}
               />
               <ConversionRuleSection
                 request={request}

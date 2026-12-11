@@ -1,0 +1,34 @@
+// "FFmpeg needed" dialog content, shown inside the shared prompt panel.
+
+.ffmpeg-setup {
+  display: grid;
+  gap: 10px;
+  max-width: 460px;
+}
+
+.ffmpeg-setup-text {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.ffmpeg-setup-detail,
+.ffmpeg-setup-error {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ffmpeg-setup-detail {
+  color: var(--muted);
+}
+
+.ffmpeg-setup-error {
+  color: var(--danger, #e5534b);
+}
+
+.ffmpeg-setup .prompt-actions {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}

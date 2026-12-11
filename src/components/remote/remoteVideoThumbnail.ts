@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { prepareRemoteVideoThumbnail, storeRemoteVideoThumbnail } from "@/api/remotes";
 import { releasePreviewGrant } from "@/api/preview";
 import { buildPreviewUrl } from "@/lib/previewUrl";
 import { useSettingsStore } from "@/modules/settings.store";
@@ -53,18 +53,14 @@ function frame(url: string, signal: AbortSignal): Promise<string | null> {
 export function requestRemoteVideoThumbnail(profileId: string, sessionId: number, entry: RemoteEntry, signal: AbortSignal) {
   const run = async () => {
     if (signal.aborted) return null;
-    const prepared = await invoke<{ token: string | null; cached: string | null }>("prepare_remote_video_thumbnail", {
-      profileId, sessionId, path: entry.path,
-    });
+    const prepared = await prepareRemoteVideoThumbnail({ profileId, sessionId }, entry.path);
     if (prepared.cached) return signal.aborted ? null : prepared.cached;
     if (!prepared.token) return null;
     try {
       if (signal.aborted) return null;
       const image = await frame(buildPreviewUrl(prepared.token), signal);
       if (!image || signal.aborted) return null;
-      return await invoke<string | null>("store_remote_video_thumbnail", {
-        token: prepared.token, image, cacheMb: useSettingsStore.getState().thumbnailCacheMb,
-      });
+      return await storeRemoteVideoThumbnail(prepared.token, image, useSettingsStore.getState().thumbnailCacheMb);
     } finally {
       void releasePreviewGrant(prepared.token).catch(() => {});
     }

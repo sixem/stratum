@@ -3,7 +3,7 @@
 use super::{
     remote_copy,
     tree::{remote_private_mkdir, remote_remove, remote_rename},
-    Direction, Transfer,
+    Direction, ProfileSession, Transfer,
 };
 use crate::{
     domain::filesystem::staging::{rename_new, StageDirectory},
@@ -54,9 +54,7 @@ pub(super) async fn copy(
             journal.destination_identity(id, &stage.identity().map_err(|e| e.to_string())?)?;
             let result = async {
                 let (payload, kind) = super::tree::download_entry_with_contents(
-                    &job.remotes,
-                    &job.profile,
-                    job.session,
+                    ProfileSession::new(&job.remotes, &job.profile, job.session),
                     source,
                     &path,
                     copied,
@@ -122,9 +120,8 @@ pub(super) async fn copy(
             journal.destination_identity(id, "created")?;
             let result = async {
                 let (payload, kind) = remote_copy::copy_entry(
-                    &job.remotes,
-                    (&job.profile, job.session),
-                    (dest_profile, *dest_session),
+                    ProfileSession::new(&job.remotes, &job.profile, job.session),
+                    ProfileSession::new(&job.remotes, dest_profile, *dest_session),
                     source,
                     &stage,
                     copied,

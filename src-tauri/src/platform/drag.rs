@@ -13,7 +13,7 @@ pub enum DragOutcome {
 #[cfg(target_os = "windows")]
 mod payload;
 #[cfg(target_os = "windows")]
-pub(crate) use payload::prepare_drag;
+pub(crate) use payload::{prepare_drag, prepare_shell_item_drag, PreparedDrag};
 
 #[cfg(target_os = "windows")]
 mod source {
@@ -98,7 +98,12 @@ mod source {
             ActiveDrag::Entries
         }));
         // The Shell supplies its standard drop source, cursors and drag image.
-        let effect = unsafe { SHDoDragDrop(hwnd, &data, None::<&IDropSource>, DRAG_EFFECTS) }
+        let effects = if prepared.copy_only() {
+            DROPEFFECT_COPY
+        } else {
+            DRAG_EFFECTS
+        };
+        let effect = unsafe { SHDoDragDrop(hwnd, &data, None::<&IDropSource>, effects) }
             .map_err(|err| err.to_string())?;
         Ok(outcome_from_effect(effect))
     }

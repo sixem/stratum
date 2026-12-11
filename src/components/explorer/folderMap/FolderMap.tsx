@@ -1,6 +1,6 @@
 // A folder graph scoped to one visit. Only visible, explicitly expanded branches read the filesystem.
+import { beginRemoteListing, cancelRemoteListing, listRemoteFolder } from "@/api/remotes";
 import { type CSSProperties, type MouseEvent, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listDir } from "@/api/fs";
 import { useSettingsStore } from "@/modules/settings.store";
 import { FileTypeIcon } from "@/components/icons/fileIcons";
@@ -121,9 +121,9 @@ export default function FolderMap({
       if (sessionId === undefined) throw new Error("Host disconnected.");
       const remote = { profileId: hostId, sessionId };
       const listing = await remoteListingRequest(signal,
-        () => invoke<string>("remote_begin_listing", remote),
-        listingId => invoke<{ entries: FileEntry[] }>("remote_list", { ...remote, path, listingId }),
-        listingId => invoke("remote_cancel_listing", { ...remote, listingId }));
+        () => beginRemoteListing(remote),
+        listingId => listRemoteFolder(remote, path, listingId),
+        listingId => cancelRemoteListing(remote, listingId));
       signal.throwIfAborted();
       const folders = listing.entries.filter(entry => entry.isDir && (showHidden || !entry.name.startsWith(".")));
       folders.sort((a, b) => compareFolderEntries(a, b, nameSort, true));

@@ -3,6 +3,7 @@
 export type KeybindAction =
   | "newTab"
   | "closeTab"
+  | "refresh"
   | "openIndexedSearch"
   | "quickMove"
   | "undo"
@@ -47,6 +48,13 @@ export const KEYBIND_DEFINITIONS: KeybindDefinition[] = [
     label: "Close tab",
     description: "Close the current tab.",
     default: "Control+w",
+  },
+  {
+    id: "refresh",
+    label: "Refresh",
+    description: "Reload the folder in the focused pane, including remote folders.",
+    default: "F5",
+    keywords: "reload update",
   },
   {
     id: "openIndexedSearch",
@@ -207,8 +215,6 @@ export const RESERVED_KEYBIND_DEFINITIONS = [
   { combo: "ContextMenu", label: "Context menu" },
   { combo: "Shift+F10", label: "Windows context menu" },
   { combo: "Escape", label: "Cancel" },
-  { combo: "Control+r", label: "Refresh" },
-  { combo: "F5", label: "Refresh" },
   { combo: "Control+1", label: "Tab 1" },
   { combo: "Control+2", label: "Tab 2" },
   { combo: "Control+3", label: "Tab 3" },

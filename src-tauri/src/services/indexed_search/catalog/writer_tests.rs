@@ -436,10 +436,10 @@ fn uncertain_path_casing_rolls_back_the_whole_reconcile_batch() {
     insert_test_paths(&store, &retained);
 
     let mut writer = store.begin_write().unwrap();
-    assert!(!writer
+    assert!(writer
         .remove_path_trees(&[r"C:\Earlier.txt".to_owned(), r"C:\mixed\CASE_%".to_owned()])
         .unwrap()
-        .is_some());
+        .is_none());
     drop(writer);
 
     let mut expected = retained.to_vec();
@@ -560,10 +560,10 @@ fn new_paths_need_a_consistent_indexed_ancestor_spelling() {
     insert_test_paths(&store, &[r"c:\Parent", r"D:\pArEnT"]);
 
     let mut ambiguous = store.begin_write().unwrap();
-    assert!(!ambiguous
+    assert!(ambiguous
         .remove_path_trees(&[r"C:\pArEnT\new\leaf.txt".into()])
         .unwrap()
-        .is_some());
+        .is_none());
     drop(ambiguous);
 
     let mut canonical = store.begin_write().unwrap();
@@ -668,10 +668,7 @@ fn benchmark_catalog_insert_batches() {
             let tx = connection.transaction().unwrap();
             for batch in rows.chunks(2048) {
                 if grouped {
-                    assert_eq!(
-                        insert_records(&tx, batch, false).unwrap(),
-                        batch.len()
-                    );
+                    assert_eq!(insert_records(&tx, batch, false).unwrap(), batch.len());
                 } else {
                     let mut insert = tx.prepare_cached("INSERT INTO indexed_entries(path,normalized_name,kind,size_bytes) VALUES(?,?,?,?)").unwrap();
                     for entry in batch {

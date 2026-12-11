@@ -13,6 +13,7 @@ use crate::domain::filesystem::{
     CompletedTransferItem, TransferControlCallback, TransferProgressCallback,
     TransferProgressUpdate,
 };
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -205,13 +206,7 @@ impl DeleteOperationState {
         let root_path = self.root_for_path(path).unwrap_or_else(|| path.to_string());
         self.root_failures
             .entry(root_path.clone())
-            .or_insert_with(|| {
-                format!(
-                    "{}: {}",
-                    root_path,
-                    WinError::from_hresult(hrdelete).to_string()
-                )
-            });
+            .or_insert_with(|| format!("{}: {}", root_path, WinError::from_hresult(hrdelete)));
     }
 }
 
@@ -235,7 +230,7 @@ impl ShellDeleteProgressSink {
 
 impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
     fn StartOperations(&self) -> WinResult<()> {
-        let mut state = self.state.lock().expect("delete progress lock");
+        let mut state = self.state.lock_or_recover();
         state.check_control()
     }
 
@@ -312,7 +307,7 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
         dwflags: u32,
         psiitem: windows::core::Ref<'_, IShellItem>,
     ) -> WinResult<()> {
-        let mut state = self.state.lock().expect("delete progress lock");
+        let mut state = self.state.lock_or_recover();
         state.check_control()?;
         let path = ShellDeleteProgressSink::shell_item_path(psiitem);
         // When an item cannot go to the Recycle Bin (for example, a path inside it
@@ -347,7 +342,7 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
         hrdelete: HRESULT,
         psinewlycreated: windows::core::Ref<'_, IShellItem>,
     ) -> WinResult<()> {
-        let mut state = self.state.lock().expect("delete progress lock");
+        let mut state = self.state.lock_or_recover();
         let path = ShellDeleteProgressSink::shell_item_path(psiitem);
         let recycled = psinewlycreated.as_ref().is_some();
         let identity = path
@@ -408,7 +403,7 @@ impl IFileOperationProgressSink_Impl for ShellDeleteProgressSink_Impl {
     }
 
     fn UpdateProgress(&self, _iworktotal: u32, _iworksofar: u32) -> WinResult<()> {
-        let mut state = self.state.lock().expect("delete progress lock");
+        let mut state = self.state.lock_or_recover();
         state.check_control()
     }
 

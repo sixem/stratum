@@ -41,7 +41,7 @@ pub(super) fn version(path: &Path) -> Result<(), String> {
                     _ => Err("did not identify itself as FFmpeg".into()),
                 };
             }
-            Ok(Some(status)) => return Err(format!("version check failed ({status})")),
+            Ok(Some(status)) => return Err(describe_failure(status)),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             result => {
                 let _ = child.kill();
@@ -51,5 +51,25 @@ pub(super) fn version(path: &Path) -> Result<(), String> {
                     .map_or_else(|| "version check timed out".into(), |err| err.to_string()));
             }
         }
+    }
+}
+
+// Windows reports loader failures as NTSTATUS exit codes. Name the common ones, since
+// with the error mode Stratum sets, no Windows message box explains them.
+fn describe_failure(status: std::process::ExitStatus) -> String {
+    const STATUS_DLL_NOT_FOUND: u32 = 0xC000_0135;
+    const STATUS_ENTRYPOINT_NOT_FOUND: u32 = 0xC000_0139;
+    const STATUS_INVALID_IMAGE_FORMAT: u32 = 0xC000_007B;
+    match status.code().map(|code| code as u32) {
+        Some(STATUS_DLL_NOT_FOUND) => {
+            "is missing DLL files it needs. Reinstall FFmpeg, or use a full build".into()
+        }
+        Some(STATUS_ENTRYPOINT_NOT_FOUND) => {
+            "doesn't match the DLL files beside it. Reinstall FFmpeg".into()
+        }
+        Some(STATUS_INVALID_IMAGE_FORMAT) => {
+            "is damaged or built for a different version of Windows".into()
+        }
+        _ => format!("version check failed ({status})"),
     }
 }

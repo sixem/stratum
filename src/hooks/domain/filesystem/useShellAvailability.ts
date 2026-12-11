@@ -1,40 +1,34 @@
-// Recheck when the FFmpeg override changes or the user reopens Settings after installing it.
-import { useEffect, useRef } from "react";
+// Finds the shells offered in menus. This only looks for files, so it runs at startup
+// and again when Settings opens, in case a shell was installed meanwhile. FFmpeg is
+// checked separately and only when needed (see modules/ffmpegStore).
+import { useEffect } from "react";
 import { getShellAvailability } from "@/api";
 import { useShellStore } from "@/modules";
 
 type UseShellAvailabilityOptions = {
   enabled: boolean;
-  ffmpegPath: string;
   settingsOpen: boolean;
 };
 
-export const useShellAvailability = ({ enabled, ffmpegPath, settingsOpen }: UseShellAvailabilityOptions) => {
+export const useShellAvailability = ({ enabled, settingsOpen }: UseShellAvailabilityOptions) => {
   const availability = useShellStore((state) => state.availability);
   const setAvailability = useShellStore((state) => state.setAvailability);
-  const checkedPath = useRef<string | null>(null);
+  const recheck = settingsOpen || availability === null;
 
   useEffect(() => {
-    if (!enabled || (!settingsOpen && checkedPath.current === ffmpegPath)) return;
+    if (!enabled || !recheck) return;
     let mounted = true;
-    checkedPath.current = null;
-    setAvailability(null);
-    void getShellAvailability(ffmpegPath)
+    void getShellAvailability()
       .then((result) => {
-        if (!mounted) return;
-        checkedPath.current = ffmpegPath;
-        setAvailability(result);
+        if (mounted) setAvailability(result);
       })
       .catch(() => {
-        if (mounted) setAvailability({
-          pwsh: false, wsl: false, ffmpeg: false, ffmpegPath: null,
-          ffmpegMessage: "Couldn't check FFmpeg on this computer.",
-        });
+        if (mounted) setAvailability({ pwsh: false, wsl: false });
       });
     return () => {
       mounted = false;
     };
-  }, [enabled, ffmpegPath, settingsOpen, setAvailability]);
+  }, [enabled, recheck, setAvailability]);
 
   return availability;
 };

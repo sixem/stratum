@@ -1,5 +1,5 @@
 // A single budget covers all temporary contents created for one drop.
-use super::DropDataError;
+use super::{progress::StagingProgress, DropDataError};
 use std::fs::File;
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
@@ -34,6 +34,7 @@ pub(in crate::platform::windows::dragdrop) struct StagingBudget {
     entries_left: usize,
     bytes_left: u64,
     volume: Option<StagingVolume>,
+    progress: Option<StagingProgress>,
 }
 
 impl StagingBudget {
@@ -52,7 +53,30 @@ impl StagingBudget {
             entries_left: MAX_ITEMS,
             bytes_left: volume.available_bytes()?,
             volume: Some(volume),
+            progress: None,
         })
+    }
+
+    /// Reports this staging run in a Windows progress dialog, if one is given.
+    pub(in crate::platform::windows::dragdrop) fn with_progress(
+        mut self,
+        progress: Option<StagingProgress>,
+    ) -> Self {
+        self.progress = progress;
+        self
+    }
+
+    /// Shows the progress dialog, if any. `total` is the expected byte count.
+    pub(in crate::platform::windows::dragdrop) fn start_progress(&mut self, total: Option<u64>) {
+        if let Some(progress) = &mut self.progress {
+            progress.start(total);
+        }
+    }
+
+    pub(in crate::platform::windows::dragdrop) fn begin_item(&self, name: &str) {
+        if let Some(progress) = &self.progress {
+            progress.begin_item(name);
+        }
     }
 
     #[cfg(test)]
@@ -61,6 +85,7 @@ impl StagingBudget {
             entries_left: entries,
             bytes_left: bytes,
             volume: None,
+            progress: None,
         }
     }
 
@@ -102,6 +127,9 @@ impl StagingBudget {
                 .ok_or(DropDataError::InsufficientSpace)?;
             file.write_all(chunk)
                 .map_err(DropDataError::from_staging_io)?;
+            if let Some(progress) = &mut self.progress {
+                progress.advance(chunk.len() as u64)?;
+            }
         }
         Ok(())
     }

@@ -107,7 +107,8 @@ export const useAppKeybinds = ({
     [modalOpen, contextMenuOpen],
   );
 
-  const remote = tabs.some(tab => tab.id === activeTabId && tab.kind === "remote");
+  // Remote and phone panes handle their own view keys.
+  const remote = tabs.some(tab => tab.id === activeTabId && (tab.kind === "remote" || tab.kind === "device"));
   const canHandleViewKeybind = useCallback(() => {
     if (!canHandleGlobalKeybind()) return false;
     if (remote || blockReveal || useBottomPaneStore.getState().active) return false;
@@ -284,6 +285,7 @@ export const useAppKeybinds = ({
 
   const handleRefreshKeybind = useCallback((_event: KeyboardEvent) => {
     if (!canHandleGlobalKeybind()) return false;
+    // A remote tab handles the same keybind itself, for whichever pane has focus.
     if (remote) return false;
     onRefresh();
     return true;
@@ -313,6 +315,7 @@ export const useAppKeybinds = ({
       undo: handleUndoKeybind,
       newTab: handleNewTabKeybind,
       closeTab: handleCloseTabKeybind,
+      refresh: handleRefreshKeybind,
       openIndexedSearch: handleOpenIndexedSearchKeybind,
       quickMove: handleQuickMoveKeybind,
       deleteSelection: handleDeleteSelectionKeybind,
@@ -349,6 +352,7 @@ export const useAppKeybinds = ({
       handleOpenIndexedSearchKeybind,
       handlePreviewItemKeybind,
       handleQuickMoveKeybind,
+      handleRefreshKeybind,
       handleRenameSelectionKeybind,
       handleUndoKeybind,
       mainRef,
@@ -362,7 +366,6 @@ export const useAppKeybinds = ({
     () => {
       const map: Record<string, (event: KeyboardEvent) => boolean> = {
         Escape: handleClearSelectionKeybind,
-        F5: handleRefreshKeybind,
         "Control+a": handleSelectAllKeybind,
         "Control+c": () => handleClipboardSelection("copy"),
         "Control+x": () => handleClipboardSelection("move"),
@@ -372,7 +375,6 @@ export const useAppKeybinds = ({
         [REOPEN_CLOSED_TAB_KEYBIND]: handleReopenClosedTabKeybind,
         ContextMenu: () => handleContextMenuKeybind(false),
         "Shift+F10": () => handleContextMenuKeybind(true),
-        "Control+r": handleRefreshKeybind,
       };
       for (let index = 1; index <= 9; index += 1) {
         map[`Control+${index}`] = () => handleSelectTabIndex(index);
@@ -386,7 +388,6 @@ export const useAppKeybinds = ({
       handleContextMenuKeybind,
       handlePasteSelectionKeybind,
       handleReopenClosedTabKeybind,
-      handleRefreshKeybind,
       handleSelectAllKeybind,
       handleSelectTabIndex,
     ],

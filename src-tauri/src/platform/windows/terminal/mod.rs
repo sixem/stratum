@@ -2,6 +2,7 @@
 mod directory;
 pub(crate) mod fonts;
 mod process;
+use crate::sync::MutexExt;
 use std::collections::HashMap;
 use std::io::{PipeWriter, Read, Write};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
@@ -63,7 +64,7 @@ impl Session {
                 WaitForSingleObject(child.as_raw_handle() as _, u32::MAX);
                 TerminateJobObject(closing_job.as_raw_handle() as _, 1);
             }
-            let console = closing_console.lock().unwrap().take();
+            let console = closing_console.lock_or_recover().take();
             drop(console);
         });
         Self {
@@ -98,16 +99,16 @@ impl Terminals {
     }
 
     pub(crate) fn cancel_update(&self) {
-        self.0.lock().unwrap().installing_update = false;
+        self.0.lock_or_recover().installing_update = false;
     }
 
     pub(crate) fn requires_confirmation(&self) -> bool {
-        !self.0.lock().unwrap().sessions.is_empty()
+        !self.0.lock_or_recover().sessions.is_empty()
     }
 
     pub(crate) fn clear(&self, label: &str) {
         if label == "main" {
-            let sessions = std::mem::take(&mut self.0.lock().unwrap().sessions);
+            let sessions = std::mem::take(&mut self.0.lock_or_recover().sessions);
             for session in sessions.values().flatten() {
                 stop(session);
             }
@@ -116,8 +117,7 @@ impl Terminals {
     fn get(&self, webview: &Webview, id: u32) -> Result<Arc<Session>, String> {
         owner(webview)?;
         self.0
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .sessions
             .get(&id)
             .and_then(Option::as_ref)
@@ -158,7 +158,7 @@ pub(crate) async fn terminal_open(
 ) -> Result<OpenedTerminal, String> {
     owner(&webview)?;
     let id = {
-        let mut registry = state.0.lock().unwrap();
+        let mut registry = state.0.lock_or_recover();
         if registry.installing_update {
             return Err("Stratum is restarting for an update.".into());
         }
@@ -181,7 +181,7 @@ pub(crate) async fn terminal_open(
     .await
     .map_err(|e| e.to_string())
     .and_then(|result| result);
-    let mut registry = state.0.lock().unwrap();
+    let mut registry = state.0.lock_or_recover();
     match opened {
         Ok((session, directory)) => {
             // A reload or window close also invalidates opens still in flight.
@@ -306,7 +306,7 @@ pub(crate) async fn terminal_resize(
 ) -> Result<(), String> {
     let session = state.get(&webview, id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let console = session.console.lock().unwrap();
+        let console = session.console.lock_or_recover();
         if let Some(console) = console.as_ref() {
             console.resize(cols, rows).map_err(|e| e.to_string())?;
         }
@@ -323,7 +323,7 @@ pub(crate) fn terminal_close(
     id: u32,
 ) -> Result<(), String> {
     owner(&webview)?;
-    if let Some(Some(session)) = state.0.lock().unwrap().sessions.remove(&id) {
+    if let Some(Some(session)) = state.0.lock_or_recover().sessions.remove(&id) {
         stop(&session);
     }
     Ok(())

@@ -32,13 +32,13 @@ pub(crate) fn delete_entries(
             &mut on_progress,
             &mut on_control,
         )?;
-        return Ok(DeleteReport {
+        Ok(DeleteReport {
             removed_roots: report.removed_roots,
             deleted: report.completed_paths.len(),
             skipped,
             cancelled: report.cancelled,
             failures: report.failures,
-        });
+        })
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -73,7 +73,7 @@ fn legacy_delete_entries(
         if let Some(callback) = on_control.as_mut() {
             if let Err(error) = callback() {
                 report.cancelled = true;
-                if error.trim() != "Transfer cancelled" {
+                if !super::transfer::is_transfer_cancelled(&error) {
                     return Err(error);
                 }
                 break;

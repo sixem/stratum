@@ -7,9 +7,10 @@ use super::super::{
 };
 use super::upload_journal::UploadTrack;
 use super::EntryKind;
-use super::{destination, download_file, upload_file, valid_windows_name, Remotes};
+use super::{destination, download_file, upload_file, valid_windows_name};
 use crate::domain::filesystem::staging::{rename_new, StageDirectory};
 use crate::domain::filesystem::transfer::{CopiedMoveSources, PinnedMoveSource};
+use crate::services::remotes::ProfileSession;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -23,24 +24,17 @@ type Checkpoint<'a> = &'a mut dyn FnMut() -> Result<(), String>;
 type Progress<'a> = &'a mut dyn FnMut(u64, u64);
 
 pub(crate) async fn download_entry(
-    remotes: &Remotes,
-    profile: &str,
-    session: u32,
+    sftp: ProfileSession<'_>,
     path: &str,
     folder: &Path,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
 ) -> Result<(PathBuf, EntryKind), String> {
-    download_entry_with_contents(
-        remotes, profile, session, path, folder, None, checkpoint, progress,
-    )
-    .await
+    download_entry_with_contents(sftp, path, folder, None, checkpoint, progress).await
 }
 
 pub(super) async fn download_entry_with_contents(
-    remotes: &Remotes,
-    profile: &str,
-    session: u32,
+    sftp: ProfileSession<'_>,
     path: &str,
     folder: &Path,
     copied: Option<&mut super::move_source::CopiedSource>,
@@ -48,25 +42,19 @@ pub(super) async fn download_entry_with_contents(
     progress: Progress<'_>,
 ) -> Result<(PathBuf, EntryKind), String> {
     checkpoint()?;
-    match remotes.stat(profile, session, path).await?.kind() {
-        0o100000 => download_file(
-            remotes, profile, session, path, folder, copied, checkpoint, progress,
-        )
-        .await
-        .map(|path| (path, EntryKind::File)),
-        0o040000 => download_tree(
-            remotes, profile, session, path, folder, copied, checkpoint, progress,
-        )
-        .await
-        .map(|path| (path, EntryKind::Directory)),
+    match sftp.stat(path).await?.kind() {
+        0o100000 => download_file(sftp, path, folder, copied, checkpoint, progress)
+            .await
+            .map(|path| (path, EntryKind::File)),
+        0o040000 => download_tree(sftp, path, folder, copied, checkpoint, progress)
+            .await
+            .map(|path| (path, EntryKind::Directory)),
         _ => Err("Links and special files cannot be copied.".into()),
     }
 }
 
 async fn download_tree(
-    remotes: &Remotes,
-    profile: &str,
-    session: u32,
+    sftp: ProfileSession<'_>,
     source: &str,
     folder: &Path,
     mut copied: Option<&mut super::move_source::CopiedSource>,
@@ -94,14 +82,14 @@ async fn download_tree(
             if depth > MAX_DEPTH {
                 return Err("The folder is nested too deeply to copy.".into());
             }
-            let attrs = remotes.stat(profile, session, &remote).await?;
+            let attrs = sftp.stat(&remote).await?;
             if attrs.kind() != 0o040000 {
                 return Err("A source folder changed during copying.".into());
             }
             let modified = attrs
                 .modified
                 .ok_or("The server did not provide a folder modification time.")?;
-            let listing = remotes.list(profile, &remote, Some(session)).await?;
+            let listing = sftp.list(&remote).await?;
             if listing.omitted_entries > 0 {
                 return Err(
                     "Some remote names cannot be represented; the folder was not copied.".into(),
@@ -133,9 +121,7 @@ async fn download_tree(
                     let file_bytes = std::cell::Cell::new(0u64);
                     let base = completed_bytes;
                     download_file(
-                        remotes,
-                        profile,
-                        session,
+                        sftp,
                         &child,
                         &local,
                         copied.as_deref_mut(),
@@ -152,7 +138,7 @@ async fn download_tree(
         }
         for (path, modified) in checked {
             checkpoint()?;
-            let attrs = remotes.stat(profile, session, &path).await?;
+            let attrs = sftp.stat(&path).await?;
             if attrs.kind() != 0o040000 || attrs.modified != Some(modified) {
                 return Err("A source folder changed during copying.".into());
             }
@@ -292,49 +278,31 @@ pub(in crate::services::remotes) async fn remote_rename(
 }
 
 pub(crate) async fn upload_entry(
-    remotes: &Remotes,
-    profile: &str,
-    session_id: u32,
+    sftp: ProfileSession<'_>,
     source: &Path,
     folder: &str,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
 ) -> Result<(String, EntryKind), String> {
-    upload_entry_inner(
-        remotes, profile, session_id, source, folder, checkpoint, progress, None,
-    )
-    .await
+    upload_entry_inner(sftp, source, folder, checkpoint, progress, None).await
 }
 
 // Collect the exact objects copied, so move cleanup never rediscovers a tree.
 pub(super) async fn upload_move_tree(
-    remotes: &Remotes,
-    profile: &str,
-    session_id: u32,
+    sftp: ProfileSession<'_>,
     source: &Path,
     folder: &str,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
     copied: &mut CopiedMoveSources,
 ) -> Result<String, String> {
-    upload_entry_inner(
-        remotes,
-        profile,
-        session_id,
-        source,
-        folder,
-        checkpoint,
-        progress,
-        Some(copied),
-    )
-    .await
-    .map(|(path, _)| path)
+    upload_entry_inner(sftp, source, folder, checkpoint, progress, Some(copied))
+        .await
+        .map(|(path, _)| path)
 }
 
 async fn upload_entry_inner(
-    remotes: &Remotes,
-    profile: &str,
-    session_id: u32,
+    sftp: ProfileSession<'_>,
     source: &Path,
     folder: &str,
     checkpoint: Checkpoint<'_>,
@@ -353,11 +321,9 @@ async fn upload_entry_inner(
         if copied.is_some() {
             return Err("The source folder changed before copying.".into());
         }
-        return upload_file(
-            remotes, profile, session_id, source, folder, checkpoint, progress,
-        )
-        .await
-        .map(|path| (path, EntryKind::File));
+        return upload_file(sftp, source, folder, checkpoint, progress)
+            .await
+            .map(|path| (path, EntryKind::File));
     }
     check_path(folder, false).map_err(|e| e.message().to_owned())?;
     let name = source
@@ -370,7 +336,7 @@ async fn upload_entry_inner(
     let id = super::upload_journal::stage_id()?;
     let stage = super::upload_journal::upload_stage_path(folder, &id);
     check_path(&stage, false).map_err(|e| e.message().to_owned())?;
-    let session = remotes.current(profile, Some(session_id))?;
+    let session = sftp.current()?;
     let origin = source.to_string_lossy();
     let track = UploadTrack::start(&session, folder, &stage, &id, ("", &origin))?;
     if let Err(error) = remote_mkdir(&session, &stage).await {
@@ -460,9 +426,7 @@ async fn upload_entry_inner(
                             let file_bytes = std::cell::Cell::new(0u64);
                             let base = completed_bytes;
                             let uploaded = upload_file(
-                                remotes,
-                                profile,
-                                session_id,
+                                sftp,
                                 &entry.path(),
                                 &remote,
                                 checkpoint,
@@ -516,6 +480,7 @@ async fn upload_entry_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::remotes::Remotes;
 
     #[test]
     #[ignore = "set STRATUM_SFTP_TEST_HOST and STRATUM_SFTP_TEST_FOLDER to an empty test directory"]
@@ -544,9 +509,7 @@ mod tests {
             fs::write(source.join("nested").join("b.txt"), b"beta").unwrap();
             let transferred = std::cell::Cell::new(0);
             let cancelled = upload_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &source,
                 &remote,
                 &mut || {
@@ -567,9 +530,7 @@ mod tests {
                 .entries
                 .is_empty());
             let (target, _) = upload_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &source,
                 &remote,
                 &mut || Ok(()),
@@ -579,9 +540,7 @@ mod tests {
             .unwrap();
             let transferred = std::cell::Cell::new(0);
             let cancelled = download_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &target,
                 &output,
                 &mut || {
@@ -597,9 +556,7 @@ mod tests {
             assert_eq!(cancelled.unwrap_err(), "Cancelled");
             assert!(fs::read_dir(&output).unwrap().next().is_none());
             let (local, _) = download_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &target,
                 &output,
                 &mut || Ok(()),
@@ -614,9 +571,7 @@ mod tests {
             );
             assert!(local.join("empty").is_dir());
             assert!(download_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &target,
                 &output,
                 &mut || Ok(()),
@@ -625,9 +580,7 @@ mod tests {
             .await
             .is_err());
             assert!(upload_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &source,
                 &remote,
                 &mut || Ok(()),
@@ -641,9 +594,7 @@ mod tests {
             remote_mkdir(&session, &empty_target).await.unwrap();
             fs::write(empty_source.join("must-not-appear"), b"new").unwrap();
             assert!(upload_entry(
-                &remotes,
-                "tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "tree-test", conn.session_id),
                 &empty_source,
                 &remote,
                 &mut || Ok(()),
@@ -692,9 +643,7 @@ mod tests {
             ));
             fs::create_dir(&folder).unwrap();
             assert!(download_entry(
-                &remotes,
-                "unsafe-tree-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "unsafe-tree-test", conn.session_id),
                 &source,
                 &folder,
                 &mut || Ok(()),

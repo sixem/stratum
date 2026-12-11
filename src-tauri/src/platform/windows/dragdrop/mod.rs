@@ -9,6 +9,7 @@ use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, DROPEFFECT, DROPEFFECT_NONE};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 
+mod clipboard;
 mod data;
 mod delivery;
 mod effects;
@@ -20,6 +21,7 @@ mod staging;
 #[cfg(test)]
 mod tests;
 
+pub use clipboard::stage_clipboard_files;
 #[cfg(test)]
 pub(crate) use leases::tests::claimed_test_file;
 pub use leases::IncomingDrops;
@@ -35,7 +37,7 @@ use delivery::{emit, DropDelivery};
 use effects::DropAction;
 
 use stage_slots::StageSlots;
-use staging::ReceivedFiles;
+use staging::{ReceivedFiles, StagingProgress};
 
 fn extract_drop_paths_for_transfer(
     data: &IDataObject,
@@ -51,16 +53,19 @@ fn extract_drop_paths_for_transfer(
         // returns. Only direct filesystem paths support moving the originals.
         return staging::prepare_hdrop_paths(paths, slots)?.materialize();
     }
-    materialize_virtual_drop(data, slots)
+    materialize_virtual_drop(data, slots, || None)
 }
 
+// `progress` is used by whichever format the source provides. File
+// descriptors are tried first; they carry sizes, so the dialog can show a total.
 fn materialize_virtual_drop(
     data: &IDataObject,
     slots: &StageSlots,
+    progress: impl Fn() -> Option<StagingProgress>,
 ) -> Result<ReceivedFiles, DropDataError> {
-    match materialize_virtual_paths(data, slots)? {
+    match materialize_virtual_paths(data, slots, progress())? {
         Some(files) => Ok(files),
-        None => shell::materialize_shell_id_list_paths(data, slots),
+        None => shell::materialize_shell_id_list_paths(data, slots, progress()),
     }
 }
 

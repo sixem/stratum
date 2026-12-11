@@ -1,7 +1,7 @@
 // Durable records for remote deletions that may be interrupted after staging.
 use super::{
     operations::{recover_delete_stage, SelectedEntry},
-    recovery::{ActiveMove, RecoveryJournal},
+    recovery::{ActiveMove, RecoveredTransfers, RecoveryJournal},
     Remotes,
 };
 use rusqlite::params;
@@ -116,16 +116,20 @@ impl RecoveryJournal {
 
 // Never continue deleting on reconnect. Restore the surviving item if it is safe
 // to do so, and clearly warn when deletion may already have removed children.
+// Outcomes are added to `report`, which reconnect recovery shares with moves.
 pub(super) async fn recover_interrupted_deletes(
     remotes: &Remotes,
     journal: &RecoveryJournal,
     host: &str,
     profile: &str,
     session: u32,
-    restored: &mut Vec<String>,
-    warnings: &mut Vec<String>,
-    notices: &mut Vec<String>,
+    report: &mut RecoveredTransfers,
 ) -> Result<(), String> {
+    let RecoveredTransfers {
+        restored,
+        warnings,
+        delete_notice_ids: notices,
+    } = report;
     for entry in journal.deletes_for_host(host)? {
         let Ok(_active) = ActiveMove::start(&entry.id) else {
             continue;
@@ -151,7 +155,10 @@ pub(super) async fn recover_interrupted_deletes(
             Err(error) => {
                 let state = if entry.deleting { "deleting" } else { "staged" };
                 if !journal.reviewed_source("delete", &entry.id, state)? {
-                    warnings.push(format!("Interrupted deletion of {}: {error} Check {}/item on {}.", entry.original, entry.stage, entry.host));
+                    warnings.push(format!(
+                        "Interrupted deletion of {}: {error} Check {}/item on {}.",
+                        entry.original, entry.stage, entry.host
+                    ));
                 }
             }
         }

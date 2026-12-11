@@ -8,7 +8,7 @@ import {
   openPathWithDialog,
   openPathWithHandler,
 } from "@/api";
-import { useClipboardStore, usePromptStore, useSettingsStore } from "@/modules";
+import { hasClipboardFiles, useClipboardStore, usePromptStore, useSettingsStore } from "@/modules";
 import { clearMoveDestinations, useRecentMoveDestinations } from "@/modules/recentMoveStore";
 import type {
   ContextMenuItem,
@@ -126,7 +126,7 @@ export const useEntryMenuItems = ({
     const canGroupSelection = hasTargets && currentFolderKey && actionTargets.every((path) =>
       folderPathKey(getParentPath(path) ?? "") === currentFolderKey);
     const pasteTarget = target.isDir ? target.path : currentPath;
-    const canPaste = Boolean((clipboard?.paths.length || remoteClipboard?.entries.length) && pasteTarget);
+    const canPaste = Boolean((hasClipboardFiles(clipboard) || remoteClipboard?.entries.length) && pasteTarget);
 
     const handleDeleteEntries = async (paths: string[]) => {
       const report = await onDeleteEntries(paths);

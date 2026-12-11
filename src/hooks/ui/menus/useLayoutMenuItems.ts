@@ -1,6 +1,6 @@
 // Builds context menu items for the empty layout area (paste, shells, sort).
 import { useMemo } from "react";
-import { useClipboardStore } from "@/modules";
+import { hasClipboardFiles, useClipboardStore } from "@/modules";
 import type { ContextMenuItem, ShellAvailability, ShellKind, SortState } from "@/types";
 import { useSortMenuItems } from "./useSortMenuItems";
 import { useCreateEntryPrompt } from "../app/useCreateEntryPrompt";
@@ -44,7 +44,7 @@ export const useLayoutMenuItems = ({
 
   return useMemo<ContextMenuItem[]>(() => {
     const targetPath = currentPath;
-    const canPaste = Boolean(onPaste && (clipboard?.paths.length || remoteClipboard?.entries.length) && targetPath);
+    const canPaste = Boolean(onPaste && (hasClipboardFiles(clipboard) || remoteClipboard?.entries.length) && targetPath);
     const canCreate = Boolean(targetPath && (onCreateFolder || onCreateFile));
     const showPwsh = Boolean(menuOpenPwsh && shellAvailability?.pwsh);
     const showWsl = Boolean(menuOpenWsl && shellAvailability?.wsl);

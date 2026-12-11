@@ -4,7 +4,10 @@ use super::{file_contents_format, file_descriptor_format, with_medium, DropDataE
 use crate::platform::windows::{
     dragdrop::{
         stage_slots::StageSlots,
-        staging::{copy_stream, DropStage, ReceivedFiles, StagingBudget, MAX_DEPTH, MAX_ITEMS},
+        staging::{
+            copy_stream, DropStage, ReceivedFiles, StagingBudget, StagingProgress, MAX_DEPTH,
+            MAX_ITEMS,
+        },
     },
     file_names::plain_component,
 };
@@ -46,6 +49,7 @@ impl Descriptor {
 pub(super) fn materialize(
     data: &IDataObject,
     slots: &StageSlots,
+    progress: Option<StagingProgress>,
 ) -> Result<Option<ReceivedFiles>, DropDataError> {
     let descriptor_format = FORMATETC {
         cfFormat: file_descriptor_format(),
@@ -62,7 +66,7 @@ pub(super) fn materialize(
         return Ok(None);
     };
     let stage = DropStage::new(slots)?;
-    let budget = StagingBudget::for_directory(stage.path())?;
+    let budget = StagingBudget::for_directory(stage.path())?.with_progress(progress);
     materialize_selection(stage, descriptors, budget, |item, file, budget| {
         write_contents(data, item, file, budget)
     })
@@ -150,7 +154,11 @@ fn materialize_selection(
     // Validate names and known sizes before creating any files. Unknown sizes
     // are charged as their contents arrive, just like known sizes.
     let mut declared_bytes_left = budget.remaining_bytes();
+    let mut declared_total = Some(0u64);
     for item in &items {
+        if !item.directory {
+            declared_total = declared_total.zip(item.size).map(|(sum, size)| sum + size);
+        }
         for (index, component) in item.components().enumerate() {
             if index >= MAX_DEPTH {
                 return Err(DropDataError::TooDeep);
@@ -166,6 +174,7 @@ fn materialize_selection(
         }
     }
 
+    budget.start_progress(declared_total);
     let mut directories = HashMap::<PathBuf, PathBuf>::new();
     let mut suffixes = HashMap::new();
     let mut roots = Vec::new();
@@ -194,6 +203,7 @@ fn materialize_selection(
                 })
                 .map_err(DropDataError::from_staging_io)?;
                 if item.size != Some(0) {
+                    budget.begin_item(name);
                     write(&item, &mut file, &mut budget)?;
                 }
                 destination = path;
@@ -268,7 +278,7 @@ fn write_contents(
     // A failure reading a supplied stream invalidates the whole staging tree.
     // Try another format only if the source did not supply the stream.
     if let Some(result) = with_medium(data, &format, |medium| {
-        let stream = unsafe { (&*medium.u.pstm).as_ref() }.ok_or(DropDataError::InvalidSource)?;
+        let stream = unsafe { (*medium.u.pstm).as_ref() }.ok_or(DropDataError::InvalidSource)?;
         copy_stream(stream, item.size, file, budget)
     }) {
         return result;

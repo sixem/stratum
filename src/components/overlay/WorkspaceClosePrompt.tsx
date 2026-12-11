@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { PressButton } from "@/components/primitives/PressButton";
 import { toMessage } from "@/lib";
-import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
+import { captureWorkspaceLayout } from "@/modules/captureWorkspaceLayout";
 import { usePromptStore } from "@/modules";
 import type { PromptConfig } from "@/modules";
 import { getWorkspaceChanges, saveWorkspaceChanges } from "@/modules/workspaceStore";

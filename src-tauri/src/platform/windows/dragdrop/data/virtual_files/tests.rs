@@ -212,6 +212,8 @@ fn ole_virtual_content_uses_original_index_and_excludes_hglobal_padding() {
     records[size..size + 4].copy_from_slice(&3u32.to_ne_bytes());
     give(file_descriptor_format(), -1, &records);
     give(file_contents_format(), 1, b"ABCpadding");
-    let received = materialize(&data, &StageSlots::default()).unwrap().unwrap();
+    let received = materialize(&data, &StageSlots::default(), None)
+        .unwrap()
+        .unwrap();
     assert_eq!(fs::read(&received.paths[0]).unwrap(), b"ABC");
 }

@@ -6,7 +6,7 @@ import type { CreatedFolder } from "@/types/fs";
 import { entryExists, formatFailures, getParentPath, toMessage } from "@/lib";
 import { usePromptStore } from "@/modules";
 import type { RenameRequest } from "./fileManager.types";
-import { isTransferCancelledError } from "./transferJobErrors";
+import { isTransferCancelledError } from "@/lib/transferJobErrors";
 
 type UndoFileEntry = {
   from: string;

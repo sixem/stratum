@@ -1,8 +1,7 @@
 // Resolve SFTP submenu rows in the session which will receive the drop.
-import { invoke } from "@tauri-apps/api/core";
+import { beginRemoteListing, cancelRemoteListing, listRemoteFolder, resolveRemoteTarget } from "@/api/remotes";
 import { remoteParent } from "@/lib/remotePaths";
 import type { DropTargetSubmenuItem } from "@/lib/dropTarget";
-import type { RemoteEntry } from "@/components/remote/remoteDirectory";
 import { connectRemote, useRemoteHosts } from "./remoteHosts";
 import { useSettingsStore } from "./settings.store";
 import { remoteListingRequest } from "./remoteListingRequest";
@@ -17,9 +16,9 @@ export async function listRemoteTabFolders(profileId: string, path: string, chil
   const remote = { profileId, sessionId };
   const items: DropTargetSubmenuItem[] = [];
   const listing = children ? await remoteListingRequest(signal,
-    () => invoke<string>("remote_begin_listing", remote),
-    listingId => invoke<{ path: string; entries: RemoteEntry[] }>("remote_list", { ...remote, path, listingId }),
-    listingId => invoke("remote_cancel_listing", { ...remote, listingId }),
+    () => beginRemoteListing(remote),
+    listingId => listRemoteFolder(remote, path, listingId),
+    listingId => cancelRemoteListing(remote, listingId),
   ) : null;
   signal.throwIfAborted();
   if (listing) {
@@ -33,7 +32,7 @@ export async function listRemoteTabFolders(profileId: string, path: string, chil
     const displayed = remoteParent(path);
     let resolved = displayed;
     if (displayed !== "/" && listing?.path !== path) {
-      const target = await invoke<{ path: string; kind: string }>("remote_resolve_target", { ...remote, path: displayed });
+      const target = await resolveRemoteTarget(remote, displayed);
       if (target.kind !== "directory") throw new Error("The parent folder changed.");
       resolved = target.path;
     }

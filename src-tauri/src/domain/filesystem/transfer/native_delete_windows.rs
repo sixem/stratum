@@ -10,6 +10,7 @@ use crate::domain::filesystem::{
     DeleteIdentities, TransferControlCallback, TransferProgressCallback,
 };
 use crate::platform::windows::com::StaComGuard;
+use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -121,6 +122,9 @@ fn shell_delete_pass(
             .map_err(|err| err.to_string())?;
     }
 
+    // The state holds raw callback pointers, so it is neither Send nor Sync. It is only
+    // touched on this STA thread, by this function and the COM progress sink it creates.
+    #[allow(clippy::arc_with_non_send_sync)]
     let sink_state = Arc::new(Mutex::new(DeleteOperationState {
         total_items,
         processed_items: 0,
@@ -160,7 +164,7 @@ fn shell_delete_pass(
         if let Some(handler) = on_control.as_mut() {
             if let Err(error) = handler() {
                 report.cancelled = true;
-                if error.trim() == "Transfer cancelled" {
+                if super::is_transfer_cancelled(&error) {
                     report
                         .remaining_paths
                         .extend(discovery.roots.iter().map(|value| value.path.clone()));
@@ -186,7 +190,7 @@ fn shell_delete_pass(
 
         {
             // Shell callbacks can expand an 8.3 path supplied by the caller.
-            let mut state = sink_state.lock().expect("delete progress lock");
+            let mut state = sink_state.lock_or_recover();
             if let Some(mut selected) = state.roots.remove(&root_key(Path::new(&root.path))) {
                 selected.recycle_identity = identity;
                 state

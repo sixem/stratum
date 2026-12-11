@@ -44,4 +44,13 @@ pub(super) fn append_install_dirs(dirs: &mut Vec<PathBuf>) {
     if let Some(programs) = env::var_os("ProgramFiles") {
         dirs.push(PathBuf::from(programs).join("ffmpeg").join("bin"));
     }
+    // winget links portable packages here, including the one "Install for me" uses.
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        dirs.push(
+            PathBuf::from(local)
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Links"),
+        );
+    }
 }

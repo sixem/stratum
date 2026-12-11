@@ -38,6 +38,7 @@ export {
 export type { PathCrumb, PathCrumbsState } from "./pathCrumbs";
 export { activeDrive, folderPathKey, getParentPath, getPathName, normalizePath, normalizeTypedPath, tabLabel } from "./paths";
 export { entryExists, getDriveKey, toMessage } from "./fsUtils";
+export { commandErrorKind, commandErrorMessage, type CommandErrorKind } from "./commandErrors";
 export { describeFolderError } from "./folderError";
 export { getRenameInputValue, resolveRenameInput } from "./renamePlan";
 export { formatDeleteLabel, getSelectionTargets } from "./selection";

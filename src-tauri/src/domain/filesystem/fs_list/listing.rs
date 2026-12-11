@@ -7,6 +7,7 @@ use super::super::{
 use super::places::home_dir;
 use super::sort::{compare_entry_fields, default_sort_state, normalize_name, EntrySortFields};
 use crate::domain::file_search::{FileSearch, FileSearchFilters};
+use crate::sync::MutexExt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -69,7 +70,7 @@ fn is_list_dir_generation_stale(generation: Option<ScanGeneration>) -> bool {
 }
 
 fn should_cancel_list_dir(generation: Option<ScanGeneration>, scanned: usize) -> bool {
-    if scanned % LIST_DIR_CANCEL_CHECK_INTERVAL != 0 {
+    if !scanned.is_multiple_of(LIST_DIR_CANCEL_CHECK_INTERVAL) {
         return false;
     }
     is_list_dir_generation_stale(generation)
@@ -111,10 +112,10 @@ fn scan_dir_entry(
     };
     #[cfg(not(windows))]
     let is_dir = file_type.is_dir();
-    if filters.has_filters() {
-        if (is_dir && filters.has_size()) || !filters.matches_type(&normalized_name, is_dir) {
-            return None;
-        }
+    if filters.has_filters()
+        && ((is_dir && filters.has_size()) || !filters.matches_type(&normalized_name, is_dir))
+    {
+        return None;
     }
 
     // Pull metadata once when needed so we can derive is_dir + size/modified without
@@ -186,8 +187,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
             && !search.filters.has_filters()
     }) {
         let snapshot = name_snapshots()[options.pane as usize]
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .clone();
         if let Some(snapshot) = snapshot.filter(|snapshot| {
             snapshot.generation == snapshot_generation
@@ -221,12 +221,10 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     let mut unsupported_name_count = 0;
     let mut snapshot_bytes = 0usize;
 
-    let mut scanned = 0;
-    for entry in entries {
+    for (scanned, entry) in entries.enumerate() {
         if should_cancel_list_dir(generation, scanned) {
             return Err(LIST_DIR_CANCEL_MESSAGE.into());
         }
-        scanned += 1;
         let entry = match entry {
             Ok(value) => value,
             Err(_) => continue,
@@ -303,7 +301,7 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     if let Some((_, value)) =
         generation.filter(|_| capture_snapshot && items.len() <= NAME_SNAPSHOT_ENTRY_LIMIT)
     {
-        let mut slot = name_snapshots()[options.pane as usize].lock().unwrap();
+        let mut slot = name_snapshots()[options.pane as usize].lock_or_recover();
         if !is_list_dir_generation_stale(generation) {
             *slot = Some(Arc::new(NameSnapshot {
                 path: target,

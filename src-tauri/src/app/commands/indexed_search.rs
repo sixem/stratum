@@ -1,4 +1,5 @@
 // Indexed-search command handlers.
+use super::workers::{run_blocking, run_blocking_value};
 use std::path::Path;
 
 use tauri::Manager;
@@ -50,9 +51,7 @@ pub fn set_indexed_search_enabled(
 
 #[tauri::command]
 pub async fn list_indexable_drive_roots() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(indexed_search::indexable_drive_roots)
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(indexed_search::indexable_drive_roots).await
 }
 
 #[tauri::command]
@@ -117,9 +116,7 @@ pub async fn query_indexed_path_page(
         .inner()
         .clone();
     let request = indexed_search.start_query_request(request_id.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || indexed_search.query_path_page(query, request))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || indexed_search.query_path_page(query, request)).await
 }
 
 #[tauri::command]
@@ -133,9 +130,7 @@ pub async fn query_indexed_folder_page(
         .inner()
         .clone();
     let request = indexed_search.start_query_request(request_id.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || indexed_search.query_folder_page(query, request))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || indexed_search.query_folder_page(query, request)).await
 }
 
 #[tauri::command]
@@ -147,13 +142,12 @@ pub async fn quick_move_destination_exists(
         .state::<indexed_search::IndexedSearchHandle>()
         .inner()
         .clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_value(move || {
         let path = Path::new(&path);
         absolute_drive_root(path)
             .is_some_and(|drive| indexed_search.verify_searchable_drive(&drive) && path.is_dir())
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 fn absolute_drive_root(path: &Path) -> Option<String> {

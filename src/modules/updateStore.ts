@@ -1,17 +1,13 @@
 // Manual checks and background checks share one request. Only a user action can apply an update.
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { applyAppUpdate, checkAppUpdate, type UpdateRelease } from "@/api/updates";
 import { create } from "zustand";
 import { toMessage } from "@/lib/fsUtils";
 import { APP_VERSION } from "@/constants/app";
 import { useSettingsStore } from "./settings.store";
 import { scheduleUpdate, UPDATE_DAY_MS } from "./updateSchedule";
 
-export type UpdateRelease = {
-  version: string;
-  publishedAt: string;
-  notes: string;
-  action: "install" | "portable" | "msi";
-};
+export type { UpdateRelease };
 type Status = "idle" | "checking" | "current" | "available" | "applying" | "error" | "confirmTerminals";
 type UpdateState = {
   dialogOpen: boolean;
@@ -47,7 +43,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
     if (!release || status !== (confirmedTerminals ? "confirmTerminals" : "available")) return;
     set({ status: "applying", message: null });
     try {
-      await invoke("apply_app_update", { version: release.version, publishedAt: release.publishedAt, confirmedTerminals });
+      await applyAppUpdate(release, confirmedTerminals);
       // Manual downloads open in the browser. A successful installer closes Stratum.
       set({ status: "available", dialogOpen: false });
     } catch (error) {
@@ -89,7 +85,7 @@ export async function checkForUpdates() {
   set({ status: "checking", message: null, release: null, offerVisible: false });
   try {
     if (!isTauri()) throw new Error("Update checks are unavailable in this build.");
-    const release = await invoke<UpdateRelease | null>("check_app_update");
+    const release = await checkAppUpdate();
     const { updateDelayHours, autoCheckUpdates } = useSettingsStore.getState();
     const { eligible, nextCheck } = scheduleUpdate(release?.publishedAt, updateDelayHours, Date.now());
     saveDeadline(eligible ? 0 : nextCheck);

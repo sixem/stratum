@@ -84,6 +84,7 @@ export type {
 export type { ImageConvertOptions, ImageInfo, ImageTargetFormat } from "./images";
 export type { VideoConvertOptions } from "./videos";
 export type { ShellAvailability, ShellKind } from "./shells";
+export type { FfmpegStatus } from "./ffmpeg";
 export type { SortDir, SortKey, SortState } from "./sort";
 export type { Tab } from "./tabs";
 export type {

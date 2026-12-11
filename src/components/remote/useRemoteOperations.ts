@@ -1,17 +1,17 @@
 // Operations shared by the list, grid, empty state, and context menus.
+import { createRemoteEntry, deleteRemoteEntries, listRemoteFolder, renameRemoteEntry } from "@/api/remotes";
 import { useCallback, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { refreshRecovery } from "@/modules/remoteRecovery";
 import { usePromptStore } from "@/modules/promptStore";
 import { useTransferStore } from "@/modules/transferStore";
 import { useBatchRenameStore } from "@/modules/batchRenameStore";
-import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { getPaneDirectory } from "@/modules/paneDirectories";
 import type { LinkedPane } from "@/lib/paneLink";
 import type { BatchRenameRequest } from "@/lib/batchRename";
 import type { RenameCommitReason } from "@/types";
 import type { RemoteEntry } from "./remoteDirectory";
 import { remoteDirectoryChanged } from "./remoteChanges";
-import { getTransferErrorMessage, isTransferCancelledError } from "@/hooks/domain/filesystem/transferJobErrors";
+import { getTransferErrorMessage, isTransferCancelledError } from "@/lib/transferJobErrors";
 import { showRemoteError } from "./remoteErrors";
 
 export function useRemoteOperations(profileId: string, sessionId: number, parent: string, onDeleted: () => void, pane: LinkedPane) {
@@ -20,7 +20,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
   const changed = useCallback((path: string) => remoteDirectoryChanged({ profileId, sessionId, path }), [profileId, sessionId]);
   const create = useCallback(async (folder: string, name: string, directory: boolean) => {
     try {
-      await invoke("remote_create_entry", { profileId, sessionId, parent: folder, name, directory });
+      await createRemoteEntry({ profileId, sessionId }, folder, name, directory);
       changed(folder);
       return true;
     } catch (error) { showRemoteError("Couldn't create item", error); return false; }
@@ -39,7 +39,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
     };
     const validate = async (requests: BatchRenameRequest[]) => {
       checkPane();
-      const listing = await invoke<{ path: string; entries: RemoteEntry[] }>("remote_list", { profileId, sessionId, path: parent });
+      const listing = await listRemoteFolder({ profileId, sessionId }, parent);
       if (listing.path !== parent) throw new Error("The remote folder changed. Refresh and try again.");
       const current = new Map(listing.entries.map(entry => [entry.name, entry]));
       const errors = new Map<string, string>();
@@ -62,7 +62,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
             checkPane();
             const entry = byPath.get(request.path);
             if (!entry) throw new Error("An item is no longer in the selection.");
-            await invoke("remote_rename_entry", { profileId, sessionId, parent, entry, name: request.nextName, operationId });
+            await renameRemoteEntry({ profileId, sessionId }, parent, entry, request.nextName, operationId);
             done++;
           }
         } catch (error) {
@@ -78,7 +78,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
     const entry = target, name = value;
     setTarget(null);
     if (!entry || !name || name === entry.name) return;
-    void invoke("remote_rename_entry", { profileId, sessionId, parent, entry, name })
+    void renameRemoteEntry({ profileId, sessionId }, parent, entry, name)
       .then(() => changed(parent))
       .catch(error => showRemoteError("Couldn't rename item", error));
   }, [target, value, profileId, sessionId, parent, changed]);
@@ -93,9 +93,7 @@ export function useRemoteOperations(profileId: string, sessionId: number, parent
         const work = useTransferStore.getState();
         const job = work.registerJob({ label: "Delete remote items", items: entries.map(entry => entry.path) });
         try {
-          const report = await invoke<{ deleted: number; cancelled: boolean; failures: string[] }>("remote_delete_entries", {
-            profileId, sessionId, parent, entries, transferId: job.id,
-          });
+          const report = await deleteRemoteEntries({ profileId, sessionId }, parent, entries, job.id);
           work.recordJobOutcome(job.id, { failures: report.failures.length });
           if (report.deleted) onDeleted();
           if (report.failures.length) showRemoteError("Some items couldn't be deleted", report.failures.join("\n"));

@@ -40,4 +40,11 @@ pub use manifest::TransferManifestWork;
 pub use overwrite::{inspect_overwrite_targets, OverwriteTargets, OverwriteVersion};
 pub use plan::plan_copy_entries;
 
+/// The error text every cancellable job returns when the user stops it. The
+/// frontend recognises cancellation by this exact text, so never reword it.
 pub(crate) const TRANSFER_CANCELLED_MESSAGE: &str = "Transfer cancelled";
+
+/// Whether an error from a control callback means the user cancelled the job.
+pub(crate) fn is_transfer_cancelled(error: &str) -> bool {
+    error.trim() == TRANSFER_CANCELLED_MESSAGE
+}

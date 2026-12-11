@@ -340,10 +340,8 @@ impl FfmpegProgressSnapshot {
                     self.encoded_seconds = Some(micros / 1_000_000.0);
                 }
             }
-            "speed" => {
-                if !value.is_empty() && value != "N/A" {
-                    self.speed_text = Some(value.to_string());
-                }
+            "speed" if !value.is_empty() && value != "N/A" => {
+                self.speed_text = Some(value.to_string());
             }
             _ => {}
         }

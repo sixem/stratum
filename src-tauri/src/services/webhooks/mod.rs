@@ -22,12 +22,15 @@ use tauri::async_runtime::{spawn, JoinHandle};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{broadcast, Notify};
 
+// Called with the webhook ID and whether its test delivery succeeded.
+type TestFinishedCallback = Box<dyn Fn(&str, bool) + Send + Sync>;
+
 struct Core {
     db: Mutex<Store>,
     wake: Notify,
     capture_wake: Notify,
     changed: Box<dyn Fn() + Send + Sync>,
-    test_finished: Box<dyn Fn(&str, bool) + Send + Sync>,
+    test_finished: TestFinishedCallback,
     errors: Mutex<[Option<String>; 2]>,
 }
 

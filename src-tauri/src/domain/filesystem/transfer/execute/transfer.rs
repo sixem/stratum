@@ -1,6 +1,8 @@
 // Move and cross-drive transfer execution.
 // Replacing by rename needs only the root. Build a manifest when bytes must be copied.
-use super::super::common::{check_transfer_control, existing_entry_kind};
+use super::super::common::{
+    check_transfer_control, existing_entry_kind, BatchPosition, TransferCallbacks,
+};
 use super::super::manifest::{build_manifest_root, TransferManifestRoot};
 use super::super::overwrite::{approved_version, BatchOutput};
 use super::super::strategy::TransferRootStrategy;
@@ -57,8 +59,7 @@ fn execute_transfer_manifest_root(
     root: &TransferManifestRoot,
     staged_root: &Path,
     should_move: bool,
-    processed: usize,
-    total: usize,
+    position: BatchPosition,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<Vec<SourceSnapshot>, String> {
@@ -70,8 +71,7 @@ fn execute_transfer_manifest_root(
                 entry,
                 &root.destination,
                 staged_root,
-                processed,
-                total,
+                position,
                 on_progress,
                 on_control,
             )
@@ -89,12 +89,15 @@ pub(super) fn execute_transfer_root(
     journal: &super::super::recovery::OverwriteJournal,
     strategy: &TransferRootStrategy,
     expected: Option<&EntryIdentity>,
-    processed: usize,
-    total: usize,
-    on_progress: &mut Option<&mut TransferProgressCallback>,
-    on_control: &mut Option<&mut TransferControlCallback>,
+    position: BatchPosition,
+    callbacks: &mut TransferCallbacks<'_>,
     report: &mut TransferReport,
 ) -> Result<TransferOutcome, String> {
+    let BatchPosition { processed, total } = position;
+    let TransferCallbacks {
+        on_progress,
+        on_control,
+    } = callbacks;
     check_transfer_control(on_control)?;
 
     let should_move = strategy.should_move;
@@ -166,8 +169,7 @@ pub(super) fn execute_transfer_root(
         &root,
         &incoming,
         should_move,
-        processed,
-        total,
+        position,
         on_progress,
         on_control,
     )?;

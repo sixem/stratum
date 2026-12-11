@@ -336,7 +336,10 @@ fn cross_volume_replacement_walks_once_when_a_root_rename_cannot_publish() {
     use super::super::transfer::{execute_transfer_root, TransferOutcome};
     use crate::domain::filesystem::{
         transfer::{
-            manifest::DIRECTORY_WALKS, recovery::OverwriteJournal, strategy::classify_transfer_root,
+            common::{BatchPosition, TransferCallbacks},
+            manifest::DIRECTORY_WALKS,
+            recovery::OverwriteJournal,
+            strategy::classify_transfer_root,
         },
         TransferMode, TransferOptions, TransferReport,
     };
@@ -369,10 +372,14 @@ fn cross_volume_replacement_walks_once_when_a_root_rename_cannot_publish() {
         &OverwriteJournal::new(temp.0.join("journal")),
         &strategy,
         None,
-        0,
-        1,
-        &mut None,
-        &mut None,
+        BatchPosition {
+            processed: 0,
+            total: 1,
+        },
+        &mut TransferCallbacks {
+            on_progress: None,
+            on_control: None,
+        },
         &mut report,
     )
     .unwrap();

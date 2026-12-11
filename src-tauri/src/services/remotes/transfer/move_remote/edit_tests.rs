@@ -170,10 +170,13 @@ fn first_source_removal_requires_a_durable_marker_and_partial_restores_survive_r
                     state: "destination_published".into(),
                 })
                 .unwrap();
-            let mut copied =
-                CopiedSource::capture(&remotes, "boundary", session_id, &stage, &mut || Ok(()))
-                    .await
-                    .unwrap();
+            let mut copied = CopiedSource::capture(
+                ProfileSession::new(&remotes, "boundary", session_id),
+                &stage,
+                &mut || Ok(()),
+            )
+            .await
+            .unwrap();
             if !empty {
                 let mut digest = copied.file(&format!("{stage}/copied")).unwrap();
                 digest.update(b"data");
@@ -181,9 +184,7 @@ fn first_source_removal_requires_a_durable_marker_and_partial_restores_survive_r
             }
             let error = copied
                 .remove(
-                    &remotes,
-                    "boundary",
-                    session_id,
+                    ProfileSession::new(&remotes, "boundary", session_id),
                     &stage,
                     &session,
                     &mut || Ok(()),

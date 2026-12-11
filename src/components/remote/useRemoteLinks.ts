@@ -1,10 +1,10 @@
+import { readRemoteLinkTarget, type RemoteLinkTarget } from "@/api/remotes";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { RemoteEntry } from "./remoteDirectory";
 
-export type LinkTarget = { kind: "file" | "directory"; path: string };
+export type LinkTarget = RemoteLinkTarget;
 export const resolveRemoteLink = (profileId: string, sessionId: number, path: string) =>
-  invoke<LinkTarget>("remote_link_target", { profileId, sessionId, path });
+  readRemoteLinkTarget({ profileId, sessionId }, path);
 
 // Only inspect visible links, one at a time, without delaying a directory listing.
 export function useRemoteLinks(entries: RemoteEntry[], visible: RemoteEntry[], profileId: string, sessionId: number) {

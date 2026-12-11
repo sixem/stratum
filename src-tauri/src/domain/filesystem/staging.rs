@@ -105,10 +105,7 @@ pub(super) fn retry_after_sharing<T>(
 ) -> io::Result<T> {
     // Give short-lived handles time to close without waiting indefinitely.
     for _ in 0..7 {
-        if !result
-            .as_ref()
-            .is_err_and(|error| is_sharing_violation(error))
-        {
+        if !result.as_ref().is_err_and(is_sharing_violation) {
             return result;
         }
         std::thread::sleep(std::time::Duration::from_millis(60));

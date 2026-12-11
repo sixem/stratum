@@ -58,3 +58,7 @@ export const queryIndexedFolderPage = (query: { search: string; scopeRoots: stri
 
 export const rebuildIndexedDrive = (drivePath: string) =>
   invoke<boolean>("rebuild_indexed_drive", { drivePath });
+
+// Quick Move checks a typed local destination before offering it.
+export const quickMoveDestinationExists = (path: string) =>
+  invoke<boolean>("quick_move_destination_exists", { path });

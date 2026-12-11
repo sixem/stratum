@@ -16,8 +16,10 @@ use windows::Win32::Storage::FileSystem::{
 
 mod budget;
 mod pinned;
+mod progress;
 pub(super) use budget::{copy_stream, StagingBudget, MAX_DEPTH, MAX_ITEMS};
 pub(super) use pinned::{prepare_hdrop_paths, PinnedDrop, PreparedHdrop};
+pub(super) use progress::StagingProgress;
 
 const DROP_ROOT_DIR: &str = "stratum-drop";
 static DROP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -166,6 +168,9 @@ fn is_reparse(meta: &fs::Metadata) -> bool {
     meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
 }
 
+// The lint warns that this makes files world-writable on Unix. This module is Windows-only,
+// where it just clears the read-only attribute.
+#[allow(clippy::permissions_set_readonly_false)]
 fn clear_readonly(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if is_reparse(&meta) {

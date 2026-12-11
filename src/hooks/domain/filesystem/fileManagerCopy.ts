@@ -11,12 +11,12 @@ import type { BeginFileActivity } from "./useFileActivity";
 import { planDropTransfer, resolveDropTransferConflicts } from "./dropTransferPlanning";
 import { runDropTransfer, showTransferResult } from "./runDropTransfer";
 import { resolveCopyConflicts } from "@/hooks/domain/filesystem/copyConflictResolution";
-import { activeCuts, readRemoteClipboard } from "@/modules/clipboardStore";
+import { activeCuts, readRemoteClipboard, withStagedClipboardFiles } from "@/modules/clipboardStore";
 import { pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
 import {
   getTransferErrorMessage,
   isTransferCancelledError,
-} from "@/hooks/domain/filesystem/transferJobErrors";
+} from "@/lib/transferJobErrors";
 
 const joinChild = (folder: string, name: string) =>
   /[\\/]$/.test(folder) ? folder + name : `${folder}\\${name}`;
@@ -226,6 +226,31 @@ export const useFileManagerCopy = ({
     }
   }, [beginFileActivity, currentPathRef, onDirectoryChildrenChanged, refreshAfterChange, runMoveOperation, trackRequest]);
 
+  // Files without paths (a phone in File Transfer mode, for example) are read
+  // into a temporary stage and copied from there. They can only be copied, so
+  // an Explorer Cut of such files pastes as a copy and leaves the source alone.
+  const pasteStagedClipboardFiles = useCallback(
+    (target: string, finishPreparing: () => void) =>
+      withStagedClipboardFiles(async (paths, stage) => {
+        const plan = planDropTransfer(paths, target, "copy");
+        if (!plan) return [];
+        const prompts = usePromptStore.getState();
+        const resolved = await resolveDropTransferConflicts(plan, prompts);
+        if (!resolved) return [];
+        finishPreparing();
+        const report = await runDropTransfer({
+          plan: resolved,
+          dropStage: stage,
+          promptStore: prompts,
+          currentPathKey: normalizeDropPath(currentPathRef.current),
+          onRefresh: refreshAfterChange,
+          registerTransferJob,
+        });
+        return report?.published ? resolved.items.map((item) => item.destination) : [];
+      }),
+    [currentPathRef, refreshAfterChange, registerTransferJob],
+  );
+
   // Resolves to the pasted items' new paths so the view can select them.
   const pasteEntriesInView = useCallback(
     async (destination?: string): Promise<string[]> => {
@@ -241,7 +266,17 @@ export const useFileManagerCopy = ({
         const remote = await readRemoteClipboard();
         if (remote) { await pasteRemoteClipboardToLocal(target, remote); return []; }
         const clipboard = await refreshFileClipboard();
-        if (!clipboard.paths.length) return [];
+        if (!clipboard.paths.length) {
+          if (!clipboard.virtualFiles) return [];
+          finishPreparing();
+          const finishReading = beginFileActivity(`Reading copied files for ${target}`);
+          finishRequest = trackRequest();
+          try {
+            return (await pasteStagedClipboardFiles(target, finishReading)) ?? [];
+          } finally {
+            finishReading();
+          }
+        }
         if (clipboard.mode === "copy") return (await copyEntriesToFolder(clipboard.paths, target))?.destinations ?? [];
         if (activeCuts.has(clipboard.sequence)) return [];
         cutSequence = clipboard.sequence;
@@ -268,7 +303,7 @@ export const useFileManagerCopy = ({
         finishRequest?.();
       }
     },
-    [beginFileActivity, copyEntriesToFolder, currentPathRef, runMoveOperation, trackRequest],
+    [beginFileActivity, copyEntriesToFolder, currentPathRef, pasteStagedClipboardFiles, runMoveOperation, trackRequest],
   );
 
   return {

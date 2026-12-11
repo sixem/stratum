@@ -13,14 +13,13 @@ use std::process::Command;
 #[cfg(windows)]
 use windows::Win32::System::Threading::CREATE_NEW_CONSOLE;
 
+// Which shells can be offered in menus. FFmpeg has its own, on-demand check in
+// `ffmpeg_setup`, because finding it means running a program.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellAvailability {
     pub pwsh: bool,
     pub wsl: bool,
-    pub ffmpeg: bool,
-    pub ffmpeg_path: Option<String>,
-    pub ffmpeg_message: Option<String>,
 }
 
 #[cfg(windows)]
@@ -63,23 +62,12 @@ pub(crate) fn powershell_path() -> Option<PathBuf> {
     find_command_path("pwsh").or_else(|| find_command_path("powershell"))
 }
 
-pub fn get_shell_availability(configured: Option<&str>) -> ShellAvailability {
+// Only looks for files, so it is cheap enough to run at startup.
+pub fn get_shell_availability() -> ShellAvailability {
     #[cfg(windows)]
-    if let Err(error) = require_standard_token_for_tools() {
-        return ShellAvailability {
-            ffmpeg_message: Some(error),
-            ..Default::default()
-        };
+    if require_standard_token_for_tools().is_err() {
+        return ShellAvailability::default();
     }
-
-    let tools = crate::domain::media::ffmpeg::FfmpegTools::resolve(configured);
-    let (ffmpeg_path, ffmpeg_message) = match tools {
-        Ok(tools) => (
-            Some(tools.ffmpeg.to_string_lossy().into_owned()),
-            tools.notice,
-        ),
-        Err(message) => (None, Some(message)),
-    };
     #[cfg(windows)]
     let (pwsh, wsl) = (
         powershell_path().is_some(),
@@ -87,13 +75,7 @@ pub fn get_shell_availability(configured: Option<&str>) -> ShellAvailability {
     );
     #[cfg(not(windows))]
     let (pwsh, wsl) = (false, false);
-    ShellAvailability {
-        pwsh,
-        wsl,
-        ffmpeg: ffmpeg_path.is_some(),
-        ffmpeg_path,
-        ffmpeg_message,
-    }
+    ShellAvailability { pwsh, wsl }
 }
 
 // Best-effort conversion of a Windows drive path into a WSL mount.
@@ -107,7 +89,7 @@ fn to_wsl_path(path: &str) -> Option<String> {
         return None;
     }
     let drive = char::from(drive.to_ascii_lowercase());
-    let rest = trimmed[2..].trim_start_matches(&['\\', '/']);
+    let rest = trimmed[2..].trim_start_matches(['\\', '/']);
     let rest = rest.replace('\\', "/");
     if rest.is_empty() {
         return Some(format!("/mnt/{drive}"));

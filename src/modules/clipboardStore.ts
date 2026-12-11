@@ -1,11 +1,12 @@
 // The store mirrors Windows for menu availability and Cut highlighting. Paste
 // always reads the system clipboard, including changes from other applications.
 import { createWithEqualityFn } from "zustand/traditional";
-import { getFileClipboard, setFileClipboard, setRemoteClipboard, setTextClipboard } from "@/api/clipboard";
+import { getFileClipboard, setFileClipboard, setRemoteClipboard, setTextClipboard, stageClipboardFiles } from "@/api/clipboard";
+import { releaseDropStage } from "@/api/drag";
 import type { FileClipboard, FileClipboardMode } from "@/api/clipboard";
 import { toMessage } from "@/lib/fsUtils";
 import { usePromptStore } from "./promptStore";
-import type { RemoteEntry } from "@/components/remote/remoteDirectory";
+import type { RemoteEntry } from "@/types/remote";
 import { isRemoteClipboardCurrent } from "@/lib/remoteClipboardState";
 
 export type RemoteClipboard = { profileId: string; host: string; path: string; entries: RemoteEntry[]; sequence: number; mode: FileClipboardMode };
@@ -18,6 +19,25 @@ export const useClipboardStore = createWithEqualityFn<{ clipboard: FileClipboard
   remote: null,
 }));
 
+// True when Paste has local files to offer, with or without filesystem paths.
+export const hasClipboardFiles = (clipboard: FileClipboard | null | undefined) =>
+  Boolean(clipboard && (clipboard.paths.length || clipboard.virtualFiles));
+
+// Files copied from a phone or another shell location have no paths. They are
+// read into a temporary stage first, which the copy consumes; the stage is
+// released afterwards whether or not the copy ran.
+export async function withStagedClipboardFiles<T>(
+  copy: (paths: string[], stage: number) => Promise<T>,
+): Promise<T | undefined> {
+  const staged = await stageClipboardFiles();
+  if (!staged) return undefined;
+  try {
+    return await copy(staged.paths, staged.stage);
+  } finally {
+    await releaseDropStage(staged.stage).catch(() => {});
+  }
+}
+
 let pendingWrite: Promise<void> | null = null;
 let readGeneration = 0;
 
@@ -27,7 +47,7 @@ export const refreshFileClipboard = async () => {
   const selection = await getFileClipboard();
   if (generation === readGeneration) {
     const current = useClipboardStore.getState().clipboard;
-    const next = selection.paths.length ? selection : null;
+    const next = hasClipboardFiles(selection) ? selection : null;
     if (current?.sequence !== next?.sequence || next?.sequence === 0) {
       useClipboardStore.setState({ clipboard: next });
     }

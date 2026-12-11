@@ -4,7 +4,7 @@ import { usePlacesStore } from "@/modules/placesStore";
 import { useBottomSessionStore, useSessionStore } from "@/modules/sessionStore";
 import type { SessionState } from "@/modules/sessionStore";
 import type { WorkspaceLayout } from "@/modules/workspaceStore";
-import { folderPathKey } from "./paths";
+import { folderPathKey } from "@/lib/paths";
 
 const captureSession = (session: SessionState, pane: "main" | "bottom"): SessionState => {
   const { tabs, activeTabId, recentJumps } = session;

@@ -1,6 +1,8 @@
 // Move a local regular file only while an exclusive Windows source handle is
 // held. The handle denies writers and renames throughout upload and deletion.
-use super::{tree::upload_move_tree, upload::upload_open_file, Remotes, TransferResult};
+use super::{
+    tree::upload_move_tree, upload::upload_open_file, ProfileSession, Remotes, TransferResult,
+};
 use super::{EntryKind, ItemCompletion};
 use crate::domain::filesystem::file_identity::{
     open_regular_for_removal, remove_by_handle, streams::ensure_unnamed_only,
@@ -27,9 +29,7 @@ pub(crate) async fn move_file(
     if metadata.is_dir() {
         let mut copied = CopiedMoveSources::default();
         let path = upload_move_tree(
-            remotes,
-            profile,
-            session,
+            ProfileSession::new(remotes, profile, session),
             source,
             folder,
             checkpoint,
@@ -55,7 +55,12 @@ pub(crate) async fn move_file(
         .try_clone()
         .map_err(|e| format!("Could not read the source: {e}"))?;
     let path = upload_open_file(
-        remotes, profile, session, source, reader, folder, checkpoint, progress,
+        ProfileSession::new(remotes, profile, session),
+        source,
+        reader,
+        folder,
+        checkpoint,
+        progress,
     )
     .await?;
     Ok(finish_move(path, EntryKind::File, checkpoint, |target| {

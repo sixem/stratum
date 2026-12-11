@@ -44,7 +44,7 @@ fn jpeg_conversion_applies_each_display_orientation_once() {
         let orientation = index as u8 + 1;
         let mut tagged = vec![0xff, 0xd8, 0xff, 0xe1, 0, 34];
         tagged.extend_from_slice(b"Exif\0\0");
-        if orientation % 2 == 0 {
+        if orientation.is_multiple_of(2) {
             tagged.extend_from_slice(b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01");
             tagged.extend_from_slice(&[0, orientation]);
         } else {

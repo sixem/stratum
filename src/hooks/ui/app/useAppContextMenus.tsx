@@ -8,7 +8,7 @@ import type { BeginFileActivity } from "@/hooks/domain/filesystem/useFileActivit
 import { getSelectionTargets, isEditableElement, toMessage } from "@/lib";
 import { applyContextMenuVisibility } from "@/lib/contextMenuVisibility";
 import { setTabAnchored } from "@/lib/tabAnchors";
-import { useClipboardStore, usePromptStore, useSettingsStore } from "@/modules";
+import { hasClipboardFiles, useClipboardStore, usePromptStore, useSettingsStore } from "@/modules";
 import { showBottomPane } from "@/modules/bottomPaneStore";
 import { hasConnectedHost } from "@/modules/remoteQuickMoveFolders";
 import { useRemoteHosts } from "@/modules/remoteHosts";
@@ -194,7 +194,7 @@ export const useAppContextMenus = ({
   }), [showHiddenItems]);
   const hiddenMenuActions = useSettingsStore((state) => state.hiddenContextMenuActions);
   const keybinds = useSettingsStore((state) => state.keybinds);
-  const canPaste = useClipboardStore((state) => Boolean(state.clipboard?.paths.length || state.remote?.entries.length));
+  const canPaste = useClipboardStore((state) => Boolean(hasClipboardFiles(state.clipboard) || state.remote?.entries.length));
   useLocalPaneDirectory(pane, currentPath, onRefreshTransferDestination);
   const localSelection = useCallback((paths: string[]) => ({
     kind: "local" as const, paths: paths.filter(path => entryByPath.has(path)),

@@ -1,27 +1,26 @@
 // Queue remote copies and moves using the same Work controls as local transfers.
-import { invoke } from "@tauri-apps/api/core";
+import { cancelTransferJob } from "@/api/fs";
+import { decideRemoteTransferConflict, endRemoteTransferPreflight, transferRemoteBatch, type RemoteExpectedEntry, type RemoteTransferRequest } from "@/api/remotes";
 import { listen } from "@tauri-apps/api/event";
-import { isTransferCancelledError, getTransferErrorMessage } from "@/hooks/domain/filesystem/transferJobErrors";
+import { isTransferCancelledError, getTransferErrorMessage } from "@/lib/transferJobErrors";
 import { usePromptStore } from "@/modules/promptStore";
 import { useTransferStore } from "@/modules/transferStore";
 import { refreshRemoteTransferViews } from "@/modules/remoteTransferRefresh";
-import { moveRemoteEntries } from "@/components/remote/remoteMove";
+import { moveRemoteEntries } from "@/modules/remoteMove";
 import { matchingDropPaths } from "@/api/fs";
 import { resolveDestinationCheck } from "@/lib/moveDestination";
 import { createTransferCheck, canRenameInSession, type RemoteFolder, type TransferSource, type TransferDestination } from "@/lib/transferCommand";
 import type { TransferMode } from "@/types/fs";
 import { useRemoteHosts } from "./remoteHosts";
 import { refreshRecovery } from "./remoteRecovery";
-import { readRemoteTransferReport, type RemoteTransferNotice, type RemoteTransferReport } from "./remoteTransferReport";
+import { readRemoteTransferReport, type RemoteTransferNotice } from "./remoteTransferReport";
 
-type Request = { kind: "upload"; localPath: string; remoteFolder: string } | { kind: "download"; remotePath: string; localFolder: string } |
-  { kind: "remote"; remotePath: string; destProfile: string; destSession: number; remoteFolder: string };
-type RemoteSelection = { name: string; isDir: boolean; isSymlink?: boolean; size: number | null; modified: number | null };
+type RemoteSelection = RemoteExpectedEntry;
 let promptTail: Promise<unknown> = Promise.resolve();
 
 // The native queue owns terminal reporting after the transfer command is submitted.
 export function reportRemotePreflightEnd(transferId: string, cancelled: boolean) {
-  void invoke("remote_transfer_preflight_ended", { transferId, cancelled })
+  void endRemoteTransferPreflight(transferId, cancelled)
     .catch(error => console.error("Couldn't report the remote transfer preflight outcome", error));
 }
 
@@ -75,7 +74,7 @@ async function runRemoteBatch(
 ) {
   const { remoteTarget, sourceEntries, transferId, dropStage } = options;
   if (!paths.length) return [];
-  const candidates = paths.map((path): { path: string; request: Request } => ({ path, request: remoteTarget
+  const candidates = paths.map((path): { path: string; request: RemoteTransferRequest } => ({ path, request: remoteTarget
     ? { kind: "remote", remotePath: path, destProfile: remoteTarget.profileId, destSession: remoteTarget.sessionId, remoteFolder: remoteTarget.path }
     : direction === "upload" ? { kind: "upload", localPath: path, remoteFolder: remote.path }
     : { kind: "download", remotePath: path, localFolder } }));
@@ -113,8 +112,8 @@ async function runRemoteBatch(
       if (event.payload.transferId !== registration.id) return;
       const conflictingPaths = event.payload.indices.map(index => candidates[index]?.path).filter((path): path is string => Boolean(path));
       void confirmReplacement(conflictingPaths, remoteTarget?.path ?? (direction === "upload" ? remote.path : localFolder), promptLifetime.signal)
-        .then(decision => promptLifetime.signal.aborted ? undefined : invoke("remote_transfer_conflict_decision", { transferId: registration.id, decision }))
-        .catch(() => { void invoke("cancel_transfer_job", { jobId: registration.id }).catch(() => {}); });
+        .then(decision => promptLifetime.signal.aborted ? undefined : decideRemoteTransferConflict(registration.id, decision))
+        .catch(() => { void cancelTransferJob(registration.id).catch(() => {}); });
     }));
     const items = candidates.map(({ path, request }) => {
       const selected = sourceEntries?.get(path);
@@ -122,7 +121,7 @@ async function runRemoteBatch(
       return { request, expected };
     });
     submitted = true;
-    const report = await invoke<RemoteTransferReport>("remote_transfer_batch", { profileId: remote.profileId, sessionId: remote.sessionId, items, transferId: registration.id, moving, dropStage });
+    const report = await transferRemoteBatch({ profileId: remote.profileId, sessionId: remote.sessionId }, { items, transferId: registration.id, moving, dropStage });
     const details = readRemoteTransferReport(paths, report, moving ? "Move" : "Copy");
     if (details.notice) queueTransferNotice(details.notice);
     return details.movedPaths;

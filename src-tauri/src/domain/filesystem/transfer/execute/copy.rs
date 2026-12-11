@@ -1,7 +1,8 @@
 // Merge copy manifests one conflict at a time. Each new file or subtree is
 // complete before its final destination name is published.
 use super::super::common::{
-    check_transfer_control, existing_entry_kind, CopyDecisions, CopyExecution, TransferEntryKind,
+    check_transfer_control, existing_entry_kind, BatchPosition, CopyDecisions, CopyExecution,
+    TransferCallbacks, TransferEntryKind,
 };
 use super::super::manifest::{TransferManifestEntry, TransferManifestRoot};
 use super::super::overwrite::{verify_version, BatchOutput};
@@ -17,13 +18,13 @@ use std::path::Path;
 fn copy_file_entry_fallback(
     entry: &TransferManifestEntry,
     destination: &Path,
-    processed: usize,
-    total: usize,
+    position: BatchPosition,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<(), String> {
     use std::io::{Read, Write};
 
+    let BatchPosition { processed, total } = position;
     let mut reader = fs::File::open(&entry.source).map_err(|err| err.to_string())?;
     let mut writer = fs::File::create_new(destination).map_err(|err| err.to_string())?;
     let mut copied = 0u64;
@@ -57,11 +58,11 @@ pub(super) fn copy_staged_entry(
     entry: &TransferManifestEntry,
     destination_root: &Path,
     staged_root: &Path,
-    processed: usize,
-    total: usize,
+    position: BatchPosition,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
 ) -> Result<(), String> {
+    let BatchPosition { processed, total } = position;
     check_transfer_control(on_control)?;
     let relative = entry
         .destination
@@ -84,21 +85,13 @@ pub(super) fn copy_staged_entry(
         &entry.source,
         &destination,
         entry.kind,
-        processed,
-        total,
+        position,
         entry.bytes_total,
         on_progress,
         on_control,
     )?;
     #[cfg(not(target_os = "windows"))]
-    copy_file_entry_fallback(
-        entry,
-        &destination,
-        processed,
-        total,
-        on_progress,
-        on_control,
-    )?;
+    copy_file_entry_fallback(entry, &destination, position, on_progress, on_control)?;
     emit_file_bytes(
         processed,
         total,
@@ -116,14 +109,17 @@ pub(super) fn copy_staged_entry(
 pub(super) fn execute_copy_manifest_root(
     journal: &super::super::recovery::OverwriteJournal,
     root: &TransferManifestRoot,
-    processed: usize,
-    total: usize,
-    on_progress: &mut Option<&mut TransferProgressCallback>,
-    on_control: &mut Option<&mut TransferControlCallback>,
+    position: BatchPosition,
+    callbacks: &mut TransferCallbacks<'_>,
     decisions: &mut CopyDecisions,
     report: &mut CopyReport,
     on_skip: &mut dyn FnMut(),
 ) -> Result<CopyExecution, String> {
+    let BatchPosition { processed, total } = position;
+    let TransferCallbacks {
+        on_progress,
+        on_control,
+    } = callbacks;
     let mut outcome = CopyExecution {
         copied_root: true,
         skipped_any: false,
@@ -203,8 +199,7 @@ pub(super) fn execute_copy_manifest_root(
                 child,
                 &entry.destination,
                 &incoming,
-                processed,
-                total,
+                position,
                 on_progress,
                 on_control,
             )?;

@@ -10,7 +10,7 @@ import {
 } from "@/api/transferShutdown";
 import { showWorkspaceClosePrompt } from "@/components/overlay/WorkspaceClosePrompt";
 import { makeDebug, toMessage } from "@/lib";
-import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
+import { captureWorkspaceLayout } from "@/modules/captureWorkspaceLayout";
 import { usePromptStore, useSettingsStore } from "@/modules";
 import type { PromptConfig } from "@/modules";
 import { flushPendingSessionWrites } from "@/modules/sessionStore";

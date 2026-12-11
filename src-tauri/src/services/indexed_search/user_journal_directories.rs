@@ -158,7 +158,7 @@ fn read_directory_batch(mut bytes: &[u8], entries: &mut Vec<DirectoryEntry>) -> 
         let end = DIRECTORY_HEADER_SIZE
             .checked_add(length)
             .ok_or_else(invalid)?;
-        if length % 2 != 0 || end > size || size > bytes.len() {
+        if !length.is_multiple_of(2) || end > size || size > bytes.len() {
             return Err(invalid());
         }
         let utf16 = bytes[DIRECTORY_HEADER_SIZE..end]

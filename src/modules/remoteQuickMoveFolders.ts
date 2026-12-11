@@ -1,6 +1,6 @@
 // Derive destinations from this workspace's tab sessions. Only connected hosts are eligible.
 import { useMemo } from "react";
-import { visitPath } from "@/hooks/domain/session/tabHistoryStacks";
+import { visitPath } from "@/lib/tabHistoryStacks";
 import { remoteFolderKey } from "@/lib/placeLocation";
 import { useRemoteHosts, type RemoteConnection } from "./remoteHosts";
 import { useBottomSessionStore, useSessionStore } from "./sessionStore";

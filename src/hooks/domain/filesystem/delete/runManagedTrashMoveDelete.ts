@@ -1,8 +1,8 @@
 // Handles the cross-platform trash-folder delete path and its permanent-delete fallback.
 import { ensureDir, statEntries } from "@/api";
 import {
-  isManagedJobCancelledError,
-} from "@/hooks/domain/filesystem/transferJobErrors";
+  isTransferCancelledError,
+} from "@/lib/transferJobErrors";
 import { entryExists, formatFailures, tabLabel, toMessage } from "@/lib";
 import type { UndoTrashEntry } from "../fileManagerUndo";
 import {
@@ -74,7 +74,7 @@ export const runManagedTrashMoveDelete = async ({
       }
       cancelled = report.cancelled;
     } catch (error) {
-      if (!isManagedJobCancelledError(error)) {
+      if (!isTransferCancelledError(error)) {
         showDeleteError(
           context.promptStore,
           error,
@@ -152,7 +152,7 @@ export const runManagedTrashMoveDelete = async ({
             [...combinedFailures, ...hardReport.failures],
           );
         } catch (error) {
-          if (isManagedJobCancelledError(error)) {
+          if (isTransferCancelledError(error)) {
             return buildDeleteReport(
               moved.length,
               Math.max(0, paths.length - moved.length),

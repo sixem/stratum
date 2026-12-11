@@ -14,7 +14,7 @@ mod batch;
 #[cfg(test)]
 mod batch_tests;
 
-const TRANSFER_CANCELLED_MESSAGE: &str = "Transfer cancelled";
+use crate::domain::filesystem::transfer::TRANSFER_CANCELLED_MESSAGE;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]

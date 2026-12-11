@@ -1,11 +1,35 @@
 // Apply the startup preference before React opens the first folder.
-import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
+import { captureWorkspaceLayout } from "@/modules/captureWorkspaceLayout";
 import { createSessionTab } from "./sessionStore";
 import { useSettingsStore } from "./settings.store";
 import { switchWorkspace, useWorkspaceStore } from "./workspaceStore";
 
+// Set by the crash screen when saved tabs may be what fails to render. It lives in
+// sessionStorage, so it survives the reload but never reaches a later launch.
+const FRESH_START_ONCE_KEY = "stratum.startup.freshOnce";
+
+export const requestFreshStartOnce = () => {
+  try {
+    globalThis.sessionStorage.setItem(FRESH_START_ONCE_KEY, "1");
+  } catch {
+    // Without storage the reload restores the session as usual.
+  }
+};
+
+const takeFreshStartRequest = () => {
+  try {
+    const requested = globalThis.sessionStorage.getItem(FRESH_START_ONCE_KEY) === "1";
+    globalThis.sessionStorage.removeItem(FRESH_START_ONCE_KEY);
+    return requested;
+  } catch {
+    return false;
+  }
+};
+
 export const applyStartupSession = () => {
-  const { startupMode, startupWorkspaceId } = useSettingsStore.getState();
+  const { startupMode: savedMode, startupWorkspaceId } = useSettingsStore.getState();
+  // A requested fresh start opens Start browsing; the old tabs stay under Previous session.
+  const startupMode = takeFreshStartRequest() ? "start" : savedMode;
   if (startupMode === "resume") return;
 
   const { activeId, workspaces, drafts } = useWorkspaceStore.getState();

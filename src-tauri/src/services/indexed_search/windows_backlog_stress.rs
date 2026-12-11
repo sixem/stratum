@@ -259,7 +259,7 @@ fn split_case_rename(f: &Fixture) {
     assert!(create_count > 0 && rename_count > 0);
     let needed = RECORD_LIMIT - 1 - count;
     let creates = (0..=needed / create_count)
-        .find(|c| (needed - c * create_count) % rename_count == 0)
+        .find(|c| (needed - c * create_count).is_multiple_of(rename_count))
         .expect("these NTFS record counts cannot align the pair across this batch");
     let renames = (needed - creates * create_count) / rename_count;
     for i in 1..=creates {

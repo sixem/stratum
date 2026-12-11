@@ -98,9 +98,15 @@ fn queued_transfers_report_verified_roots_across_local_and_remote_locations() {
         };
         let skip = preflight::Decision::Skip;
 
-        operations::create(&events, &remotes, "left-profile", a, &base, &name, true)
-            .await
-            .unwrap();
+        operations::create::create(
+            &events,
+            ProfileSession::new(&remotes, "left-profile", a),
+            &base,
+            &name,
+            true,
+        )
+        .await
+        .unwrap();
         observed.item(
             None,
             EntryKind::Directory,
@@ -122,46 +128,38 @@ fn queued_transfers_report_verified_roots_across_local_and_remote_locations() {
             &events,
             "left-profile",
             &original,
-            operations::create(
+            operations::create::create(
                 &events,
-                &remotes,
-                "left-profile",
-                a,
+                ProfileSession::new(&remotes, "left-profile", a),
                 &remote,
                 filename,
                 false,
             ),
         )
         .await;
-        assert!(operations::create(
+        assert!(operations::create::create(
             &events,
-            &remotes,
-            "left-profile",
-            a,
+            ProfileSession::new(&remotes, "left-profile", a),
             &remote,
             filename,
             false
         )
         .await
         .is_err());
-        operations::rename_entry(
+        operations::relocate::rename_entry(
             &events,
             Some("rename-selection"),
-            &remotes,
-            "left-profile",
-            a,
+            ProfileSession::new(&remotes, "left-profile", a),
             &remote,
             &selected(filename, false),
             "Renamed.txt",
         )
         .await
         .unwrap();
-        operations::rename_entry(
+        operations::relocate::rename_entry(
             &events,
             Some("rename-selection"),
-            &remotes,
-            "left-profile",
-            a,
+            ProfileSession::new(&remotes, "left-profile", a),
             &remote,
             &selected("old-folder", true),
             "other",

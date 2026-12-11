@@ -1,7 +1,7 @@
 // Handles the native Windows recycle-bin delete path and its permanent-delete fallback.
 import {
-  isManagedJobCancelledError,
-} from "@/hooks/domain/filesystem/transferJobErrors";
+  isTransferCancelledError,
+} from "@/lib/transferJobErrors";
 import { formatFailures } from "@/lib/failures";
 import {
   buildDeleteReport,
@@ -30,7 +30,7 @@ export const runNativeRecycleDelete = async ({
   try {
     report = await operations.runManagedTrashEntries(paths);
   } catch (error) {
-    if (isManagedJobCancelledError(error)) {
+    if (isTransferCancelledError(error)) {
       return null;
     }
     showDeleteError(
@@ -95,7 +95,7 @@ export const runNativeRecycleDelete = async ({
             [...report.failures, ...hardReport.failures],
           );
         } catch (error) {
-          if (isManagedJobCancelledError(error)) {
+          if (isTransferCancelledError(error)) {
             return buildDeleteReport(
               report.deleted,
               report.skipped,

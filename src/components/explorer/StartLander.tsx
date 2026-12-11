@@ -90,6 +90,7 @@ export const StartLander = ({
             loading={!drivesLoaded || !driveInfoLoaded}
             onOpenDrive={onOpenDrive}
             onOpenDriveNewTab={onOpenDriveNewTab}
+            pane={pane}
           />
           <div
             className={`lander-recents lander-section${visibleRecents.length === 0 ? " is-empty" : ""}`}

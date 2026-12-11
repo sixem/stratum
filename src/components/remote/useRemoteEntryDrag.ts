@@ -1,7 +1,7 @@
 // Route remote drags to local or remote panes without presenting remote paths as Windows files.
 import { useCallback, useEffect, useRef } from "react";
 import { getDropTargetFromPoint, type DropTarget } from "@/lib/dropTarget";
-import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { getPaneDirectory } from "@/modules/paneDirectories";
 import { dispatchTransfer } from "@/modules/remoteTransfer";
 import { createTransferCheck } from "@/lib/transferCommand";
 import { useRemoteDrag } from "@/modules/remoteDrag";

@@ -5,7 +5,8 @@ import { getPathName } from "@/lib/paths";
 import { createTransferCheck, type TransferAction, type TransferDestination, type TransferSource } from "@/lib/transferCommand";
 import { usePromptStore } from "@/modules/promptStore";
 import { dispatchTransfer } from "@/modules/remoteTransfer";
-import { getPaneDirectory, matchesPaneDirectory, useOtherPaneDirectory } from "./usePaneTransferTarget";
+import { getPaneDirectory, matchesPaneDirectory } from "@/modules/paneDirectories";
+import { useOtherPaneDirectory } from "./usePaneTransferTarget";
 import type { PaneTransfer } from "./entryMenu/buildPaneTransferItems";
 
 export function usePaneTransferCommand(pane: "main" | "bottom", folder: TransferDestination,

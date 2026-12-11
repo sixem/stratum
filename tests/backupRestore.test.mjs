@@ -51,7 +51,7 @@ test("full and workspace-only backups restore remote hosts into a clean profile"
     const { useSessionStore, useBottomSessionStore, createSessionTab } = await server.ssrLoadModule("/src/modules/sessionStore.ts");
     const { useRemoteHosts } = await server.ssrLoadModule("/src/modules/remoteHosts.ts");
     const { useWorkspaceStore, switchWorkspace } = await server.ssrLoadModule("/src/modules/workspaceStore.ts");
-    const { captureWorkspaceLayout } = await server.ssrLoadModule("/src/lib/captureWorkspaceLayout.ts");
+    const { captureWorkspaceLayout } = await server.ssrLoadModule("/src/modules/captureWorkspaceLayout.ts");
     const host = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", destination: "alice@example", name: "Server", startPath: "/home/alice" };
     const unused = { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", destination: "other@example", name: "Other", startPath: "" };
     const tab = { ...createSessionTab(""), kind: "remote", remote: { hostId: host.id, path: "/projects" } };

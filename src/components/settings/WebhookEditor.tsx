@@ -4,8 +4,9 @@ import { PressButton } from "@/components/primitives/PressButton";
 import { SettingsCheckbox } from "./SettingsCheckbox";
 import { SettingsPills } from "./SettingsPills";
 
-export type Webhook = { id: string; name: string; origin: string; enabled: boolean; events: string[]; hasToken: boolean };
-export type WebhookEdit = Pick<Webhook, "name" | "enabled" | "events"> & { id?: string; url?: string; token?: string };
+import type { Webhook, WebhookEdit } from "@/api/webhooks";
+
+export type { Webhook, WebhookEdit };
 
 const eventGroups = [
   ["file", "Files", "One event per file changed."],

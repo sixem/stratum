@@ -14,6 +14,8 @@ type ConversionOutputSectionProps = {
   runInProgress: boolean;
   onOutputModeChange: (outputMode: ConversionOutputMode) => void;
   onSuffixChange: (suffix: string) => void;
+  // Opens the FFmpeg setup dialog from the "FFmpeg unavailable" pill.
+  onSetUpFfmpeg: () => void;
 };
 
 export const ConversionOutputSection = ({
@@ -25,6 +27,7 @@ export const ConversionOutputSection = ({
   runInProgress,
   onOutputModeChange,
   onSuffixChange,
+  onSetUpFfmpeg,
 }: ConversionOutputSectionProps) => {
   const ffmpegLabel = ffmpegStatus?.available ? "FFmpeg fallback" : "FFmpeg unavailable";
   const ffmpegSummary = ffmpegStatus?.available
@@ -57,11 +60,11 @@ export const ConversionOutputSection = ({
             Create new
           </PressButton>
         </div>
-        {ffmpegStatus ? (
+        {ffmpegStatus?.available ? (
           <TooltipWrapper text={ffmpegDetail}>
             <span
               className="conversion-ffmpeg-status"
-              data-state={ffmpegStatus.available ? "fallback" : "unavailable"}
+              data-state="fallback"
               role="note"
               tabIndex={0}
               aria-label={`${ffmpegLabel}. ${ffmpegDetail}`}
@@ -69,6 +72,20 @@ export const ConversionOutputSection = ({
               <WarningIcon />
               {ffmpegLabel}
             </span>
+          </TooltipWrapper>
+        ) : ffmpegStatus ? (
+          // Without FFmpeg the pill reopens the setup dialog that was shown on open.
+          <TooltipWrapper text={`${ffmpegDetail}\n\nClick to set up FFmpeg.`}>
+            <PressButton
+              type="button"
+              className="conversion-ffmpeg-status"
+              data-state="unavailable"
+              aria-label={`${ffmpegLabel}. Set up FFmpeg. ${ffmpegDetail}`}
+              onClick={onSetUpFfmpeg}
+            >
+              <WarningIcon />
+              {ffmpegLabel}
+            </PressButton>
           </TooltipWrapper>
         ) : null}
       </div>

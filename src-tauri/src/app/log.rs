@@ -29,6 +29,15 @@ pub fn init(dir: PathBuf) {
     install_panic_hook();
 }
 
+// First line of each run, so a shared log can be matched to a release and Windows build.
+pub fn record_startup(version: &str, windows_build: Option<u32>) {
+    let windows = windows_build.map_or_else(|| "unknown".to_string(), |build| build.to_string());
+    write(&format!(
+        "[startup] Stratum {version} on Windows build {windows} (process {})",
+        std::process::id()
+    ));
+}
+
 pub fn log_dir() -> Option<&'static Path> {
     LOG_DIR.get().map(PathBuf::as_path)
 }

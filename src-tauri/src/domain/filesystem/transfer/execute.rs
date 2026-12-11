@@ -16,7 +16,10 @@ use self::progress::{emit_path_progress, emit_root_completion};
 use self::transfer::{
     execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
 };
-use super::common::{check_transfer_control, entry_kind_for_transfer_kind, CopyDecisions};
+use super::common::{
+    check_transfer_control, entry_kind_for_transfer_kind, BatchPosition, CopyDecisions,
+    TransferCallbacks,
+};
 use super::manifest::{build_copy_manifest, validate_destination};
 use super::recovery::OverwriteJournal;
 use super::strategy::{classify_transfer_root, TransferRootStrategy};
@@ -67,10 +70,14 @@ pub(crate) fn copy_entries_reported(
     paths: &[String],
     destination: String,
     options: Option<CopyOptions>,
-    mut on_progress: Option<&mut TransferProgressCallback>,
-    mut on_control: Option<&mut TransferControlCallback>,
+    on_progress: Option<&mut TransferProgressCallback>,
+    on_control: Option<&mut TransferControlCallback>,
     on_root: &mut RootReporter<'_>,
 ) -> Result<CopyReport, String> {
+    let mut callbacks = TransferCallbacks {
+        on_progress,
+        on_control,
+    };
     let target_path = validate_destination(&destination)?;
     let mut decisions = CopyDecisions::new(options);
 
@@ -88,27 +95,32 @@ pub(crate) fn copy_entries_reported(
     let total = requested.len();
 
     for (index, raw_path) in requested.into_iter().enumerate() {
-        check_transfer_control(&mut on_control)?;
+        check_transfer_control(&mut callbacks.on_control)?;
         let processed = index;
         let completed = index + 1;
 
-        let manifest = match build_copy_manifest(Path::new(raw_path), &target_path, &mut on_control)
-        {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                record_root_failure(&mut report.failures, raw_path, error, on_root)?;
-                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                continue;
-            }
-        };
+        let manifest =
+            match build_copy_manifest(Path::new(raw_path), &target_path, &mut callbacks.on_control)
+            {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    record_root_failure(&mut report.failures, raw_path, error, on_root)?;
+                    emit_root_completion(
+                        raw_path,
+                        false,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
+                    continue;
+                }
+            };
 
         match execute_copy_manifest_root(
             journal,
             &manifest,
-            processed,
-            total,
-            &mut on_progress,
-            &mut on_control,
+            BatchPosition { processed, total },
+            &mut callbacks,
             &mut decisions,
             &mut report,
             &mut || on_root.record(&manifest.source, RootOutcome::Skipped),
@@ -130,7 +142,13 @@ pub(crate) fn copy_entries_reported(
             Err(error) => record_root_failure(&mut report.failures, raw_path, error, on_root)?,
         }
 
-        emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+        emit_root_completion(
+            raw_path,
+            false,
+            completed,
+            total,
+            &mut callbacks.on_progress,
+        );
     }
 
     let (status, counts) = on_root.finish(false, false);
@@ -185,8 +203,10 @@ pub(crate) fn transfer_entries_reported(
         paths,
         &target_path,
         options.as_ref(),
-        on_progress,
-        on_control,
+        TransferCallbacks {
+            on_progress,
+            on_control,
+        },
         &mut report,
         on_root,
     ) {
@@ -206,8 +226,7 @@ fn transfer_roots(
     paths: &[String],
     target_path: &std::path::Path,
     options: Option<&TransferOptions>,
-    mut on_progress: Option<&mut TransferProgressCallback>,
-    mut on_control: Option<&mut TransferControlCallback>,
+    mut callbacks: TransferCallbacks<'_>,
     report: &mut TransferReport,
     on_root: &mut RootReporter<'_>,
 ) -> Result<(), String> {
@@ -216,13 +235,19 @@ fn transfer_roots(
     let superseded = super::strategy::superseded_reviews(&requested, target_path, options)?;
 
     for (index, raw_path) in requested.into_iter().enumerate() {
-        check_transfer_control(&mut on_control)?;
+        check_transfer_control(&mut callbacks.on_control)?;
         let processed = index;
         let completed = index + 1;
 
         if superseded.contains(&index) {
             on_root.record(Path::new(raw_path), RootOutcome::Skipped);
-            emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+            emit_root_completion(
+                raw_path,
+                false,
+                completed,
+                total,
+                &mut callbacks.on_progress,
+            );
             continue;
         }
         let expected =
@@ -234,7 +259,13 @@ fn transfer_roots(
                         "Undo cannot verify this item's identity.".into(),
                         on_root,
                     )?;
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                    emit_root_completion(
+                        raw_path,
+                        false,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
                     continue;
                 };
                 Some(identity)
@@ -242,41 +273,71 @@ fn transfer_roots(
                 None
             };
 
-        let strategy = match classify_transfer_root(raw_path, target_path, options, &mut on_control)
-        {
-            Ok(Some(strategy)) => strategy,
-            Ok(None) => {
-                on_root.record(Path::new(raw_path), RootOutcome::Skipped);
-                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                continue;
-            }
-            Err(error) => {
-                record_root_failure(&mut report.failures, raw_path, error, on_root)?;
-                emit_root_completion(raw_path, false, completed, total, &mut on_progress);
-                continue;
-            }
-        };
+        let strategy =
+            match classify_transfer_root(raw_path, target_path, options, &mut callbacks.on_control)
+            {
+                Ok(Some(strategy)) => strategy,
+                Ok(None) => {
+                    on_root.record(Path::new(raw_path), RootOutcome::Skipped);
+                    emit_root_completion(
+                        raw_path,
+                        false,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    record_root_failure(&mut report.failures, raw_path, error, on_root)?;
+                    emit_root_completion(
+                        raw_path,
+                        false,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
+                    continue;
+                }
+            };
 
         // Grouping uses sibling paths on one volume. Never fall back to merging
         // or copying over a name that appeared while the move was queued.
         let grouped_move = strategy.should_move
             && options.is_some_and(|options| options.protected_folder.is_some());
         if (strategy.use_fast_move && !strategy.overwrite) || grouped_move {
-            emit_path_progress(&strategy.source, processed, total, &mut on_progress);
+            emit_path_progress(
+                &strategy.source,
+                processed,
+                total,
+                &mut callbacks.on_progress,
+            );
             match execute_fast_move_root(
                 &strategy.source,
                 &strategy.destination,
                 expected,
-                &mut on_control,
+                &mut callbacks.on_control,
             ) {
                 Ok(FastMoveOutcome::Moved(identity)) => {
                     record_move(report, &strategy, identity, on_root);
-                    emit_root_completion(raw_path, true, completed, total, &mut on_progress);
+                    emit_root_completion(
+                        raw_path,
+                        true,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
                     continue;
                 }
                 Err(error) => {
                     record_root_failure(&mut report.failures, raw_path, error, on_root)?;
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                    emit_root_completion(
+                        raw_path,
+                        false,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
                     continue;
                 }
                 Ok(FastMoveOutcome::CrossVolume) if grouped_move => {
@@ -286,7 +347,13 @@ fn transfer_roots(
                         "The folder has to be on the same volume.".into(),
                         on_root,
                     )?;
-                    emit_root_completion(raw_path, false, completed, total, &mut on_progress);
+                    emit_root_completion(
+                        raw_path,
+                        false,
+                        completed,
+                        total,
+                        &mut callbacks.on_progress,
+                    );
                     continue;
                 }
                 Ok(FastMoveOutcome::CrossVolume) => {}
@@ -297,10 +364,8 @@ fn transfer_roots(
             journal,
             &strategy,
             expected,
-            processed,
-            total,
-            &mut on_progress,
-            &mut on_control,
+            BatchPosition { processed, total },
+            &mut callbacks,
             report,
         ) {
             Ok(TransferOutcome::Moved(identity)) => {
@@ -328,7 +393,13 @@ fn transfer_roots(
             }
         };
 
-        emit_root_completion(raw_path, source_removed, completed, total, &mut on_progress);
+        emit_root_completion(
+            raw_path,
+            source_removed,
+            completed,
+            total,
+            &mut callbacks.on_progress,
+        );
     }
 
     Ok(())

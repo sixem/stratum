@@ -1,5 +1,5 @@
 // Refresh displayed source and destination directories as individual jobs settle.
-import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { getPaneDirectory } from "@/modules/paneDirectories";
 import { getParentPath, normalizePath } from "@/lib/paths";
 import { remoteParent } from "@/lib/remotePaths";
 import { bumpDirectoryChildVersions } from "./directoryChildState";

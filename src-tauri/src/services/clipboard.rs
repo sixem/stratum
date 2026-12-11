@@ -11,10 +11,14 @@ pub enum ClipboardMode {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileClipboard {
     pub paths: Vec<String>,
     pub mode: ClipboardMode,
     pub sequence: u32,
+    // Items without filesystem paths, such as files copied from a phone in
+    // Explorer. Paste stages them first; see `stage_clipboard_files`.
+    pub virtual_files: bool,
 }
 
 #[cfg(windows)]

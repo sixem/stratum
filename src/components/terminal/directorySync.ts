@@ -1,5 +1,5 @@
 // Remember the shell's directory independently of the optional two-way folder link.
-import { invoke } from "@tauri-apps/api/core";
+import { linkTerminalDirectory } from "@/api/terminal";
 import { folderPathKey } from "@/lib/paths";
 import type { LinkedPane } from "@/lib/paneLink";
 import { getPaneSessionStore } from "@/modules/sessionStore";
@@ -58,7 +58,7 @@ export class DirectorySync {
     if (key && key === this.reported) return;
     this.reported = "";
     const version = ++this.version;
-    void invoke("terminal_link_directory", { id, version, path: target || null })
+    void linkTerminalDirectory(id, version, target || null)
       .catch(error => this.failLink(version, String(error)));
   }
 

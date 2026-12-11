@@ -1,6 +1,6 @@
 // Count real wire requests and change the fixture's directory entry while its SFTP handle is open.
 use super::*;
-use crate::services::remotes::{transfer::download_file, wire::Request};
+use crate::services::remotes::{transfer::download_file, wire::Request, Remotes};
 use std::{
     cell::Cell,
     env, fs,
@@ -57,9 +57,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
                 let path = out.join("open-copy");
                 let mut output = tokio::fs::File::create_new(&path).await.unwrap();
                 download_to(
-                    &remotes,
-                    profile,
-                    id,
+                    ProfileSession::new(&remotes, profile, id),
                     &remote,
                     &mut output,
                     ModifiedTime::IfAvailable,
@@ -71,9 +69,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
                 path
             } else {
                 download_file(
-                    &remotes,
-                    profile,
-                    id,
+                    ProfileSession::new(&remotes, profile, id),
                     &remote,
                     &out,
                     None,
@@ -102,9 +98,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
         let mut output = tokio::fs::File::create_new(&partial).await.unwrap();
         let written = Cell::new(0);
         let cancelled = download_to(
-            &remotes,
-            profile,
-            id,
+            ProfileSession::new(&remotes, profile, id),
             &remote,
             &mut output,
             ModifiedTime::IfAvailable,
@@ -126,9 +120,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
         fs::write(&source, b"").unwrap();
         let before = counts().await;
         let empty = download_file(
-            &remotes,
-            profile,
-            id,
+            ProfileSession::new(&remotes, profile, id),
             &remote,
             &out,
             None,
@@ -144,9 +136,7 @@ fn whole_download_uses_one_handle_and_rechecks_the_source_before_publication() {
         for replace_name in [false, true] {
             let before = counts().await;
             let result = download_file(
-                &remotes,
-                profile,
-                id,
+                ProfileSession::new(&remotes, profile, id),
                 &remote,
                 &out,
                 None,

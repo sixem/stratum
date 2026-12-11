@@ -25,10 +25,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+          components: clippy
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
       - run: cargo test --locked
+        working-directory: src-tauri
+      # Any new lint fails the run. Lint settings live in src-tauri/clippy.toml.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri
       - name: Run live SFTP recovery and transfer tests
         shell: bash

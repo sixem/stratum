@@ -7,6 +7,7 @@ import { TerminalSplitView } from "@/components/terminal/TerminalSplitView";
 import { useSessionStore } from "@/modules/sessionStore";
 import { FileView, PerfProfiler, Sidebar } from "@/components";
 import { SidebarDivider } from "@/components/navigation/SidebarDivider";
+import { PaneErrorBoundary } from "./PaneErrorBoundary";
 import { useSettingsStore } from "@/modules";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { focusFilePaneBackground } from "@/hooks/ui/inputs/inputFocus";
@@ -22,6 +23,7 @@ import { PaneDivider } from "../explorer/bottomPane/PaneDivider";
 import type { PaneActions, PaneDrop, PaneSummary } from "../explorer/bottomPane/BottomPane";
 
 const RemoteTabPane = lazy(() => import("../remote/RemoteTabPane").then(m => ({ default: m.RemoteTabPane })));
+const DeviceTabPane = lazy(() => import("../device/DeviceTabPane").then(m => ({ default: m.DeviceTabPane })));
 
 const BottomPane = lazy(() => import("../explorer/bottomPane/BottomPane").then(module => ({ default: module.BottomPane })));
 
@@ -75,6 +77,7 @@ export const AppContent = ({
   const activeTab = useSessionStore(state => state.tabs.find(tab => tab.id === activeTabId));
   const terminal = activeTab?.terminal;
   const remote = activeTab?.kind === "remote" ? activeTab : null;
+  const device = activeTab?.kind === "device" ? activeTab : null;
   const split = useBottomPaneStore(state => state.open);
   const bottomHeight = useBottomPaneStore(state => `${state.height}${state.heightUnit}`);
   const bottomActive = useBottomPaneStore(state => state.open && state.active);
@@ -92,6 +95,8 @@ export const AppContent = ({
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const paneViewProps = { ...fileViewProps, gridResizeDeferred: sidebarResizing };
   const upperPath = fileViewProps.loading || fileViewProps.showLander ? "" : fileViewProps.currentPath;
+  // Opening another tab, folder or folder map gives a crashed main pane a fresh try.
+  const mainPaneKey = JSON.stringify([activeTabId, remote?.path ?? device?.device.path ?? fileViewProps.currentPath, activeTab?.mapVisit?.id ?? null]);
   return (
     <PerfProfiler id="app-content">
       <div
@@ -134,22 +139,26 @@ export const AppContent = ({
         </div>}
         <div className="pane-stack" data-split={split}>
         <TerminalSplitView pane="main" tab={activeTab} filePaneRef={mainRef} onSelectTab={onSelectTab} commandsBlocked={paneCommandsBlocked}>
-        <main className="main upper-files" data-file-pane="main" data-pane-path={terminal || remote ? "" : upperPath} data-remote-pane={remote ? true : undefined}
-          data-start-view={(!remote && fileViewProps.showLander) || undefined}
+        <main className="main upper-files" data-file-pane="main" data-pane-path={terminal || remote || device ? "" : upperPath} data-remote-pane={remote || device ? true : undefined}
+          data-start-view={(!remote && !device && fileViewProps.showLander) || undefined}
           data-drop-background={fileDrop.backgroundHovered && fileDrop.hoveredPane === "main" ||
             remoteDrop?.kind === "pane" || remoteDrop?.kind === "remote-pane" || undefined}
           onPointerDownCapture={event => {
             setBottomPaneActive(false);
-            if (!terminal && !remote) focusFilePaneBackground(event);
+            if (!terminal && !remote && !device) focusFilePaneBackground(event);
           }}
           onFocusCapture={() => setBottomPaneActive(false)} ref={mainRef} tabIndex={-1} aria-busy={folderBusy}>
-          {!terminal && !remote && folderBusy && (
+          {!terminal && !remote && !device && folderBusy && (
             <div className="folder-load-progress" role="progressbar" aria-label="Loading folder" />
           )}
           <PerfProfiler id="file-view">
+            <PaneErrorBoundary name="main pane" resetKey={mainPaneKey}>
             {remote ? <Suspense fallback={<div className="pane-loading">Opening remote folder…</div>}>
               <RemoteTabPane key={remote.id} tab={remote} pane="main" preview={mainPreview} onPreviewRelease={fileViewProps.onEntryPreviewRelease} />
-            </Suspense> : terminal ? <TerminalPane terminal={terminal} /> : folderFailed ? (
+            </Suspense> : device ? <Suspense fallback={<div className="pane-loading">Opening phone…</div>}>
+              <DeviceTabPane key={device.id} tab={device} pane="main" />
+            </Suspense>
+            : terminal ? <TerminalPane terminal={terminal} /> : folderFailed ? (
               <div className="pane-loading">
                 <button className="btn ghost" type="button" onClick={onRetryFolder}>Retry opening folder</button>
               </div>
@@ -157,15 +166,19 @@ export const AppContent = ({
               <FileView {...paneViewProps} dropTargetPath={remoteDrop?.kind === "entry" ? remoteDrop.path :
                 fileDrop.hoveredPane === "main" ? fileDrop.dropTargetPath : null} />
             )}
+            </PaneErrorBoundary>
           </PerfProfiler>
         </main>
         </TerminalSplitView>
         {split && <>
           <PaneDivider />
-          <Suspense fallback={<div className="pane-loading">Opening bottom pane…</div>}>
-            <BottomPane upper={paneViewProps} actions={paneActions} drop={fileDrop} menu={bottomMenu} commandsBlocked={paneCommandsBlocked}
-              onSummary={onBottomSummary} bottomPreview={bottomPreview} />
-          </Suspense>
+          {/* The bottom pane guards its own content; this catches a failure in its tabs or toolbar. */}
+          <PaneErrorBoundary name="bottom pane" resetKey={split}>
+            <Suspense fallback={<div className="pane-loading">Opening bottom pane…</div>}>
+              <BottomPane upper={paneViewProps} actions={paneActions} drop={fileDrop} menu={bottomMenu} commandsBlocked={paneCommandsBlocked}
+                onSummary={onBottomSummary} bottomPreview={bottomPreview} />
+            </Suspense>
+          </PaneErrorBoundary>
         </>}
         </div>
       </div>

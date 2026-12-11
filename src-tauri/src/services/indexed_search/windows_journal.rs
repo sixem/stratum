@@ -202,12 +202,12 @@ pub(super) fn query_journal(volume: HANDLE) -> io::Result<JournalSnapshot> {
 }
 
 #[cfg(test)]
-fn read_batch<'a>(
+fn read_batch(
     volume: HANDLE,
     journal_id: u64,
     cursor: i64,
-    output: &'a mut [u8],
-) -> io::Result<&'a [u8]> {
+    output: &mut [u8],
+) -> io::Result<&[u8]> {
     let input = READ_USN_JOURNAL_DATA_V1 {
         StartUsn: cursor,
         ReasonMask: records::PATH_CHANGE_REASONS,
@@ -454,22 +454,10 @@ mod tests {
     #[test]
     fn rejects_case_only_path_changes_without_rejecting_duplicate_events() {
         let mut paths = BTreeMap::new();
-        assert!(insert_projected_path(
-            &mut paths,
-            r"C:\folder\name.txt".into()
-        ));
-        assert!(insert_projected_path(
-            &mut paths,
-            r"C:\folder\name.txt".into()
-        ));
-        assert!(insert_projected_path(
-            &mut paths,
-            r"C:\folder\other.txt".into()
-        ));
-        assert!(!insert_projected_path(
-            &mut paths,
-            r"C:\Folder\NAME.txt".into()
-        ));
+        assert!(insert_projected_path(&mut paths, r"C:\folder\name.txt"));
+        assert!(insert_projected_path(&mut paths, r"C:\folder\name.txt"));
+        assert!(insert_projected_path(&mut paths, r"C:\folder\other.txt"));
+        assert!(!insert_projected_path(&mut paths, r"C:\Folder\NAME.txt"));
         assert_eq!(paths.len(), 2);
     }
 }

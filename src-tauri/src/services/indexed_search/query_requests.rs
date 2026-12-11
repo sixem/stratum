@@ -1,4 +1,5 @@
 // Each indexed query owns its cancellation state and SQLite connection.
+use crate::sync::MutexExt;
 use std::{
     collections::HashMap,
     sync::{
@@ -53,13 +54,13 @@ impl QueryCancellation {
 
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
-        if let Some(handle) = self.interrupt.lock().unwrap().as_ref() {
+        if let Some(handle) = self.interrupt.lock_or_recover().as_ref() {
             handle.interrupt();
         }
     }
 
     pub(super) fn attach(self: &Arc<Self>, connection: &mut Connection) -> Result<(), String> {
-        let mut handle = self.interrupt.lock().unwrap();
+        let mut handle = self.interrupt.lock_or_recover();
         self.check()?;
         let cancellation = self.clone();
         connection
@@ -75,7 +76,7 @@ impl QueryCancellation {
 
 impl QueryRequests {
     fn register(&self) -> Result<String, String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_or_recover();
         if state.requests.len() >= MAX_REQUESTS {
             return Err("Too many indexed-search requests.".into());
         }
@@ -95,7 +96,7 @@ impl QueryRequests {
     }
 
     fn start(self: &Arc<Self>, id: &str) -> Result<QueryRequest, String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_or_recover();
         let entry = state.requests.get_mut(id).ok_or(CANCELLED)?;
         if entry.started {
             return Err("Indexed-search request already started.".into());
@@ -109,7 +110,7 @@ impl QueryRequests {
     }
 
     fn cancel(&self, id: &str) {
-        let entry = self.state.lock().unwrap().requests.remove(id);
+        let entry = self.state.lock_or_recover().requests.remove(id);
         if let Some(entry) = entry {
             entry.cancellation.cancel();
         }
@@ -120,8 +121,7 @@ impl Drop for QueryRequest {
     fn drop(&mut self) {
         self.registry
             .state
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .requests
             .remove(&self.id);
     }

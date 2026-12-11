@@ -36,6 +36,15 @@
       color: var(--muted);
     }
 
+    // The unavailable pill is a button that reopens FFmpeg setup.
+    &[data-state="unavailable"] {
+      cursor: pointer;
+
+      &:hover {
+        border-color: rgba(240, 201, 107, 0.5);
+      }
+    }
+
     svg {
       width: 12px;
       height: 12px;

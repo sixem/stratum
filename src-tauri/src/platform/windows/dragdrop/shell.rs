@@ -3,7 +3,7 @@ use super::data::DropDataError;
 use super::stage_slots::StageSlots;
 use super::staging::{
     copy_stream, create_stage_entry, reserve_stage_entry, stage_filesystem_item, DropStage,
-    ReceivedFiles, StagingBudget, MAX_ITEMS,
+    ReceivedFiles, StagingBudget, StagingProgress, MAX_ITEMS,
 };
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -36,6 +36,7 @@ pub(super) fn supports_shell_id_list(data: &IDataObject) -> bool {
 pub(super) fn materialize_shell_id_list_paths(
     data: &IDataObject,
     slots: &StageSlots,
+    progress: Option<StagingProgress>,
 ) -> Result<ReceivedFiles, DropDataError> {
     let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromDataObject(data) }
         .map_err(|_| DropDataError::InvalidSource)?;
@@ -50,7 +51,9 @@ pub(super) fn materialize_shell_id_list_paths(
     // Keep reads with the COM provider on its calling apartment. Only our
     // bounded writer creates files, including for virtual folder descendants.
     let stage = DropStage::new(slots)?;
-    let mut budget = StagingBudget::for_directory(stage.path())?;
+    // Shell items do not report their sizes up front, so the dialog has no total.
+    let mut budget = StagingBudget::for_directory(stage.path())?.with_progress(progress);
+    budget.start_progress(None);
     let mut paths = Vec::with_capacity(count);
     for index in 0..count {
         let item =
@@ -114,6 +117,7 @@ fn stage_shell_item(
         .map_err(|_| DropDataError::UnsupportedShellItems)?;
     let (destination, mut file) =
         create_stage_entry(parent, OsStr::new(&name), |path| File::create_new(path))?;
+    budget.begin_item(&name);
     copy_stream(&stream, None, &mut file, budget)?;
     Ok(destination)
 }
@@ -156,7 +160,7 @@ mod tests {
         let payload = prepare_drag(vec![directory.to_str().unwrap().to_owned()]).unwrap();
         let data = payload.data_object().unwrap();
 
-        let files = materialize_shell_id_list_paths(&data, &slots).unwrap();
+        let files = materialize_shell_id_list_paths(&data, &slots, None).unwrap();
         assert_eq!(files.paths.len(), 1);
         assert_eq!(
             fs::read(Path::new(&files.paths[0]).join("note.txt")).unwrap(),

@@ -1,16 +1,12 @@
 // Read metadata only while the properties dialog is open.
+import { readRemoteProperties, type RemoteProperties } from "@/api/remotes";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { formatBytes, formatDate } from "@/lib/format";
 import { toMessage } from "@/lib/fsUtils";
 import { usePromptStore } from "@/modules/promptStore";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 
 type RemoteItem = { profileId: string; sessionId: number; path: string };
-type Properties = {
-  size: string | null; modified: number | null; permissions: number | null;
-  isSymlink: boolean; linkTarget: string | null;
-};
 
 function sizeLabel(value: string | null) {
   if (value === null) return "Unavailable";
@@ -31,11 +27,11 @@ function formatPermissions(mode: number) {
 }
 
 function RemoteProperties({ item, host }: { item: RemoteItem; host: string }) {
-  const [data, setData] = useState<Properties>();
+  const [data, setData] = useState<RemoteProperties>();
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    invoke<Properties>("remote_properties", item).then(result => {
+    readRemoteProperties({ profileId: item.profileId, sessionId: item.sessionId }, item.path).then(result => {
       if (active) setData(result);
     }, cause => { if (active) setError(toMessage(cause, "Couldn't read remote properties.")); });
     return () => { active = false; };

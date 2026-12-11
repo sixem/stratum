@@ -48,7 +48,7 @@ pub(super) fn collect_batch(
     let mut previous_usn = None;
     while !records.is_empty() {
         let length = u32::from_le_bytes(read_field(records, 0)?) as usize;
-        if length < RECORD_HEADER_SIZE || length % 8 != 0 {
+        if length < RECORD_HEADER_SIZE || !length.is_multiple_of(8) {
             return Err(());
         }
         let record = records.get(..length).ok_or(())?;
@@ -111,7 +111,7 @@ fn read_field<const N: usize>(buffer: &[u8], offset: usize) -> Result<[u8; N], (
 fn read_name(record: &[u8]) -> Result<String, ()> {
     let start = u16::from_le_bytes(read_field(record, FILE_NAME_OFFSET)?) as usize;
     let length = u16::from_le_bytes(read_field(record, FILE_NAME_LENGTH_OFFSET)?) as usize;
-    if start < RECORD_HEADER_SIZE || start % 2 != 0 || length % 2 != 0 {
+    if start < RECORD_HEADER_SIZE || !start.is_multiple_of(2) || !length.is_multiple_of(2) {
         return Err(());
     }
     let bytes = record.get(start..start + length).ok_or(())?;

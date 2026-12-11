@@ -1,7 +1,7 @@
 // Windows-native file copy helpers.
 // CopyFile2 keeps large cross-drive copies on the OS path while the callback
 // lets the transfer manager stay responsive to pause and cancel.
-use super::common::windows_extended_path;
+use super::common::{windows_extended_path, BatchPosition};
 use crate::domain::filesystem::{
     TransferControlCallback, TransferProgressCallback, TransferProgressUpdate,
 };
@@ -111,8 +111,7 @@ pub(crate) fn copy_file_entry_native(
     src: &Path,
     dest: &Path,
     kind: TransferEntryKind,
-    processed: usize,
-    total: usize,
+    position: BatchPosition,
     current_total_bytes: u64,
     on_progress: &mut Option<&mut TransferProgressCallback>,
     on_control: &mut Option<&mut TransferControlCallback>,
@@ -127,8 +126,8 @@ pub(crate) fn copy_file_entry_native(
         .map(|handler| handler as *mut TransferControlCallback);
 
     let mut context = NativeCopyContext {
-        processed,
-        total,
+        processed: position.processed,
+        total: position.total,
         current_total_bytes,
         last_emitted_bytes: 0,
         callback_error: None,
@@ -136,11 +135,13 @@ pub(crate) fn copy_file_entry_native(
         on_control: control_ptr,
     };
 
-    let mut parameters = COPYFILE2_EXTENDED_PARAMETERS::default();
-    parameters.dwSize = size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32;
-    parameters.dwCopyFlags = copy_flags_for(kind);
-    parameters.pProgressRoutine = Some(copy_progress_routine);
-    parameters.pvCallbackContext = (&mut context as *mut NativeCopyContext).cast::<c_void>();
+    let parameters = COPYFILE2_EXTENDED_PARAMETERS {
+        dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
+        dwCopyFlags: copy_flags_for(kind),
+        pProgressRoutine: Some(copy_progress_routine),
+        pvCallbackContext: (&mut context as *mut NativeCopyContext).cast::<c_void>(),
+        ..Default::default()
+    };
 
     let result = unsafe {
         CopyFile2(

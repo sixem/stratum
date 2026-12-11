@@ -5,7 +5,7 @@ import { useOverlayDismiss } from "@/components/overlay/useOverlayDismiss";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { ToolbarPopover } from "@/components/primitives/ToolbarPopover";
 import { focusActiveFilePane } from "@/hooks/ui/inputs/inputFocus";
-import { captureWorkspaceLayout } from "@/lib/captureWorkspaceLayout";
+import { captureWorkspaceLayout } from "@/modules/captureWorkspaceLayout";
 import { usePromptStore } from "@/modules";
 import { useSessionStore } from "@/modules/sessionStore";
 import { createFreshWorkspace, getWorkspaceChanges, losesPreviousShells, removeWorkspace, saveWorkspace, switchWorkspace, useWorkspaceStore } from "@/modules/workspaceStore";

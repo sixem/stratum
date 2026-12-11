@@ -3,8 +3,9 @@ use super::{
     destination_stage,
     move_source::CopiedSource,
     tree::{remote_private_mkdir, remote_rename},
-    Direction, Transfer, TransferResult,
+    Direction, ProfileSession, Transfer, TransferResult,
 };
+use crate::domain::filesystem::transfer::is_transfer_cancelled;
 use crate::services::remotes::{
     browse,
     recovery::{stage_path, ActiveMove, RecoveredMove, RecoveryEntry},
@@ -102,19 +103,19 @@ pub(crate) async fn move_entry(
         notify(parent.to_owned());
     }
     journal.advance(&id, "prepared", "staged")?;
-    let mut copied_source = CopiedSource::capture(&job.remotes, &job.profile, job.session, &staged, checkpoint).await?;
+    let mut copied_source = CopiedSource::capture(ProfileSession::new(&job.remotes, &job.profile, job.session), &staged, checkpoint).await?;
     let (path, _, kind) = destination_stage::copy(job, &id, &staged, Some(&mut copied_source), checkpoint, progress)
         .await?;
     let cleanup = async {
         journal.advance(&id, "staged", "destination_published")?;
         copied_source.verify_destination_metadata(job, &staged, &path, checkpoint).await?;
-        copied_source.remove(&job.remotes, &job.profile, job.session, &staged, &session, checkpoint,
+        copied_source.remove(ProfileSession::new(&job.remotes, &job.profile, job.session), &staged, &session, checkpoint,
             || journal.advance(&id, "destination_published", "deleting")).await?;
         Ok::<(), String>(())
     }.await;
     let completion = match &cleanup {
         Ok(()) => super::ItemCompletion::Confirmed(kind),
-        Err(error) if error == "Transfer cancelled" => super::ItemCompletion::Cancelled,
+        Err(error) if is_transfer_cancelled(error) => super::ItemCompletion::Cancelled,
         Err(_) => super::ItemCompletion::Incomplete,
     };
     let warning = match cleanup {
@@ -161,7 +162,7 @@ pub(crate) async fn move_entry(
         }
         return Err(match restored {
             Ok(_) => error,
-            Err(_) if error == "Transfer cancelled" => format!(
+            Err(_) if is_transfer_cancelled(&error) => format!(
                 "{}{} on {}",
                 super::RECOVERY_CANCELLED_PREFIX,
                 staged,
@@ -310,9 +311,7 @@ mod tests {
             let file = root.join("file.txt");
             fs::write(&file, b"file contents").unwrap();
             let (remote_file, _) = upload_entry(
-                &remotes,
-                "source",
-                source.session_id,
+                ProfileSession::new(&remotes, "source", source.session_id),
                 &file,
                 &src,
                 &mut || Ok(()),
@@ -350,9 +349,7 @@ mod tests {
             fs::create_dir_all(tree.join("nested")).unwrap();
             fs::write(tree.join("nested/child.txt"), b"child").unwrap();
             let (remote_tree, _) = upload_entry(
-                &remotes,
-                "source",
-                source.session_id,
+                ProfileSession::new(&remotes, "source", source.session_id),
                 &tree,
                 &src,
                 &mut || Ok(()),
@@ -395,9 +392,7 @@ mod tests {
             fs::write(&mutable, b"before").unwrap();
             fs::write(&replacement, b"changed contents").unwrap();
             let (remote_mutable, _) = upload_entry(
-                &remotes,
-                "source",
-                source.session_id,
+                ProfileSession::new(&remotes, "source", source.session_id),
                 &mutable,
                 &src,
                 &mut || Ok(()),
@@ -406,9 +401,7 @@ mod tests {
             .await
             .unwrap();
             let (remote_replacement, _) = upload_entry(
-                &remotes,
-                "source",
-                source.session_id,
+                ProfileSession::new(&remotes, "source", source.session_id),
                 &replacement,
                 &src,
                 &mut || Ok(()),
@@ -417,9 +410,7 @@ mod tests {
             .await
             .unwrap();
             let captured = CopiedSource::capture(
-                &remotes,
-                "source",
-                source.session_id,
+                ProfileSession::new(&remotes, "source", source.session_id),
                 &remote_mutable,
                 &mut || Ok(()),
             )
@@ -433,9 +424,7 @@ mod tests {
                 .unwrap();
             assert!(captured
                 .remove(
-                    &remotes,
-                    "source",
-                    source.session_id,
+                    ProfileSession::new(&remotes, "source", source.session_id),
                     &remote_mutable,
                     &session,
                     &mut || Ok(()),
@@ -458,9 +447,7 @@ mod tests {
             let large = root.join("large.bin");
             fs::write(&large, vec![7u8; 500_000]).unwrap();
             let (remote_large, _) = upload_entry(
-                &remotes,
-                "source",
-                source.session_id,
+                ProfileSession::new(&remotes, "source", source.session_id),
                 &large,
                 &src,
                 &mut || Ok(()),

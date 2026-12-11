@@ -1,8 +1,9 @@
 // Restore tab descriptors while leaving PowerShell processes dormant.
-import type { FolderTab, RemoteLocation, RemoteTab, Tab, TerminalSession, TerminalSplit, TerminalTab } from "@/types/tabs";
+import type { DeviceLocation, DeviceTab, FolderTab, RemoteLocation, RemoteTab, Tab, TerminalSession, TerminalSplit, TerminalTab } from "@/types/tabs";
 
-type SavedTabContent = { kind?: unknown; remote?: unknown; path?: unknown; terminal?: unknown; split?: unknown };
-type TabContent = Pick<FolderTab, "kind" | "split"> | Pick<TerminalTab, "kind" | "terminal"> | Pick<RemoteTab, "kind" | "remote">;
+type SavedTabContent = { kind?: unknown; remote?: unknown; device?: unknown; path?: unknown; terminal?: unknown; split?: unknown };
+type TabContent = Pick<FolderTab, "kind" | "split"> | Pick<TerminalTab, "kind" | "terminal"> | Pick<RemoteTab, "kind" | "remote">
+  | Pick<DeviceTab, "kind" | "device">;
 type TabLayout = { tabs: Tab[]; activeTabId: string | null };
 
 export const TERMINAL_SPLIT_MIN = 20;
@@ -36,7 +37,18 @@ export function isRemoteLocation(value: unknown): value is RemoteLocation {
     typeof value.path === "string" && value.path.startsWith("/") && !value.path.includes("\0");
 }
 
+export function isDeviceLocation(value: unknown): value is DeviceLocation {
+  if (!value || typeof value !== "object") return false;
+  const { deviceId, deviceName, path } = value as Partial<Record<keyof DeviceLocation, unknown>>;
+  return typeof deviceId === "string" && deviceId.length > 0 && typeof deviceName === "string" &&
+    typeof path === "string" && path.startsWith("/") && !path.includes("\0");
+}
+
 export function readTabContent(saved: SavedTabContent, key: string): TabContent | null {
+  if (saved.kind === "device") {
+    return isDeviceLocation(saved.device) ? { kind: "device", device: {
+      deviceId: saved.device.deviceId, deviceName: saved.device.deviceName, path: saved.device.path } } : null;
+  }
   if (saved.kind === "remote") {
     return isRemoteLocation(saved.remote) ? { kind: "remote", remote: { hostId: saved.remote.hostId, path: saved.remote.path } } : null;
   }
@@ -53,7 +65,7 @@ export function selectRestoredFolder(layout: TabLayout): TabLayout {
   const { tabs, activeTabId } = layout;
   if (!tabs.length) return layout;
   const active = tabs.find(tab => tab.id === activeTabId);
-  if (active?.kind === "remote" || (active?.kind === "folder" && !active.split)) return layout;
+  if (active?.kind === "remote" || active?.kind === "device" || (active?.kind === "folder" && !active.split)) return layout;
 
   const folder = tabs.find(tab => tab.kind === "folder" && !tab.split);
   // With only dormant terminals, show Start without adding a tab to the layout.

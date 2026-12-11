@@ -4,7 +4,7 @@ import type { Tab } from "@/types";
 import type { FolderVisit, TabHistory, TabHistoryDirection } from "@/types/tabs";
 import { folderPathKey } from "@/lib";
 import { mapTabHistoryLocations, subscribeToFolderRename } from "@/modules/renamedFolderLocations";
-import { jumpThroughTabHistory, visitPath } from "./tabHistoryStacks";
+import { jumpThroughTabHistory, visitPath } from "@/lib/tabHistoryStacks";
 
 type UseTabHistoryOptions = {
   tabs: Tab[];

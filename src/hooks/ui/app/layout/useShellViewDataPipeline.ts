@@ -129,7 +129,7 @@ export const useShellViewDataPipeline = ({
     contextMenuOpen: contextMenuActive,
   });
   const shellAvailability = useShellAvailability({
-    enabled: tauriEnv, ffmpegPath: settings.ffmpegPath, settingsOpen: menuState.settingsOpen,
+    enabled: tauriEnv, settingsOpen: menuState.settingsOpen,
   });
 
   const {

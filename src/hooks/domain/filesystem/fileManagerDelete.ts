@@ -8,7 +8,7 @@ import {
   transferEntries,
   trashEntries,
 } from "@/api";
-import { isManagedJobCancelledError } from "@/hooks/domain/filesystem/transferJobErrors";
+import { isTransferCancelledError } from "@/lib/transferJobErrors";
 import { getDriveKey, getParentPath, joinPath } from "@/lib";
 import { usePromptStore, useTransferStore } from "@/modules";
 import type { DeleteReport, TransferReport, TrashReport } from "@/types";
@@ -135,7 +135,7 @@ export const useFileManagerDelete = ({
         });
         return report;
       } catch (error) {
-        if (!isManagedJobCancelledError(error)) {
+        if (!isTransferCancelledError(error)) {
           managedJob.recordOutcome({ failures: 1 });
         }
         throw error;
@@ -157,7 +157,7 @@ export const useFileManagerDelete = ({
         });
         return report;
       } catch (error) {
-        if (!isManagedJobCancelledError(error)) {
+        if (!isTransferCancelledError(error)) {
           managedJob.recordOutcome({ failures: 1 });
         }
         throw error;

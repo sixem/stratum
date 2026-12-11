@@ -1,6 +1,7 @@
 // Run catalog writes on one worker so queued changes cannot occupy a thread
 // each while waiting for a scan. The queue lock covers admission and status
 // transitions, but is released during all filesystem and database work.
+use crate::sync::{CondvarExt, MutexExt};
 use std::{
     collections::BTreeMap,
     sync::atomic::Ordering,
@@ -29,11 +30,7 @@ const SIZE_BACKFILL_PUBLISH_INTERVAL: Duration = Duration::from_secs(5);
 
 impl IndexedSearchHandle {
     pub fn request_drive_rebuild(&self, drive_path: String) -> Result<bool, String> {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() || !self.is_enabled() {
             return Ok(false);
         }
@@ -46,7 +43,7 @@ impl IndexedSearchHandle {
         }
 
         let drive = {
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             let Some(status) = state
                 .drive_statuses
                 .get(&state::normalize_drive_key(&drive_path))
@@ -74,16 +71,12 @@ impl IndexedSearchHandle {
     }
 
     pub fn queue_reconcile_paths(&self, paths: Vec<String>) -> Result<(), String> {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() || !self.is_enabled() || self.catalog_error().is_some() {
             return Ok(());
         }
 
-        let mut status = self.inner.state.lock().expect("indexed search state lock");
+        let mut status = self.inner.state.lock_or_recover();
         for (drive, path) in paths.iter().filter_map(|path| normalize_path(path)) {
             let key = state::normalize_drive_key(&drive);
             if !status.includes_drive(&key) {
@@ -124,15 +117,11 @@ impl IndexedSearchHandle {
         paths: &[&str],
         size_only: bool,
     ) -> Result<(), String> {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() || !self.is_enabled() || self.catalog_error().is_some() {
             return Ok(());
         }
-        let state = self.inner.state.lock().expect("indexed search state lock");
+        let state = self.inner.state.lock_or_recover();
         let now = Instant::now();
         let mut wake_worker = false;
         for (drive, path) in paths.iter().filter_map(|path| normalize_path(path)) {
@@ -159,15 +148,11 @@ impl IndexedSearchHandle {
     }
 
     pub(crate) fn nudge_indexed_search(&self) -> Result<(), String> {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() || !self.is_enabled() || self.catalog_error().is_some() {
             return Ok(());
         }
-        let state = self.inner.state.lock().expect("indexed search state lock");
+        let state = self.inner.state.lock_or_recover();
         let now = Instant::now();
         let mut wake_worker = false;
         for mount in state
@@ -190,15 +175,11 @@ impl IndexedSearchHandle {
         let Some((drive, folder)) = normalize_path(folder) else {
             return Ok(());
         };
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() || !self.is_enabled() || self.catalog_error().is_some() {
             return Ok(());
         }
-        let state = self.inner.state.lock().expect("indexed search state lock");
+        let state = self.inner.state.lock_or_recover();
         let key = state::normalize_drive_key(&drive);
         if !state.includes_drive(&key)
             || (state.service_status.state != IndexedSearchServiceState::Starting
@@ -250,11 +231,7 @@ impl IndexedSearchHandle {
             crate::app_log!("[indexed-search] could not enter background processing mode: {error}");
         }
         if !self.initialize_catalog() {
-            let mut queue = self
-                .inner
-                .work_queue
-                .lock()
-                .expect("indexed search work queue");
+            let mut queue = self.inner.work_queue.lock_or_recover();
             if self.is_enabled() && !self.is_shutting_down() {
                 self.mark_catalog_unavailable();
             }
@@ -270,11 +247,7 @@ impl IndexedSearchHandle {
         let mut next_size_publish = Instant::now() + SIZE_BACKFILL_PUBLISH_INTERVAL;
         loop {
             let (work, generation) = {
-                let mut queue = self
-                    .inner
-                    .work_queue
-                    .lock()
-                    .expect("indexed search work queue");
+                let mut queue = self.inner.work_queue.lock_or_recover();
                 let work = loop {
                     if self.is_shutting_down() || !self.is_enabled() {
                         queue.running = false;
@@ -288,8 +261,7 @@ impl IndexedSearchHandle {
                         break work;
                     }
                     {
-                        let mut status =
-                            self.inner.state.lock().expect("indexed search state lock");
+                        let mut status = self.inner.state.lock_or_recover();
                         if matches!(
                             status.service_status.state,
                             IndexedSearchServiceState::Starting
@@ -309,8 +281,7 @@ impl IndexedSearchHandle {
                     (queue, _) = self
                         .inner
                         .work_available
-                        .wait_timeout(queue, wake_at.saturating_duration_since(now))
-                        .expect("indexed search work queue");
+                        .wait_timeout_or_recover(queue, wake_at.saturating_duration_since(now));
                 };
                 match &work {
                     Work::CheckVolumes
@@ -320,7 +291,7 @@ impl IndexedSearchHandle {
                     | Work::RefreshDriveCount(_)
                     | Work::BackfillSearch => {}
                     Work::BackfillFileSizes => {
-                        let mut state = self.inner.state.lock().expect("indexed search state lock");
+                        let mut state = self.inner.state.lock_or_recover();
                         if matches!(
                             state.service_status.state,
                             IndexedSearchServiceState::Starting
@@ -330,7 +301,7 @@ impl IndexedSearchHandle {
                         }
                     }
                     Work::Rebuild(drive) => {
-                        let mut state = self.inner.state.lock().expect("indexed search state lock");
+                        let mut state = self.inner.state.lock_or_recover();
                         let existing_index = state
                             .volumes
                             .active_mount(drive)
@@ -398,7 +369,7 @@ impl IndexedSearchHandle {
 
     fn refresh_drive_count(&self, drive: &str, generation: u64) {
         let (mount, snapshot) = {
-            let state = self.inner.state.lock().expect("indexed search state lock");
+            let state = self.inner.state.lock_or_recover();
             let Some(mount) = state.volumes.active_mount(drive) else {
                 return;
             };
@@ -419,7 +390,7 @@ impl IndexedSearchHandle {
                 return;
             }
         };
-        let mut state = self.inner.state.lock().expect("indexed search state lock");
+        let mut state = self.inner.state.lock_or_recover();
         if self.should_cancel_work(generation) || !state.volumes.verified.contains(&mount.key()) {
             return;
         }
@@ -441,11 +412,7 @@ impl IndexedSearchHandle {
             .and_then(|needs_backfill| {
                 if needs_backfill {
                     {
-                        let _queue = self
-                            .inner
-                            .work_queue
-                            .lock()
-                            .expect("indexed search work queue");
+                        let _queue = self.inner.work_queue.lock_or_recover();
                         if self.should_cancel_work(generation) {
                             return Ok(None);
                         }
@@ -464,22 +431,14 @@ impl IndexedSearchHandle {
         match result {
             Ok(Some(true)) => self.bump_catalog_revision(),
             Ok(Some(false)) => {
-                let mut queue = self
-                    .inner
-                    .work_queue
-                    .lock()
-                    .expect("indexed search work queue");
+                let mut queue = self.inner.work_queue.lock_or_recover();
                 if !self.should_cancel_work(generation) {
                     queue.queue_search_backfill();
                 }
             }
             Ok(None) => {}
             Err(error) => {
-                let _queue = self
-                    .inner
-                    .work_queue
-                    .lock()
-                    .expect("indexed search work queue");
+                let _queue = self.inner.work_queue.lock_or_recover();
                 if !self.should_cancel_work(generation) {
                     let message = format!("Indexed-search migration failed: {error}");
                     crate::app_log!("{message}");
@@ -491,24 +450,14 @@ impl IndexedSearchHandle {
 
     #[cfg(windows)]
     fn run_size_backfill(&self, generation: u64) -> (bool, bool) {
-        let mounts = self
-            .inner
-            .state
-            .lock()
-            .expect("indexed search state lock")
-            .volumes
-            .verified_mounts();
+        let mounts = self.inner.state.lock_or_recover().volumes.verified_mounts();
         let catalog = self.catalog().expect("queued work has a catalog");
         let step =
             catalog.backfill_file_sizes_step(&mounts, &|| self.should_cancel_work(generation));
         match step {
             Ok(step) => {
                 if step.reschedule {
-                    let mut queue = self
-                        .inner
-                        .work_queue
-                        .lock()
-                        .expect("indexed search work queue");
+                    let mut queue = self.inner.work_queue.lock_or_recover();
                     if !self.should_cancel_work(generation) {
                         queue.queue_size_backfill();
                     }
@@ -527,16 +476,11 @@ impl IndexedSearchHandle {
         let mount = self
             .inner
             .state
-            .lock()
-            .expect("indexed search state lock")
+            .lock_or_recover()
             .volumes
             .active_mount(&drive);
         let Some(mount) = mount else {
-            self.inner
-                .work_queue
-                .lock()
-                .expect("indexed search work queue")
-                .active_drive = None;
+            self.inner.work_queue.lock_or_recover().active_drive = None;
             return;
         };
         let checkpoint = capture_checkpoint(&mount);
@@ -555,13 +499,9 @@ impl IndexedSearchHandle {
             &|| mount.verify(),
         );
 
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         queue.active_drive = None;
-        let mut status = self.inner.state.lock().expect("indexed search state lock");
+        let mut status = self.inner.state.lock_or_recover();
         if let Ok(summary) = &scanned {
             status.volumes.snapshots.insert(
                 mount.key(),
@@ -633,7 +573,7 @@ impl IndexedSearchHandle {
         let mut last_error = None;
         for (drive, drive_paths) in grouped {
             let mount = {
-                let state = self.inner.state.lock().expect("indexed search state lock");
+                let state = self.inner.state.lock_or_recover();
                 let key = state::normalize_drive_key(&drive);
                 if !state.volumes.verified.contains(&key) {
                     continue;
@@ -670,16 +610,12 @@ impl IndexedSearchHandle {
             }
         }
 
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() {
             return;
         }
         if self.should_cancel_work(generation) {
-            let mut state = self.inner.state.lock().expect("indexed search state lock");
+            let mut state = self.inner.state.lock_or_recover();
             for (drive, path) in paths.iter().filter_map(|path| normalize_path(path)) {
                 if state.includes_drive(&state::normalize_drive_key(&drive))
                     && queue.queue_path(drive.clone(), path)
@@ -714,7 +650,7 @@ impl IndexedSearchHandle {
                     break;
                 }
                 let mount = {
-                    let state = self.inner.state.lock().expect("indexed search state lock");
+                    let state = self.inner.state.lock_or_recover();
                     let drive = &path[..3];
                     let key = state::normalize_drive_key(drive);
                     if !state.volumes.verified.contains(&key) {
@@ -758,15 +694,11 @@ impl IndexedSearchHandle {
 
     #[cfg(windows)]
     fn requeue_watched_paths(&self, paths: &[WatchedPath]) {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() {
             return;
         }
-        let state = self.inner.state.lock().expect("indexed search state lock");
+        let state = self.inner.state.lock_or_recover();
         for WatchedPath { path, size_only } in paths {
             let drive = &path[..3];
             if state.includes_drive(&state::normalize_drive_key(drive)) {
@@ -779,7 +711,7 @@ impl IndexedSearchHandle {
         let Some(count) = change.entry_count else {
             return;
         };
-        let mut state = self.inner.state.lock().expect("indexed search state lock");
+        let mut state = self.inner.state.lock_or_recover();
         let key = state::normalize_drive_key(&change.drive);
         if let Some(snapshot) = state
             .volumes
@@ -800,7 +732,7 @@ impl IndexedSearchHandle {
         {
             let drive = &folder[..3];
             let mount = {
-                let state = self.inner.state.lock().expect("indexed search state lock");
+                let state = self.inner.state.lock_or_recover();
                 if !state.uses_folder_reconciliation(&state::normalize_drive_key(drive)) {
                     return;
                 }
@@ -823,12 +755,8 @@ impl IndexedSearchHandle {
                 }
             }
             if self.should_cancel_work(generation) && !self.is_shutting_down() {
-                let mut queue = self
-                    .inner
-                    .work_queue
-                    .lock()
-                    .expect("indexed search work queue");
-                let state = self.inner.state.lock().expect("indexed search state lock");
+                let mut queue = self.inner.work_queue.lock_or_recover();
+                let state = self.inner.state.lock_or_recover();
                 if state.includes_drive(&mount.key()) {
                     queue.queue_visited_folder(drive, folder.to_owned());
                 }

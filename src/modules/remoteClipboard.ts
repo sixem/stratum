@@ -1,6 +1,6 @@
 // Paste uses the same managed transfers as dragging files between panes.
 import { finishFileCut } from "@/api/clipboard";
-import { activeCuts, readRemoteClipboard, refreshFileClipboard, useClipboardStore, writeRemoteClipboard, type RemoteClipboard } from "./clipboardStore";
+import { activeCuts, readRemoteClipboard, refreshFileClipboard, useClipboardStore, withStagedClipboardFiles, writeRemoteClipboard, type RemoteClipboard } from "./clipboardStore";
 import { connectRemote, useRemoteHosts } from "./remoteHosts";
 import { dispatchTransfer } from "./remoteTransfer";
 import type { RemoteFolder } from "@/lib/transferCommand";
@@ -40,7 +40,14 @@ export async function pasteIntoRemote(destination: RemoteFolder) {
   const remote = await readRemoteClipboard();
   if (remote) return pasteRemoteSelection(remote, destination);
   const local = await refreshFileClipboard();
-  if (!local.paths.length) return;
+  if (!local.paths.length) {
+    // Files without paths, such as those copied from a phone, upload from a temporary stage.
+    if (local.virtualFiles) {
+      await withStagedClipboardFiles((paths, stage) =>
+        dispatchTransfer({ kind: "local", paths }, destination, "copy", { dropStage: stage }));
+    }
+    return;
+  }
   const source = { kind: "local" as const, paths: local.paths };
   if (local.mode !== "move") { await dispatchTransfer(source, destination, "copy"); return; }
   if (activeCuts.has(local.sequence)) return;

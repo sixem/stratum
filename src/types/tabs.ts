@@ -39,7 +39,19 @@ export type RemoteTab = TabBase & {
   split?: never;
   terminal?: never;
 };
-export type Tab = FolderTab | TerminalTab | RemoteTab;
+// A phone or other portable device. Its folders are display paths ("/Internal storage/DCIM")
+// that never enter the local path, watcher or transfer pipelines. The name finds the
+// device again when it reconnects under another ID.
+export type DeviceLocation = { deviceId: string; deviceName: string; path: string };
+export type DeviceTab = TabBase & {
+  kind: "device";
+  device: DeviceLocation;
+  refreshVersion?: number;
+  deviceHistory?: TabHistory;
+  split?: never;
+  terminal?: never;
+};
+export type Tab = FolderTab | TerminalTab | RemoteTab | DeviceTab;
 
 // An object identifies one Map visit, even when the adjacent visit has the same path.
 export type FolderMapVisit = { path: string; id: string };

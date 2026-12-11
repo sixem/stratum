@@ -12,6 +12,7 @@ export {
   rebuildIndexedDrive,
 } from "./indexedSearch";
 export { getShellAvailability, openShell } from "./shells";
+export { getFfmpegStatus, installFfmpeg } from "./ffmpeg";
 export { showShellContextMenu, type ShellMenuTarget } from "./shellContextMenu";
 export {
   copyEntries,

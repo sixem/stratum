@@ -7,8 +7,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, Common::ITEMIDLIST, SHCreateDataObject, SHCreateShellItemArrayFromIDLists,
-    SHParseDisplayName,
+    BHID_DataObject, Common::ITEMIDLIST, ILClone, SHCreateDataObject,
+    SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
 };
 
 struct OwnedPidl(NonNull<ITEMIDLIST>);
@@ -24,8 +24,35 @@ impl Drop for OwnedPidl {
 }
 
 pub(crate) struct PreparedDrag {
+    // File paths for file-list targets. Empty for items without paths, such
+    // as files on a phone, which are offered only as Shell items.
     paths: Vec<String>,
     pidls: Vec<OwnedPidl>,
+    // Items Stratum treats as read-only (a phone) may only be copied by the drop target.
+    copy_only: bool,
+}
+
+/// Prepares Shell items that have no file paths from their absolute ID lists.
+pub(crate) fn prepare_shell_item_drag(id_lists: &[Box<[u8]>]) -> Result<PreparedDrag, String> {
+    let pidls = id_lists
+        .iter()
+        .map(|bytes| {
+            // ILClone reads the list's own size prefixes and copies it into
+            // COM task memory, which OwnedPidl frees.
+            let copy = unsafe { ILClone(bytes.as_ptr().cast::<ITEMIDLIST>()) };
+            NonNull::new(copy)
+                .map(OwnedPidl)
+                .ok_or_else(|| "Windows couldn't prepare the selected items.".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if pidls.is_empty() {
+        return Err("No files selected to drag.".into());
+    }
+    Ok(PreparedDrag {
+        paths: Vec::new(),
+        pidls,
+        copy_only: true,
+    })
 }
 
 pub(crate) fn prepare_drag(paths: Vec<String>) -> Result<PreparedDrag, String> {
@@ -58,12 +85,18 @@ pub(crate) fn prepare_drag(paths: Vec<String>) -> Result<PreparedDrag, String> {
     Ok(PreparedDrag {
         paths: selected,
         pidls,
+        copy_only: false,
     })
 }
 
 impl PreparedDrag {
+    pub(crate) fn copy_only(&self) -> bool {
+        self.copy_only
+    }
+
     pub(crate) fn data_object(&self) -> Result<IDataObject, String> {
-        let shell_data = if self.pidls.len() == self.paths.len() {
+        let shell_only = self.paths.is_empty();
+        let shell_data = if shell_only || self.pidls.len() == self.paths.len() {
             let ptrs: Vec<_> = self
                 .pidls
                 .iter()
@@ -78,6 +111,10 @@ impl PreparedDrag {
         } else {
             None
         };
+        if shell_only {
+            // The Shell's data object carries the item list and file contents.
+            return shell_data.ok_or_else(|| "Windows couldn't prepare the selected items.".into());
+        }
         let data: IDataObject = match shell_data {
             Some(data) => data,
             None => unsafe { SHCreateDataObject(None, None, None::<&IDataObject>) }

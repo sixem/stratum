@@ -2,6 +2,8 @@ import { applyRemoteChange, openRemoteTab } from "@/modules/remoteTabs";
 import { clearGalleryReveal, queueRemoteGalleryReveal, useGalleryReveal } from "@/modules/galleryReveal";
 import { setBottomPaneActive } from "@/modules/bottomPaneStore";
 import { navigateRemoteTab } from "@/lib/remoteNavigation";
+import { navigateDeviceTab } from "@/lib/deviceNavigation";
+import { updateDeviceTab } from "@/modules/deviceTabs";
 // Orchestrates tab state, view settings, and navigation flows.
 import { useCallback, useLayoutEffect, useMemo } from "react";
 import { shallow } from "zustand/shallow";
@@ -17,7 +19,7 @@ import { beginLinkedNavigation, closeLinkedTab, registerPaneLinkReceiver } from 
 import type { LinkedNavigation } from "@/modules/paneLinkNavigation";
 import type { LoadDirOptions } from "@/hooks/domain/filesystem/fileManager.types";
 import { useTabHistory } from "./tabHistory";
-import { visitPath } from "./tabHistoryStacks";
+import { visitPath } from "@/lib/tabHistoryStacks";
 import type { FolderMapVisit } from "@/types/tabs";
 import { removeRecentJump, usePendingJump, useRecentJumps } from "./tabNavigation";
 import { useTabPersistence } from "./useTabPersistence";
@@ -134,7 +136,7 @@ export const useTabSession = ({
   });
   // A host picker can activate a tab without going through the local navigator.
   // Cancel any in-flight Windows listing and detach its watcher before paint.
-  const activeRemoteId = activeTab?.kind === "remote" ? activeTab.id : null;
+  const activeRemoteId = activeTab?.kind === "remote" || activeTab?.kind === "device" ? activeTab.id : null;
   useLayoutEffect(() => {
     if (!activeRemoteId) return;
     pendingNavigationRef.current = null;
@@ -384,7 +386,8 @@ export const useTabSession = ({
   }, [galleryReveal, openInNewTab, pane, performNavigation, setMapVisit, useStore]);
 
   const getActiveHistoryPaths = useCallback((direction: TabHistoryDirection) => (
-    activeTab?.kind === "remote" ? activeTab.remoteHistory?.[direction].map(visitPath).reverse() ?? [] : activeTabId ? getHistoryPaths(activeTabId, direction) : []
+    activeTab?.kind === "remote" ? activeTab.remoteHistory?.[direction].map(visitPath).reverse() ?? []
+      : activeTab?.kind === "device" ? activeTab.deviceHistory?.[direction].map(visitPath).reverse() ?? [] : activeTabId ? getHistoryPaths(activeTabId, direction) : []
   ), [activeTab, activeTabId, getHistoryPaths]);
 
   const navigateHistory = useCallback((
@@ -400,12 +403,16 @@ export const useTabSession = ({
         ? applyRemoteChange(tab, current => navigateRemoteTab(current, direction, offset, expectedPath)) : tab));
       return;
     }
+    if (store.tabs.find(tab => tab.id === activeTabId)?.kind === "device") {
+      updateDeviceTab(pane, activeTabId, current => navigateDeviceTab(current, direction, offset, expectedPath));
+      return;
+    }
     const next = jumpHistory(activeTabId, direction, mapAt(activeTabId, pathForHistory) ?? pathForHistory, offset, expectedPath);
     if (next) {
       setMapVisit(activeTabId, typeof next === "object" ? next : undefined);
       performNavigation(visitPath(next), undefined, "navigate", activeTabId);
     }
-  }, [activeTabId, jumpHistory, mapAt, pathForHistory, performNavigation, setMapVisit, useStore]);
+  }, [activeTabId, jumpHistory, mapAt, pane, pathForHistory, performNavigation, setMapVisit, useStore]);
 
   const goBack = useCallback(() => navigateHistory("back"), [navigateHistory]);
   const goForward = useCallback(() => navigateHistory("forward"), [navigateHistory]);

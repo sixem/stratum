@@ -2,7 +2,7 @@
 import { getPathName } from "@/lib/paths";
 import { mapTabLocations } from "@/lib/tabLocations";
 import type { FolderVisit, Tab, TabHistory } from "@/types/tabs";
-import { visitPath } from "@/hooks/domain/session/tabHistoryStacks";
+import { visitPath } from "@/lib/tabHistoryStacks";
 import { createBackupPathRemapper } from "./backup/locations";
 import { useBottomPaneStore } from "./bottomPaneStore";
 import { coercePlacesState, usePlacesStore } from "./placesStore";

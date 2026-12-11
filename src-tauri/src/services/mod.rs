@@ -1,5 +1,6 @@
 // OS-facing services and app integrations used by commands and setup.
 pub mod clipboard;
+pub mod ffmpeg_setup;
 pub mod indexed_search;
 pub mod opener;
 // Producers share this internal stream. Subscriber-facing types also serve future consumers.

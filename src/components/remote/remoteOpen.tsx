@@ -1,6 +1,6 @@
 // One progress dialog owns each explicitly requested remote file open.
+import { cancelRemoteOpen, startRemoteOpen } from "@/api/remotes";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { formatBytes } from "@/lib/format";
 import { usePromptStore, type PromptConfig } from "@/modules/promptStore";
@@ -55,7 +55,7 @@ function downloadAndOpen(profileId: string, sessionId: number, path: string, tit
   };
   const cancel = () => {
     cancelled = true;
-    if (started) void invoke("remote_cancel_open", { id }).catch(() => {});
+    if (started) void cancelRemoteOpen(id).catch(() => {});
   };
   const prompt: PromptConfig = {
     title,
@@ -82,9 +82,9 @@ function downloadAndOpen(profileId: string, sessionId: number, path: string, tit
         if (current.state === "done" || current.state === "cancelled" || current.state === "failed") unlisten?.();
       });
       if (cancelled) { unlisten(); return; }
-      await invoke("remote_start_open", { id, profileId, sessionId, path });
+      await startRemoteOpen(id, { profileId, sessionId }, path);
       started = true;
-      if (cancelled) await invoke("remote_cancel_open", { id });
+      if (cancelled) await cancelRemoteOpen(id);
     } catch (error) {
       if (!cancelled) {
         current = { id, state: "failed", done: 0, total: 0, error: String(error) };

@@ -1,5 +1,8 @@
-// Storage summary and drive cards for the new-tab view.
+// Storage summary and drive cards for the new-tab view, followed by any connected phones.
 import { buildDriveTooltip, formatBytes, handleMiddleClick, normalizePath } from "@/lib";
+import type { LinkedPane } from "@/lib/paneLink";
+import { openDeviceTab } from "@/modules/deviceTabs";
+import { useWatchPortableDevices } from "@/modules/portableDevices";
 import type { DriveInfo } from "@/types";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton } from "@/components/primitives/PressButton";
@@ -10,6 +13,7 @@ type StartLanderDrivesProps = {
   loading: boolean;
   onOpenDrive: (path: string) => void;
   onOpenDriveNewTab?: (path: string) => void;
+  pane: LinkedPane;
 };
 
 const formatDriveLabel = (drive: string) => {
@@ -79,8 +83,10 @@ export const StartLanderDrives = ({
   loading,
   onOpenDrive,
   onOpenDriveNewTab,
+  pane,
 }: StartLanderDrivesProps) => {
   const infoByPath = buildDriveInfoMap(driveInfo);
+  const phones = useWatchPortableDevices();
   const summary = summarizeStorage(drives, infoByPath);
 
   return (
@@ -88,7 +94,7 @@ export const StartLanderDrives = ({
       <div className="lander-section-head">
         <div className="lander-section-title">Drives</div>
         <span className="lander-section-count" aria-hidden={loading || undefined}>
-          {loading ? "–" : drives.length}
+          {loading ? "–" : drives.length + phones.length}
         </span>
       </div>
       <div className="lander-storage">
@@ -149,6 +155,28 @@ export const StartLanderDrives = ({
                 <div className="lander-drive-bar" data-known={usage.percent != null} aria-hidden="true">
                   <span className="lander-drive-bar-fill" style={{ width: `${usage.percent ?? 0}%` }} />
                 </div>
+              </PressButton>
+            </TooltipWrapper>
+          );
+        })}
+        {!loading && phones.map((phone) => {
+          const open = (newTab: boolean) => openDeviceTab({ deviceId: phone.id, deviceName: phone.name }, "/", pane, { newTab });
+          return (
+            <TooltipWrapper key={phone.id} text={`${phone.name} (phone, read-only)`}>
+              <PressButton
+                type="button"
+                className="lander-drive lander-phone"
+                pressOnPointerDown={false}
+                onClick={() => open(false)}
+                onMouseDown={(event) => handleMiddleClick(event, () => open(true))}
+              >
+                <div className="lander-drive-head">
+                  <span className="lander-drive-label">{phone.name}</span>
+                </div>
+                <div className="lander-drive-usage">
+                  <span className="lander-drive-usage-label">Phone · read-only</span>
+                </div>
+                <div className="lander-drive-bar" data-known="false" aria-hidden="true" />
               </PressButton>
             </TooltipWrapper>
           );

@@ -86,6 +86,7 @@ type TabItemProps = {
 const tabTitle = (tab: Tab) => {
   const location = tab.terminal?.directory.trim() ?? tab.path;
   if (tab.kind === "remote") return tab.remote.path.split("/").filter(Boolean).pop() || "/";
+  if (tab.kind === "device") return tab.device.path.split("/").filter(Boolean).pop() || tab.device.deviceName;
   if (tab.terminal && !location) return "PowerShell";
   return tabLabel(location) || location || "New tab";
 };
@@ -129,7 +130,7 @@ const TabItem = ({
       data-split-target={onPick ? "true" : undefined}
       data-context-place="tab"
       data-context-name={label}
-      data-tab-kind={remote ? "remote" : tab.terminal ? "powershell" : isUntitled ? "untitled" : "directory"}
+      data-tab-kind={remote ? "remote" : tab.kind === "device" ? "device" : tab.terminal ? "powershell" : isUntitled ? "untitled" : "directory"}
       onPointerDown={(event) => {
         if (choosing && event.button === 0) {
           event.stopPropagation();
@@ -156,7 +157,8 @@ const TabItem = ({
       }}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <TooltipWrapper text={remote ? `${remoteHost ?? "Remote"} · ${remote.path}` : location}>
+      <TooltipWrapper text={remote ? `${remoteHost ?? "Remote"} · ${remote.path}`
+        : tab.kind === "device" ? `${tab.device.deviceName} · ${tab.device.path}` : location}>
         <button
           type="button"
           className="tab-main"
@@ -238,7 +240,8 @@ export const TabsBar = ({
         id: `closed-tab-${which}`,
         label: tabTitle(tab),
         icon: "open-folder" as const,
-        tooltip: tab.kind === "remote" ? `${host ?? "Remote"}: ${tab.remote.path}` : tab.path || undefined,
+        tooltip: tab.kind === "remote" ? `${host ?? "Remote"}: ${tab.remote.path}`
+          : tab.kind === "device" ? `${tab.device.deviceName}: ${tab.device.path}` : tab.path || undefined,
         onSelect: () => onReopenClosed(which),
       };
     })

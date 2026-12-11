@@ -4,7 +4,7 @@ use super::super::{
     browse::check_path,
     file::{CHUNK, WINDOW_BYTES},
     wire::{put_string, Call, Fields, Reply, Request, PIPELINE},
-    Remotes, Session,
+    ProfileSession, Session,
 };
 use super::permissions::MoveMode;
 use super::upload_journal::{stage_id, upload_stage_path, UploadTrack};
@@ -236,26 +236,19 @@ fn open_source(path: &Path) -> Result<fs::File, String> {
 }
 
 pub(crate) async fn upload_file(
-    remotes: &Remotes,
-    profile: &str,
-    session_id: u32,
+    sftp: ProfileSession<'_>,
     source: &Path,
     folder: &str,
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
     let file = open_source(source)?;
-    upload_open_file(
-        remotes, profile, session_id, source, file, folder, checkpoint, progress,
-    )
-    .await
+    upload_open_file(sftp, source, file, folder, checkpoint, progress).await
 }
 
 // A move holds the very same source open until its published copy is complete.
 pub(super) async fn upload_open_file(
-    remotes: &Remotes,
-    profile: &str,
-    session_id: u32,
+    sftp: ProfileSession<'_>,
     source: &Path,
     file: fs::File,
     folder: &str,
@@ -275,7 +268,7 @@ pub(super) async fn upload_open_file(
     let modified = initial
         .modified()
         .map_err(|error| format!("Could not check the source file: {error}"))?;
-    let session = remotes.current(profile, Some(session_id))?;
+    let session = sftp.current()?;
     let origin = source.to_string_lossy();
     let mut stage = UploadStage::create(session, folder, None, ("", &origin)).await?;
     let result: Result<(), String> = async {

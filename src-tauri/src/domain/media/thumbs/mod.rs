@@ -9,6 +9,7 @@ mod types;
 #[cfg(target_os = "windows")]
 mod windows;
 
+use crate::sync::{CondvarExt, MutexExt};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -119,23 +120,15 @@ pub fn request_thumbnails(
 }
 
 pub fn open_scope(state: &ThumbnailState, view: ThumbView) -> ThumbScope {
-    state
-        .queue
-        .lock()
-        .expect("thumb queue lock")
-        .open_scope(view)
+    state.queue.lock_or_recover().open_scope(view)
 }
 
 pub fn close_scope(state: &ThumbnailState, scope: ThumbScope) {
-    state
-        .queue
-        .lock()
-        .expect("thumb queue lock")
-        .close_scope(scope);
+    state.queue.lock_or_recover().close_scope(scope);
 }
 
 pub fn set_paused(state: &ThumbnailState, paused: bool) {
-    let mut queue = state.queue.lock().expect("thumb queue lock");
+    let mut queue = state.queue.lock_or_recover();
     if queue.paused == paused {
         return;
     }
@@ -170,9 +163,9 @@ fn worker_loop(state: ThumbnailHandle) {
 
     loop {
         let job = {
-            let mut queue = state.queue.lock().expect("thumb queue lock");
+            let mut queue = state.queue.lock_or_recover();
             while queue.items.is_empty() || queue.paused {
-                queue = state.condvar.wait(queue).expect("thumb queue wait");
+                queue = state.condvar.wait_or_recover(queue);
             }
             queue.items.pop_front()
         };
@@ -180,7 +173,7 @@ fn worker_loop(state: ThumbnailHandle) {
         let Some(job) = job else { continue };
         let result = render::render_thumbnail(&job);
 
-        let requesters = state.queue.lock().expect("thumb queue lock").finish(&job);
+        let requesters = state.queue.lock_or_recover().finish(&job);
 
         if let Ok(output) = result {
             for requester in requesters {

@@ -1,8 +1,10 @@
 // Playback preferences and the FFmpeg executable used for media tools.
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { useEffect } from "react";
+import { showFfmpegSetupPrompt } from "@/components/overlay/FfmpegSetupPrompt";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
 import { PressButton } from "@/components/primitives/PressButton";
-import { usePromptStore, useSettingsStore, useShellStore } from "@/modules";
+import { ensureFfmpegStatus, useFfmpegStore, useSettingsStore } from "@/modules";
+import { locateFfmpeg } from "./locateFfmpeg";
 import { SettingsItem, type SettingsItemText } from "./SettingsItem";
 
 export const MEDIA_SETTINGS_ITEMS = {
@@ -34,63 +36,15 @@ export const SettingsMediaSection = ({ sectionId }: { sectionId: string }) => {
   const mediaAutoplay = useSettingsStore((state) => state.videoAutoplay);
   const ffmpegPath = useSettingsStore((state) => state.ffmpegPath);
   const updateSettings = useSettingsStore((state) => state.updateSettings);
-  const shellAvailability = useShellStore((state) => state.availability);
-  const ffmpegStatus = !shellAvailability ? "Checking…" : !shellAvailability.ffmpeg
-    ? "Unavailable" : shellAvailability.ffmpegMessage ? "Using automatic" : "Available";
-  const statusClass = shellAvailability ? (shellAvailability.ffmpeg ? "is-ok" : "is-missing") : "";
-  const ffmpegDetails = shellAvailability?.ffmpegMessage || shellAvailability?.ffmpegPath;
-
-  const showLocatePrompt = () => {
-    let pendingPath = ffmpegPath;
-    const savePath = () => updateSettings({ ffmpegPath: pendingPath.trim() });
-
-    usePromptStore.getState().showPrompt({
-      title: "Locate FFmpeg",
-      content: (
-        <div className="prompt-field">
-          <span className="prompt-label">FFmpeg path</span>
-          <input
-            className="prompt-input"
-            type="text"
-            aria-label="FFmpeg path"
-            placeholder="C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe"
-            defaultValue={ffmpegPath}
-            autoFocus
-            onChange={(event) => { pendingPath = event.currentTarget.value; }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              savePath();
-              usePromptStore.getState().hidePrompt();
-            }}
-          />
-        </div>
-      ),
-      confirmLabel: "Save",
-      cancelLabel: "Cancel",
-      onConfirm: savePath,
-    });
-  };
-
-  const locateFfmpeg = async () => {
-    if ("__TAURI_INTERNALS__" in globalThis || "__TAURI__" in globalThis) {
-      try {
-        const selection = await openDialog({
-          multiple: false,
-          directory: false,
-          title: "Locate FFmpeg",
-          filters: [{ name: "Executable", extensions: ["exe"] }],
-          defaultPath: shellAvailability?.ffmpegPath || undefined,
-        });
-        if (typeof selection === "string" && selection.trim()) {
-          updateSettings({ ffmpegPath: selection.trim() });
-        }
-        return;
-      } catch {
-        // Keep path entry available if the system picker fails.
-      }
-    }
-    showLocatePrompt();
-  };
+  const status = useFfmpegStore((state) => state.status);
+  const checking = useFfmpegStore((state) => state.checking);
+  const installing = useFfmpegStore((state) => state.installing);
+  // Checked once per FFmpeg setting, not on every visit to Settings.
+  useEffect(() => { void ensureFfmpegStatus(); }, [ffmpegPath]);
+  const ffmpegStatus = installing ? "Installing…" : !status || checking ? "Checking…" : !status.available
+    ? "Unavailable" : status.message ? "Using automatic" : "Available";
+  const statusClass = status && !checking ? (status.available ? "is-ok" : "is-missing") : "";
+  const ffmpegDetails = status?.message || status?.path;
 
   return (
     <section className="settings-section" id={sectionId}>
@@ -137,7 +91,12 @@ export const SettingsMediaSection = ({ sectionId }: { sectionId: string }) => {
         )}
       >
         <div className="settings-actions">
-          <PressButton type="button" className="btn ghost" onClick={locateFfmpeg}>
+          {status && !status.available && (
+            <PressButton type="button" className="btn ghost" onClick={showFfmpegSetupPrompt}>
+              Get FFmpeg…
+            </PressButton>
+          )}
+          <PressButton type="button" className="btn ghost" onClick={() => void locateFfmpeg(status?.path)}>
             Locate FFmpeg
           </PressButton>
           {ffmpegPath && (
@@ -145,6 +104,10 @@ export const SettingsMediaSection = ({ sectionId }: { sectionId: string }) => {
               Use automatic
             </PressButton>
           )}
+          <PressButton type="button" className="btn ghost" disabled={checking || installing}
+            onClick={() => void ensureFfmpegStatus(true)}>
+            Check again
+          </PressButton>
         </div>
       </SettingsItem>
     </section>

@@ -1,4 +1,5 @@
 // Track cancellable operations independently of other requests on the session.
+use crate::sync::MutexExt;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -32,7 +33,7 @@ pub(super) struct CancellableRequest {
 
 impl CancellableRequests {
     pub fn register(&self) -> Result<String, String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_or_recover();
         if state.requests.len() >= MAX_REQUESTS {
             return Err("Too many remote requests.".into());
         }
@@ -53,7 +54,7 @@ impl CancellableRequests {
     }
 
     pub fn start(self: &Arc<Self>, id: &str) -> Result<CancellableRequest, String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_or_recover();
         let request = state.requests.get_mut(id).ok_or(CANCELLED)?;
         if request.started {
             return Err("Remote request already started.".into());
@@ -67,7 +68,7 @@ impl CancellableRequests {
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(request) = self.state.lock().unwrap().requests.remove(id) {
+        if let Some(request) = self.state.lock_or_recover().requests.remove(id) {
             request.cancel.send_replace(true);
         }
     }
@@ -107,8 +108,7 @@ impl Drop for CancellableRequest {
     fn drop(&mut self) {
         self.registry
             .state
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .requests
             .remove(&self.id);
     }

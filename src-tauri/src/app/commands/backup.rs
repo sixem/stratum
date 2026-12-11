@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod tests;
 
+use super::workers::{run_blocking, run_blocking_value};
 use crate::domain::filesystem::staging::StageDirectory;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -49,7 +50,7 @@ fn write_contents(path: &Path, data: &str) -> io::Result<()> {
 
 #[tauri::command]
 pub async fn open_stratum_backup(window: WebviewWindow) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         window
             .dialog()
             .file()
@@ -61,7 +62,6 @@ pub async fn open_stratum_backup(window: WebviewWindow) -> Result<Option<String>
             .transpose()
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -73,7 +73,7 @@ pub async fn save_stratum_backup(
     if data.len() as u64 > MAX_BACKUP_BYTES {
         return Err("The backup exceeds 16 MiB. Export fewer workspaces at a time.".to_owned());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let Some(path) = window
             .dialog()
             .file()
@@ -90,12 +90,11 @@ pub async fn save_stratum_backup(
         Ok(true)
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
 pub async fn probe_backup_folders(paths: Vec<String>) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_value(move || {
         paths
             .into_iter()
             .filter(|path| {
@@ -105,7 +104,6 @@ pub async fn probe_backup_folders(paths: Vec<String>) -> Result<Vec<String>, Str
             .collect()
     })
     .await
-    .map_err(|err| err.to_string())
 }
 
 // Checking an imported backup should not connect to an arbitrary UNC server.

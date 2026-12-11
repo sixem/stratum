@@ -1,5 +1,6 @@
 // Limit the number of pending stages that can hold temporary output.
 use super::{data::DropDataError, staging::StageDirectory};
+use crate::sync::MutexExt;
 use std::sync::{Arc, Mutex};
 
 pub(super) const MAX_STAGED_DROPS: usize = 4;
@@ -24,7 +25,7 @@ impl StageSlots {
     }
 
     fn try_reserve(&self) -> Option<StageSlot> {
-        let mut state = self.0.lock().expect("drop stage slots poisoned");
+        let mut state = self.0.lock_or_recover();
         if state.allocated >= MAX_STAGED_DROPS {
             return None;
         }
@@ -38,16 +39,10 @@ impl StageSlots {
     fn retry_cleanup(&self) {
         // Temporarily locked files still count against the limit. Retry only
         // when capacity runs out, and keep filesystem work outside the lock.
-        let directories = std::mem::take(
-            &mut self
-                .0
-                .lock()
-                .expect("drop stage slots poisoned")
-                .failed_cleanup,
-        );
+        let directories = std::mem::take(&mut self.0.lock_or_recover().failed_cleanup);
         for directory in directories {
             let removed = directory.retry_cleanup().is_ok();
-            let mut state = self.0.lock().expect("drop stage slots poisoned");
+            let mut state = self.0.lock_or_recover();
             if removed {
                 state.allocated -= 1;
             } else {
@@ -70,7 +65,7 @@ impl StageSlot {
 
 impl Drop for StageSlot {
     fn drop(&mut self) {
-        let mut state = self.state.lock().expect("drop stage slots poisoned");
+        let mut state = self.state.lock_or_recover();
         if let Some(directory) = self.failed_cleanup.take() {
             state.failed_cleanup.push(directory);
         } else {

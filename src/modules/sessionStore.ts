@@ -89,6 +89,7 @@ export const prepareSessionRestore = (layout: SessionState, gridSize: TabGridSiz
       const copy = { id, sort: { ...tab.sort } };
       if (tab.kind === "terminal") return { ...tab, ...copy, terminal: { ...tab.terminal, key: shells?.get(tab.terminal) ?? id } };
       if (tab.kind === "remote") return { ...tab, ...copy, remoteHistory: undefined };
+      if (tab.kind === "device") return { ...tab, ...copy, deviceHistory: undefined };
       const split = tab.split && { ...tab.split, terminal: { ...tab.split.terminal, key: shells?.get(tab.split.terminal) ?? id } };
       return { ...tab, ...copy, split };
     });
@@ -169,7 +170,9 @@ const coerceTabs = (value: unknown) => {
         ...content,
         path,
         anchored: tab.anchored === true ? true : undefined,
-        crumbTrailPath: content.kind === "remote" ? resolveCrumbTrailPath(content.remote.path, typeof tab.crumbTrailPath === "string" ? tab.crumbTrailPath : "", true) : content.kind !== "folder" ? "" : coerceCrumbTrailPath(tab.crumbTrailPath, path),
+        crumbTrailPath: content.kind === "remote" || content.kind === "device"
+          ? resolveCrumbTrailPath(content.kind === "remote" ? content.remote.path : content.device.path, typeof tab.crumbTrailPath === "string" ? tab.crumbTrailPath : "", true)
+          : content.kind !== "folder" ? "" : coerceCrumbTrailPath(tab.crumbTrailPath, path),
         viewMode: coerceViewMode(tab.viewMode),
         gridSize: coerceTabGridSize(tab.gridSize),
         gridAutoColumns: coerceTabAutoColumns(tab.gridAutoColumns),

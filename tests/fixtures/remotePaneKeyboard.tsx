@@ -12,7 +12,7 @@ import { useRemoteEntryDrag } from "@/components/remote/useRemoteEntryDrag";
 import { RemoteDragPreview } from "@/components/remote/RemoteDragPreview";
 import { useRemoteDrag } from "@/modules/remoteDrag";
 import { useFileDrop } from "@/hooks/domain/filesystem/useFileDrop";
-import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { getPaneDirectory } from "@/modules/paneDirectories";
 import { openRemoteTab } from "@/modules/remoteTabs";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { useTransferStore } from "@/modules/transferStore";

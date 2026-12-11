@@ -90,9 +90,13 @@ fn decode(
     Ok((image.ok_or_else(invalid)?, display_size))
 }
 
+// Byte-order-aware readers for the two integer sizes in a TIFF header.
+type ReadU16 = fn([u8; 2]) -> u16;
+type ReadU32 = fn([u8; 4]) -> u32;
+
 // The JPEG decoder exposes the TIFF payload. Only IFD0 describes the main image.
 fn exif_orientation(exif: &[u8]) -> Option<u16> {
-    let (short, long): (fn([u8; 2]) -> u16, fn([u8; 4]) -> u32) = match exif.get(..4)? {
+    let (short, long): (ReadU16, ReadU32) = match exif.get(..4)? {
         b"II\x2a\x00" => (u16::from_le_bytes, u32::from_le_bytes),
         b"MM\x00\x2a" => (u16::from_be_bytes, u32::from_be_bytes),
         _ => return None,

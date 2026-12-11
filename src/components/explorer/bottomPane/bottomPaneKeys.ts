@@ -82,7 +82,7 @@ export function bottomPaneKeys({
     } else if (cmd && /^[1-9]$/.test(key)) {
       const tab = tabs.tabs[Number(key) - 1];
       if (tab) tabs.selectTab(tab.id);
-    } else if (binding === "F5" || binding === "Control+r") {
+    } else if (binding === keybinds.refresh) {
       const tabPath = tabs.activeTab?.path;
       if (!ready && !dir.loadingPath && tabPath) {
         void dir.loadDir(tabPath, { sort: tabs.sortState, search: tabs.searchValue, force: true });

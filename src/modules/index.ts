@@ -1,5 +1,5 @@
 // Barrel exports for app state stores.
-export { refreshFileClipboard, useClipboardStore, writeFileClipboard } from "./clipboardStore";
+export { hasClipboardFiles, refreshFileClipboard, useClipboardStore, writeFileClipboard } from "./clipboardStore";
 export { useIndexedSearchUiStore } from "./indexedSearchUiStore";
 export {
   bumpDirectoryChildVersion,
@@ -11,6 +11,7 @@ export { usePlacesStore } from "./placesStore";
 export { usePromptStore } from "./promptStore";
 export { useSessionStore } from "./sessionStore";
 export { useShellStore } from "./shellStore";
+export { ensureFfmpegStatus, installFfmpegForUser, useFfmpegStore } from "./ffmpegStore";
 export { useSettingsStore } from "./settings";
 export { useTransferJobs, useTransferStore } from "./transferStore";
 export { useTooltipStore } from "./tooltipStore";

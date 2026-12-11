@@ -66,14 +66,14 @@ pub fn register_preview_protocol<R: tauri::Runtime>(
                     .headers()
                     .get(header::ORIGIN)
                     .filter(|origin| {
-                        if !source.content_type.starts_with("audio/")
-                            && !(source.content_type.starts_with("image/")
+                        let previewable = source.content_type.starts_with("audio/")
+                            || (source.content_type.starts_with("image/")
                                 && source.remote.is_some())
-                            && !source
+                            || source
                                 .remote
                                 .as_ref()
-                                .is_some_and(|remote| remote.thumbnail.is_some())
-                        {
+                                .is_some_and(|remote| remote.thumbnail.is_some());
+                        if !previewable {
                             return false;
                         }
                         let url = origin
@@ -371,6 +371,8 @@ fn build_range_response(
     partial_content_response(content_type, range.start, range.end, size, data, validators)
 }
 
+// The error is the finished HTTP error response, built once per failed request.
+#[allow(clippy::result_large_err)]
 fn read_file_range(mut file: &File, range: ByteRange) -> Result<Vec<u8>, Response<Vec<u8>>> {
     let length_usize = usize::try_from(range.len()).map_err(|_| {
         error_response(
@@ -394,6 +396,8 @@ fn read_file_range(mut file: &File, range: ByteRange) -> Result<Vec<u8>, Respons
     Ok(buffer)
 }
 
+// The error is the finished HTTP error response, built once per failed request.
+#[allow(clippy::result_large_err)]
 fn read_full_file(file: impl Read) -> Result<Vec<u8>, Response<Vec<u8>>> {
     // The opened file may grow after its metadata was read.
     let mut data = Vec::new();

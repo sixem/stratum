@@ -1,5 +1,6 @@
 // Request preparation for thumbnail batches: select supported files, resolve
 // metadata, and either return cache hits or enqueue render jobs.
+use crate::sync::MutexExt;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -17,12 +18,7 @@ pub(super) fn request_thumbnails(
     key: String,
     scope: ThumbScope,
 ) -> Vec<ThumbHit> {
-    if !state
-        .queue
-        .lock()
-        .expect("thumb queue lock")
-        .is_current(scope)
-    {
+    if !state.queue.lock_or_recover().is_current(scope) {
         return Vec::new();
     }
     let mut hits = Vec::with_capacity(requests.len());
@@ -30,12 +26,7 @@ pub(super) fn request_thumbnails(
 
     for request in requests.into_iter().rev() {
         // A scrolled-away view should not keep reading metadata for its old rows.
-        if !state
-            .queue
-            .lock()
-            .expect("thumb queue lock")
-            .is_current(scope)
-        {
+        if !state.queue.lock_or_recover().is_current(scope) {
             break;
         }
         let trimmed = request.path.trim();
@@ -95,7 +86,7 @@ fn enqueue_thumbnail_job(
     requester: super::queue::Requester,
     job: ThumbJob,
 ) {
-    let mut queue = state.queue.lock().expect("thumb queue lock");
+    let mut queue = state.queue.lock_or_recover();
     if queue.enqueue(requester, job) {
         state.condvar.notify_one();
     }

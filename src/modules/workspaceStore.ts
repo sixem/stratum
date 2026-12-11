@@ -211,7 +211,9 @@ const sameTabs = (saved: SessionState, current: SessionState) =>
       : !split && !otherSplit;
     const sameRemote = tab.kind !== "remote" || (other.kind === "remote" &&
       tab.remote.hostId === other.remote.hostId && tab.remote.path === other.remote.path);
-    return sameRemote && samePath && tab.kind === other.kind && tab.anchored === other.anchored && sameSplit &&
+    const sameDevice = tab.kind !== "device" || (other.kind === "device" &&
+      tab.device.deviceId === other.device.deviceId && tab.device.path === other.device.path);
+    return sameRemote && sameDevice && samePath && tab.kind === other.kind && tab.anchored === other.anchored && sameSplit &&
       tab.terminal?.directory === other.terminal?.directory &&
       tab.viewMode === other.viewMode && tab.gridSize === other.gridSize &&
       tab.gridAutoColumns === other.gridAutoColumns && tab.search === other.search &&

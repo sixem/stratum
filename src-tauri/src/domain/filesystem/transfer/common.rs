@@ -294,6 +294,19 @@ impl CopyDecisions {
     }
 }
 
+/// Where the current root sits in a batch, as reported in progress updates.
+#[derive(Clone, Copy)]
+pub(crate) struct BatchPosition {
+    pub(crate) processed: usize,
+    pub(crate) total: usize,
+}
+
+/// The optional progress and cancellation callbacks of one transfer batch.
+pub(crate) struct TransferCallbacks<'a> {
+    pub(crate) on_progress: Option<&'a mut TransferProgressCallback>,
+    pub(crate) on_control: Option<&'a mut TransferControlCallback>,
+}
+
 pub(crate) fn emit_transfer_progress(
     callback: &mut Option<&mut TransferProgressCallback>,
     update: TransferProgressUpdate,

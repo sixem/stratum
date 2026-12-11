@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { closeTerminal, openTerminal, readTerminal, resizeTerminal, writeTerminal } from "@/api/terminal";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
@@ -17,7 +18,6 @@ import { DirectorySync, type TerminalLocation } from "./directorySync";
 import { readTerminalTheme } from "./terminalTheme";
 import { TerminalInput } from "./terminalInput";
 
-type OpenedTerminal = { id: number; directory: string };
 const sessions = new Map<string, Shell>();
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.floor(n)));
 
@@ -140,7 +140,7 @@ class Shell {
       // Coalesce observer notifications while the console is applying a size.
       while (this.id !== undefined) {
         const { cols, rows } = this.term;
-        await invoke("terminal_resize", { id: this.id, cols, rows });
+        await resizeTerminal(this.id, cols, rows);
         if (cols === this.term.cols && rows === this.term.rows) break;
       }
     } catch (error) {
@@ -154,7 +154,7 @@ class Shell {
       const location = new Channel<TerminalLocation>(message => {
         if (!this.closed) this.directorySync.receive(message);
       });
-      const opened = await invoke<OpenedTerminal>("terminal_open", { directory, cols, rows, location });
+      const opened = await openTerminal(directory, cols, rows, location);
       this.id = opened.id;
       if (this.closed) return;
       this.directorySync.setStartingDirectory(opened.directory);
@@ -162,7 +162,7 @@ class Shell {
       if (cols !== this.term.cols || rows !== this.term.rows) void this.resizeNative();
       void this.flush();
       while (!this.closed) {
-        const bytes = await invoke<ArrayBuffer>("terminal_read", { id: this.id });
+        const bytes = await readTerminal(this.id);
         if (this.closed || !bytes.byteLength) break;
         await new Promise<void>(done => this.term.write(new Uint8Array(bytes), done));
       }
@@ -212,7 +212,7 @@ class Shell {
       while (!this.closed && !this.ended) {
         const data = this.pending.take();
         if (data === undefined) break;
-        await invoke("terminal_write", { id: this.id, data });
+        await writeTerminal(this.id, data);
       }
     } catch (error) {
       this.pending.clear();
@@ -224,7 +224,7 @@ class Shell {
     if (this.id === undefined) return;
     const id = this.id;
     this.id = undefined;
-    void invoke("terminal_close", { id }).catch(() => {});
+    void closeTerminal(id).catch(() => {});
   }
 
   dispose() {

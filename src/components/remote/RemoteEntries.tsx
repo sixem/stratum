@@ -1,17 +1,12 @@
 // Adapt an SFTP listing to the explorer's regular list and grid.
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, PointerEvent } from "react";
+import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent } from "react";
 import { FileGrid, FileList } from "../explorer/folderRenderers";
 import { ContextMenu } from "../overlay/ContextMenu";
 import { buildEntryItems } from "@/lib/entryItems";
-import { useTypeaheadSelection } from "@/hooks/ui/selection/useTypeaheadSelection";
-import { useSelection } from "@/hooks/ui/selection/useSelection";
-import { moveFileSelection } from "@/hooks/ui/selection/moveFileSelection";
 import { useScrollRequest } from "@/hooks/perf/scroll/useScrollRequest";
 import { buildKeybindFromEvent } from "@/modules/keybinds";
-import { resizeThumbnails } from "@/modules/resizeThumbnails";
-import { getPaneSessionStore } from "@/modules/sessionStore";
-import { useBottomPaneStore } from "@/modules/bottomPaneStore";
+import { shallow } from "zustand/shallow";
 import { useSettingsStore } from "@/modules/settings.store";
 import { usePaneTransferCommand } from "@/hooks/ui/menus/usePaneTransferCommand";
 import { buildPaneTransferItems } from "@/hooks/ui/menus/entryMenu/buildPaneTransferItems";
@@ -20,7 +15,6 @@ import type { PanePreviewBindings, PreviewGallerySource } from "@/hooks/ui/view/
 import type { LinkedPane } from "@/lib/paneLink";
 import type { SortState, ViewMode } from "@/types";
 import { isPreviewableEntry } from "@/lib/fileKind";
-import { isEditableElement } from "@/lib";
 import { staticLookupSource } from "@/lib/lookupStore";
 import { openRemoteFile } from "./remoteOpen";
 import { showLocalCopies } from "./LocalCopies";
@@ -43,9 +37,10 @@ import { usePlacesStore } from "@/modules/placesStore";
 import { pasteIntoRemote } from "@/modules/remoteClipboard";
 import { showRemoteProperties } from "./RemoteProperties";
 import { openRemoteQuickMove } from "@/modules/quickMoveSession";
-import { remoteSelectionCache } from "./remoteViewCache";
 import { selectedRemoteEntries } from "./remoteSelection";
-import { hasVisibleShortcutOverlay, isRemotePaneActive, isRemotePaneShortcutFocus } from "./remotePaneKeyboard";
+import { useCachedPaneSelection } from "../virtualPane/useCachedPaneSelection";
+import { selectPaneViewSettings } from "../virtualPane/paneViewSettings";
+import { handleSelectAllOrClear, useVirtualPaneKeyboard } from "../virtualPane/useVirtualPaneKeyboard";
 
 type Props = {
   preview: PanePreviewBindings; onPreviewRelease?: (path: string) => boolean;
@@ -69,13 +64,24 @@ const emptyPaths = new Set<string>();
 const emptyPreviews = staticLookupSource(new Map<string, string>());
 const noop = () => {};
 const listingMetadata = async () => [];
+// Escape belongs to the active drag until its preview has been cleared.
+const isRemoteDragActive = () => Boolean(useRemoteDrag.getState().preview);
 
 export function RemoteEntries(props: Props) {
   const { path, hostId, sessionId, onSelection } = props;
   const [visible, setVisible] = useState<RemoteEntry[]>([]);
   const entries = useRemoteLinks(props.entries, visible, hostId, sessionId);
   const hoveredDrop = useRemoteDrag(state => state.remoteTarget?.pane === props.pane && state.remoteTarget.kind === "remote-entry" ? state.remoteTarget.path : null);
-  const settings = useSettingsStore();
+  const settings = useSettingsStore(state => ({
+    ...selectPaneViewSettings(state),
+    galleryAudio: state.galleryAudio,
+    menuPaneTransfers: state.menuPaneTransfers,
+    remoteShowHidden: state.remoteShowHidden,
+    remoteThumbnails: state.remoteThumbnails,
+    remoteVideoThumbnails: state.remoteVideoThumbnails,
+    thumbnailAppIcons: state.thumbnailAppIcons,
+    updateSettings: state.updateSettings,
+  }), shallow);
   const canPaste = useClipboardStore(state => Boolean(state.remote?.entries.length || state.clipboard?.paths.length));
   const parent = settings.showParentEntry && !props.search.trim() && entries.length > 0 && path !== "/" ? remoteParent(path) : null;
   const items = useMemo(() => buildEntryItems(entries, parent), [entries, parent]);
@@ -92,17 +98,7 @@ export function RemoteEntries(props: Props) {
   const key = JSON.stringify([hostId, sessionId, path]);
   const selectionKey = JSON.stringify([props.tabId, hostId, sessionId, props.sessionEpoch, props.directoryPath]);
   const container = useRef<HTMLDivElement>(null);
-  const selection = useSelection({ items: paths, resetKey: key });
-  // Restore once on entry; the shared selection hook prunes missing paths on refresh.
-  useLayoutEffect(() => {
-    const saved = remoteSelectionCache.get(selectionKey);
-    if (saved) selection.setSelection(saved.paths, saved.anchor ?? undefined);
-  }, [selectionKey]);
-  useLayoutEffect(() => () => {
-    const snapshot = [...selection.getSelectionSnapshot()];
-    const estimatedBytes = snapshot.reduce((bytes, path) => bytes + 64 + path.length * 2, 64);
-    remoteSelectionCache.set(selectionKey, { paths: snapshot, anchor: selection.getAnchorPath() }, estimatedBytes);
-  }, [selectionKey, selection.getSelectionSnapshot, selection.getAnchorPath]);
+  const selection = useCachedPaneSelection(paths, key, selectionKey);
   const copySelection = useCallback((selectedPaths: string[], mode: "copy" | "move" = "copy") => {
     const host = useRemoteHosts.getState().profiles.find(profile => profile.id === hostId);
     const selectedEntries = selectedRemoteEntries(selectedPaths, entryByPath);
@@ -139,11 +135,7 @@ export function RemoteEntries(props: Props) {
     } else if (binding === "Alt+Enter") {
       const items = selectedRemoteEntries(selected, entryByPath);
       if (!event.repeat && items.length === 1) showRemoteProperties({ profileId: hostId, sessionId, path: items[0].path });
-    } else if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === "a") {
-      selection.setSelection(entries.map(entry => entry.path));
-    } else if (key === "escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && selected.size) {
-      selection.clearSelection();
-    } else return false;
+    } else if (!handleSelectAllOrClear(event, selection, entries.map(entry => entry.path))) return false;
     return true;
   }, [copySelection, paste, selection.selected, selection.getAnchorPath, selection.setSelection, selection.clearSelection,
     settings.keybinds.renameSelection, settings.keybinds.deleteSelection, entryByPath, entries,
@@ -190,34 +182,6 @@ export function RemoteEntries(props: Props) {
     requestScrollToIndex(index, undefined, props.viewMode === "list" ? "center" : "nearest");
   }, [reveal, props.tabId, props.revealReady, props.viewMode, hostId, path, paths, entryByPath,
     selection.setSelection, requestScrollToIndex]);
-  const handleTypeahead = useTypeaheadSelection({
-    items,
-    resetKeys: [key, props.search, props.viewMode],
-    onMatch: item => {
-      selection.setSelection([item.path], item.path);
-      requestScrollToIndex(item.index, undefined, props.viewMode === "list" ? "center" : "nearest");
-      container.current?.focus({ preventScroll: true });
-    },
-  });
-  useEffect(() => {
-    const onWindowKey = (event: globalThis.KeyboardEvent) => {
-      const active = document.activeElement;
-      if (container.current?.contains(active)) return;
-      // Escape belongs to the active drag until its preview has been cleared.
-      if (useRemoteDrag.getState().preview) return;
-      if (event.defaultPrevented || event.isComposing || isEditableElement(active)) return;
-      if (!isRemotePaneActive(props.pane, useBottomPaneStore.getState().active) ||
-          !isRemotePaneShortcutFocus(props.pane, active, document) || hasVisibleShortcutOverlay(document)) return;
-      // Escape also clears the typeahead buffer, even when it clears a selection.
-      if (event.key === "Escape") handleTypeahead(event);
-      if (handleSelectionShortcut(event)) {
-        event.preventDefault(); event.stopPropagation(); return;
-      }
-      if (handleTypeahead(event)) event.preventDefault();
-    };
-    window.addEventListener("keydown", onWindowKey, true);
-    return () => window.removeEventListener("keydown", onWindowKey, true);
-  }, [handleSelectionShortcut, handleTypeahead, props.pane]);
   const browsable = (target: string) => target === parent || !!entryByPath.get(target) && canBrowseEntry(entryByPath.get(target)!);
   const showMenu = (event: PointerEvent, target: { path: string }) => {
     if (target.path !== parent && !entryByPath.has(target.path)) return;
@@ -237,38 +201,15 @@ export function RemoteEntries(props: Props) {
     const canPreview = isPreviewableEntry(entry, settings.galleryAudio);
     openRemoteFile(hostId, sessionId, target, canPreview ? () => props.preview.open(target) : undefined);
   };
-  const onKeyDown = (e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) return;
-    if (e.key === "Escape") handleTypeahead(e.nativeEvent);
-    const current = selection.getAnchorPath();
-    const index = selection.getSelectionIndex();
-    if (moveFileSelection(e.nativeEvent, props.viewMode, columns.current, paths, index, selection.selectItem, requestScrollToIndex)) {
-      e.preventDefault(); e.stopPropagation(); return;
-    }
-    if (handleSelectionShortcut(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); return; }
-    const binding = buildKeybindFromEvent(e.nativeEvent);
-    if (props.viewMode === "thumbs" && (binding === settings.keybinds.increaseThumbnailSize ||
-        binding === settings.keybinds.decreaseThumbnailSize)) {
-      const store = getPaneSessionStore(props.pane);
-      resizeThumbnails(binding === settings.keybinds.increaseThumbnailSize ? 1 : -1, store, store.getState().activeTabId);
-    } else if (e.key === "Home" || e.key === "End") {
-      const next = e.key === "Home" ? 0 : paths.length - 1;
-      if (!paths[next]) return;
-      selection.selectItem(paths[next], next, e);
-      requestScrollToIndex(next);
-    } else if (e.key === "Enter" && current) {
-      if (browsable(current)) (e.ctrlKey || e.metaKey ? props.onOpenTab : props.onNavigate)(current);
-      else openFile(current);
-    } else if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && current && (browsable(current) || entryByPath.has(current))) {
-      const box = container.current?.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
-      if (box) setMenu({ path: current, x: box.left + 12, y: box.top + 12 });
-    } else if (handleTypeahead(e.nativeEvent)) {
-      e.preventDefault(); e.stopPropagation(); return;
-    } else if (e.key === "Backspace" && path !== "/") {
-      props.onNavigate(remoteParent(path));
-    } else return;
-    e.preventDefault(); e.stopPropagation();
-  };
+  const onKeyDown = useVirtualPaneKeyboard({
+    pane: props.pane, container, items, paths, path, viewMode: props.viewMode,
+    typeaheadResetKeys: [key, props.search, props.viewMode], selection, requestScrollToIndex, gridColumns: columns,
+    onSelectionShortcut: handleSelectionShortcut, canBrowse: browsable,
+    canShowMenu: target => browsable(target) || entryByPath.has(target),
+    onShowMenu: (target, x, y) => setMenu({ path: target, x, y }),
+    onOpenFile: openFile, onNavigate: props.onNavigate, onOpenTab: props.onOpenTab,
+    ignoreWindowKey: isRemoteDragActive,
+  });
   const common = {
     view: { remote: true, remoteProfileId: hostId, currentPath: props.directoryPath, entryByPath, items, loading: false, searchQuery: props.search, sortState: props.sort,
       viewKey: key, scrollRestoreKey: key, scrollRestoreTop: props.scrollTop ?? 0, scrollRequest,

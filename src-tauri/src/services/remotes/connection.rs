@@ -1,6 +1,7 @@
 // Launch the system SSH client without a shell. OpenSSH owns credentials,
 // proxy hops and host verification; stdout and stdin carry only SFTP packets.
 use super::wire::Wire;
+use crate::sync::MutexExt;
 use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
@@ -134,7 +135,7 @@ fn spawn_piped(mut cmd: Command) -> Result<(Child, Wire, Diagnostics), String> {
             if count == 0 {
                 break;
             }
-            let mut buf = sink.lock().unwrap();
+            let mut buf = sink.lock_or_recover();
             buf.extend_from_slice(&chunk[..count]);
             let excess = buf.len().saturating_sub(2048);
             buf.drain(..excess);
@@ -144,7 +145,7 @@ fn spawn_piped(mut cmd: Command) -> Result<(Child, Wire, Diagnostics), String> {
     Ok((child, wire, diagnostics))
 }
 pub(super) fn failure(diagnostics: &Diagnostics, fallback: &str) -> String {
-    let log = diagnostics.log.lock().unwrap();
+    let log = diagnostics.log.lock_or_recover();
     explain(&String::from_utf8_lossy(&log), fallback)
 }
 
@@ -220,8 +221,11 @@ mod tests {
         );
         assert!(timeout.starts_with("SSH could not reach this host."));
         assert!(timeout.ends_with("Connection timed out"));
-        assert!(explain("ssh: Could not resolve hostname nope: No such host is known.", "")
-            .contains("could not find this host name"));
+        assert!(explain(
+            "ssh: Could not resolve hostname nope: No such host is known.",
+            ""
+        )
+        .contains("could not find this host name"));
         assert!(explain("Connection reset by peer", "SFTP failed.").starts_with("SFTP failed."));
     }
 

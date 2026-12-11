@@ -1,6 +1,6 @@
 // A drop owns its Work row while waiting for SSH, then hands its ID to the transfer queue.
-import { invoke } from "@tauri-apps/api/core";
-import { getPaneDirectory } from "@/hooks/ui/menus/usePaneTransferTarget";
+import { resolveRemoteTarget } from "@/api/remotes";
+import { getPaneDirectory } from "@/modules/paneDirectories";
 import { reportRemotePreflightEnd } from "./remoteTransfer";
 import { connectRemote, useRemoteHosts } from "./remoteHosts";
 import { getPaneSessionStore } from "./sessionStore";
@@ -57,7 +57,7 @@ export async function prepareRemoteTabDrop(target: RemoteTabTarget, paths: strin
     // Submenu rows already use paths from the server. An inactive tab may only have an alias.
     let path = target.resolvedPath ?? listed ?? (target.tabPath !== undefined || target.path === "/" ? target.path : undefined);
     if (path === undefined) {
-      const resolved = await invoke<{ kind: string; path: string }>("remote_resolve_target", { profileId: profile.id, sessionId, path: target.path });
+      const resolved = await resolveRemoteTarget({ profileId: profile.id, sessionId }, target.path);
       controller.signal.throwIfAborted();
       checkTab();
       if (resolved.kind !== "directory") throw new Error("The destination is no longer a folder.");

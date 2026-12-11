@@ -164,12 +164,12 @@ fn open_root(volume_guid: &str) -> io::Result<OwnedHandle> {
     )
 }
 
-fn read_batch<'a>(
+fn read_batch(
     root: HANDLE,
     journal_id: u64,
     start_usn: i64,
-    output: &'a mut [u8],
-) -> io::Result<&'a [u8]> {
+    output: &mut [u8],
+) -> io::Result<&[u8]> {
     let input = READ_USN_JOURNAL_DATA_V1 {
         StartUsn: start_usn,
         ReasonMask: records::RELEVANT_REASONS,

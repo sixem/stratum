@@ -14,6 +14,9 @@ const MAX_DIMENSION: usize = 8192;
 const MAX_PIXELS: usize = 24_000_000;
 const MAX_ALLOC: u64 = 128 * 1024 * 1024;
 const PREVIEW_QUALITY: u8 = 80;
+// Frames the WebView sends back for the cache are small JPEGs.
+const UPLOAD_PREFIX: &str = "data:image/jpeg;base64,";
+const MAX_UPLOAD_BASE64: usize = 256 * 1024;
 
 fn dimensions_allowed(w: usize, h: usize) -> bool {
     w > 0 && h > 0 && w <= MAX_DIMENSION && h <= MAX_DIMENSION && w.saturating_mul(h) <= MAX_PIXELS
@@ -25,6 +28,28 @@ pub(super) struct Identity {
     modified: Option<u64>,
     pub cache_key: Option<String>,
 }
+// Cache keys name the host, path, size and date, so a changed file gets a new entry.
+pub(super) fn image_cache_key(host: &str, path: &str, size: u64, modified: u64) -> String {
+    format!("v1\0{host}\0{path}\0{size}\0{modified}")
+}
+
+pub(super) fn video_cache_key(host: &str, path: &str, size: u64, modified: u64) -> String {
+    format!("video-v1\0{host}\0{path}\0{size}\0{modified}")
+}
+
+// The bytes of a JPEG data URL the WebView drew, bounded before decoding.
+pub(super) fn uploaded_jpeg(url: &str) -> std::result::Result<Vec<u8>, String> {
+    let encoded = url
+        .strip_prefix(UPLOAD_PREFIX)
+        .ok_or("Invalid thumbnail.")?;
+    if encoded.len() > MAX_UPLOAD_BASE64 {
+        return Err("Thumbnail is too large.".into());
+    }
+    STANDARD
+        .decode(encoded)
+        .map_err(|_| "Invalid thumbnail.".into())
+}
+
 pub(super) fn supported(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, extension)| {
         [
@@ -48,7 +73,7 @@ pub(super) async fn identity(wire: &mut Wire, host: &str, path: &str) -> Result<
             modified: attrs.modified,
             cache_key: attrs
                 .modified
-                .map(|modified| format!("v1\0{host}\0{path}\0{size}\0{modified}")),
+                .map(|modified| image_cache_key(host, path, size, modified)),
         })),
         _ => Ok(None),
     }

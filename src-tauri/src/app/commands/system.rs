@@ -1,6 +1,7 @@
 // System-level command handlers (clipboard, shell, drag, open).
+use super::workers::{run_blocking, run_blocking_value};
 use crate::platform::drag;
-use crate::services::{clipboard, opener, shells, transfer_manager};
+use crate::services::{clipboard, ffmpeg_setup, opener, shells, transfer_manager};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use tauri::Manager;
@@ -31,9 +32,7 @@ pub async fn wait_for_transfer_shutdown(
     ticket: u64,
 ) -> Result<bool, String> {
     let manager = transfer_manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.wait_for_shutdown(ticket))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || manager.wait_for_shutdown(ticket)).await
 }
 
 #[tauri::command]
@@ -50,20 +49,15 @@ pub async fn set_clipboard_paths(
     paths: Vec<String>,
     mode: Option<clipboard::ClipboardMode>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         clipboard::set_clipboard_paths(clipboard_owner(&window)?, paths, mode.unwrap_or_default())
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
 pub async fn set_clipboard_text(window: tauri::Window, text: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        clipboard::set_clipboard_text(clipboard_owner(&window)?, text)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || clipboard::set_clipboard_text(clipboard_owner(&window)?, text)).await
 }
 
 #[tauri::command]
@@ -73,11 +67,10 @@ pub async fn set_remote_clipboard(
     token: String,
     expected_sequence: Option<u32>,
 ) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         clipboard::set_remote_clipboard(clipboard_owner(&window)?, text, token, expected_sequence)
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -87,9 +80,46 @@ pub async fn get_clipboard_paths() -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub async fn get_file_clipboard() -> Result<clipboard::FileClipboard, String> {
-    tauri::async_runtime::spawn_blocking(clipboard::get_file_clipboard)
+    run_blocking(clipboard::get_file_clipboard).await
+}
+
+/// Clipboard items that were read into a temporary stage. The WebView copies
+/// them with `transfer_entries` and `drop_stage`, or releases the stage.
+#[derive(Serialize)]
+pub struct StagedClipboardFiles {
+    paths: Vec<String>,
+    stage: u64,
+}
+
+// Paste uses this for items without filesystem paths, such as files copied
+// from a phone in Explorer. `None` means the clipboard has no such items.
+#[tauri::command]
+pub async fn stage_clipboard_files(
+    webview: tauri::Webview,
+) -> Result<Option<StagedClipboardFiles>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        run_blocking(move || {
+            use crate::platform::windows::dragdrop::{self, IncomingDrops};
+            // The progress dialog belongs to the window that pasted.
+            let owner = webview.window().hwnd().ok();
+            let staged = dragdrop::stage_clipboard_files(
+                &webview.state::<IncomingDrops>(),
+                webview.label(),
+                owner,
+            )?;
+            Ok(staged.map(|staged| StagedClipboardFiles {
+                paths: staged.paths,
+                stage: staged.stage,
+            }))
+        })
         .await
-        .map_err(|err| err.to_string())?
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = webview;
+        Ok(None)
+    }
 }
 
 #[tauri::command]
@@ -98,11 +128,8 @@ pub async fn finish_file_cut(
     sequence: u32,
     moved: Vec<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        clipboard::finish_file_cut(clipboard_owner(&window)?, sequence, moved)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || clipboard::finish_file_cut(clipboard_owner(&window)?, sequence, moved))
+        .await
 }
 
 fn clipboard_owner(window: &tauri::Window) -> Result<usize, String> {
@@ -135,28 +162,16 @@ pub async fn start_drag(
         // Shell path resolution may wait on a drive or a network share. The
         // modal OLE gesture itself belongs to the window's STA.
         let single_folder = can_open_folder_tab == Some(true) && paths.len() == 1;
-        let prepared = tauri::async_runtime::spawn_blocking(move || drag::prepare_drag(paths))
-            .await
-            .map_err(|err| err.to_string())?;
+        let prepared = run_blocking_value(move || drag::prepare_drag(paths)).await?;
         if drag::start_was_canceled(id) {
             return Ok(drag::DragOutcome::None);
         }
         let prepared = prepared?;
-        let (tx, mut rx) = tauri::async_runtime::channel(1);
         let source = window.clone();
-        window
-            .run_on_main_thread(move || {
-                let _ = tx.try_send(drag::start_drag(
-                    prepared,
-                    source.hwnd().ok(),
-                    id,
-                    single_folder,
-                ));
-            })
-            .map_err(|err| err.to_string())?;
-        rx.recv()
-            .await
-            .unwrap_or_else(|| Err("Drag canceled".into()))
+        super::workers::run_on_ui_thread(&window, "Drag canceled", move || {
+            drag::start_drag(prepared, source.hwnd().ok(), id, single_folder)
+        })
+        .await
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -193,14 +208,13 @@ pub fn file_drop_listener_ready(webview: tauri::Webview) {
 #[tauri::command]
 pub async fn release_drop_stage(webview: tauri::Webview, id: u64) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_value(move || {
         use tauri::Manager;
         webview
             .state::<crate::platform::windows::dragdrop::IncomingDrops>()
             .release(webview.label(), id);
     })
-    .await
-    .map_err(|err| err.to_string())?;
+    .await?;
     #[cfg(not(target_os = "windows"))]
     let _ = (webview, id);
     Ok(())
@@ -208,16 +222,12 @@ pub async fn release_drop_stage(webview: tauri::Webview, id: u64) -> Result<(), 
 
 #[tauri::command]
 pub async fn open_path(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || opener::open_path(path))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || opener::open_path(path)).await
 }
 
 #[tauri::command]
 pub async fn open_path_properties(paths: Vec<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || opener::open_path_properties(paths))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || opener::open_path_properties(paths)).await
 }
 
 #[tauri::command]
@@ -226,51 +236,55 @@ pub async fn list_open_with_handlers(
     path: String,
 ) -> Result<Vec<opener::OpenWithHandler>, String> {
     let app_local_data = app.path().app_local_data_dir().ok();
-    tauri::async_runtime::spawn_blocking(move || {
-        opener::list_open_with_handlers(path, app_local_data.as_deref())
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    run_blocking(move || opener::list_open_with_handlers(path, app_local_data.as_deref())).await
 }
 
 #[tauri::command]
 pub async fn open_path_with_handler(path: String, handler_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || opener::open_path_with_handler(path, handler_id))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || opener::open_path_with_handler(path, handler_id)).await
 }
 
 #[tauri::command]
 pub async fn open_path_with_dialog(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || opener::open_path_with_dialog(path))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || opener::open_path_with_dialog(path)).await
 }
 
 #[tauri::command]
-pub async fn get_shell_availability(ffmpeg_path: Option<String>) -> shells::ShellAvailability {
+pub async fn get_shell_availability() -> shells::ShellAvailability {
+    tauri::async_runtime::spawn_blocking(shells::get_shell_availability)
+        .await
+        .unwrap_or_default()
+}
+
+// Runs FFmpeg to verify it, so the frontend calls this only when a feature needs it.
+#[tauri::command]
+pub async fn get_ffmpeg_status(ffmpeg_path: Option<String>) -> ffmpeg_setup::FfmpegStatus {
     tauri::async_runtime::spawn_blocking(move || {
-        shells::get_shell_availability(ffmpeg_path.as_deref())
+        ffmpeg_setup::ffmpeg_status(ffmpeg_path.as_deref())
     })
     .await
-    .unwrap_or(shells::ShellAvailability {
-        ffmpeg_message: Some("Could not check FFmpeg on this computer.".into()),
+    .unwrap_or_else(|_| ffmpeg_setup::FfmpegStatus {
+        message: Some("Couldn't check FFmpeg on this computer.".into()),
         ..Default::default()
     })
 }
 
+// Installs FFmpeg for the current user with winget. Can take a few minutes.
+#[tauri::command]
+pub async fn install_ffmpeg() -> Result<(), String> {
+    ffmpeg_setup::install_with_winget().await
+}
+
 #[tauri::command]
 pub async fn open_shell(kind: String, path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || shells::open_shell(kind, path))
-        .await
-        .map_err(|err| err.to_string())?
+    run_blocking(move || shells::open_shell(kind, path)).await
 }
 
 #[tauri::command]
 pub fn is_windows_11() -> bool {
     #[cfg(target_os = "windows")]
     {
-        return query_windows_build_number().is_some_and(|build| build >= 22000);
+        query_windows_build_number().is_some_and(|build| build >= 22000)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -279,8 +293,9 @@ pub fn is_windows_11() -> bool {
     }
 }
 
+// Also used for the startup line in the error log.
 #[cfg(target_os = "windows")]
-fn query_windows_build_number() -> Option<u32> {
+pub(crate) fn query_windows_build_number() -> Option<u32> {
     let mut buffer = [0u16; 32];
     let mut buffer_size = std::mem::size_of_val(&buffer) as u32;
     let status = unsafe {

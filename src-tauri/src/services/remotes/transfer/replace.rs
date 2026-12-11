@@ -4,7 +4,7 @@ use super::upload_journal::{replace_stage_path, stage_id, UploadTrack};
 use super::{
     destination, download_entry, remote_destination,
     tree::{remote_mkdir, remote_remove, remote_rename},
-    upload_entry, Remotes, TransferResult,
+    upload_entry, ProfileSession, Remotes, TransferResult,
 };
 use crate::domain::filesystem::staging::{rename_new, StageDirectory};
 use std::{fs, path::Path};
@@ -30,9 +30,7 @@ pub(crate) async fn download(
     let target = destination(folder, source)?;
     let stage = StageDirectory::beside(&target, "remote-replace").map_err(|e| e.to_string())?;
     let (prepared, kind) = download_entry(
-        remotes,
-        profile,
-        session,
+        ProfileSession::new(remotes, profile, session),
         source,
         &stage.path,
         checkpoint,
@@ -64,7 +62,7 @@ pub(crate) async fn download(
             local_path: None,
         })
     })();
-    if result.is_err() {
+    if let Err(error) = &result {
         let cleanup = if prepared.is_dir() {
             fs::remove_dir_all(&prepared)
         } else {
@@ -74,7 +72,7 @@ pub(crate) async fn download(
             if e.kind() != std::io::ErrorKind::NotFound {
                 return Err(format!(
                     "{} Could not remove {}: {e}",
-                    result.unwrap_err(),
+                    error,
                     prepared.display()
                 ));
             }
@@ -110,7 +108,11 @@ pub(crate) async fn upload(
     }
     // From here an unremoved stage stays journalled for Work and reconnect.
     let (prepared, kind) = match upload_entry(
-        remotes, profile, session_id, source, &stage, checkpoint, progress,
+        ProfileSession::new(remotes, profile, session_id),
+        source,
+        &stage,
+        checkpoint,
+        progress,
     )
     .await
     {
@@ -186,9 +188,7 @@ mod tests {
             let source = root.join("file.txt");
             fs::write(&source, b"old remote").unwrap();
             let (target, _) = upload_entry(
-                &remotes,
-                "replace-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "replace-test", conn.session_id),
                 &source,
                 &folder,
                 &mut || Ok(()),
@@ -281,9 +281,7 @@ mod tests {
             fs::create_dir(&tree).unwrap();
             fs::write(tree.join("child.txt"), b"old folder").unwrap();
             let (target_tree, _) = upload_entry(
-                &remotes,
-                "replace-test",
-                conn.session_id,
+                ProfileSession::new(&remotes, "replace-test", conn.session_id),
                 &tree,
                 &folder,
                 &mut || Ok(()),

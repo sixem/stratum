@@ -7,6 +7,8 @@ import { useLocationDrag } from "@/hooks/ui/inputs/useLocationDrag";
 import { placeKey, type PlaceReference } from "@/lib/placeLocation";
 import { useRemoteHosts } from "@/modules/remoteHosts";
 import { openRemotePlace, remotePlaceSubtitle } from "@/modules/remotePlaces";
+import { openDeviceTab } from "@/modules/deviceTabs";
+import { useWatchPortableDevices, type PortableDevice } from "@/modules/portableDevices";
 import { getPaneSessionStore } from "@/modules/sessionStore";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { folderPathKey, handleMiddleClick, tabLabel } from "@/lib";
@@ -158,6 +160,28 @@ const SidebarItem = ({
   );
 };
 
+// A connected phone. It is not a folder on disk, so the row is never a drop target.
+const SidebarPhoneItem = ({ phone, isActive, onOpen }: {
+  phone: PortableDevice;
+  isActive: boolean;
+  onOpen: (newTab: boolean) => void;
+}) => (
+  <PressButton
+    type="button"
+    className={`place${isActive ? " is-active" : ""}`}
+    data-place-kind="phone"
+    pressOnPointerDown={false}
+    onClick={() => onOpen(false)}
+    onMouseDown={(event) => handleMiddleClick(event, () => onOpen(true))}
+    onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
+  >
+    <span className="place-head">
+      <span className="place-name">{phone.name}</span>
+    </span>
+    <span className="place-path">Phone · read-only</span>
+  </PressButton>
+);
+
 export const Sidebar = ({
   places,
   recentJumps,
@@ -179,6 +203,8 @@ export const Sidebar = ({
   const pinShape = useSettingsStore((state) => state.pinShape);
   const [placesOpen, setPlacesOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
+  const [phonesOpen, setPhonesOpen] = useState(true);
+  const phones = useWatchPortableDevices();
   const placesListRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const [dropMenuAnchor, setDropMenuAnchor] = useState<HTMLElement | null>(null);
@@ -195,7 +221,8 @@ export const Sidebar = ({
   const pane = useBottomPaneStore(state => state.active ? "bottom" : "main");
   const activeTab = getPaneSessionStore(pane)(state => state.tabs.find(tab => tab.id === state.activeTabId));
   const activeRemote = activeTab?.kind === "remote" ? activeTab.remote : undefined;
-  const activeKey = activeRemote ? null : folderPathKey(pane === "bottom" ? activeTab?.path ?? "" : activePath);
+  const activeDevice = activeTab?.kind === "device" ? activeTab.device : undefined;
+  const activeKey = activeRemote || activeDevice ? null : folderPathKey(pane === "bottom" ? activeTab?.path ?? "" : activePath);
   const dropTargetKey = dropTargetPath ? folderPathKey(dropTargetPath) : null;
   const orderedSections = normalizeSidebarSectionOrder(sectionOrder);
   const hiddenSectionIds = normalizeSidebarHiddenSections(hiddenSections);
@@ -307,6 +334,18 @@ export const Sidebar = ({
     acc.push(<Fragment key={sectionId}>{content}</Fragment>);
     return acc;
   }, []);
+  // Phones appear only while one is connected, after the other sections.
+  if (phones.length > 0) {
+    renderedSections.push(
+      <SidebarSection key="phones" title="Phones" isOpen={phonesOpen} onToggle={() => setPhonesOpen((value) => !value)}>
+        {phones.map((phone) => (
+          <SidebarPhoneItem key={phone.id} phone={phone}
+            isActive={activeDevice?.deviceId === phone.id && activeDevice.path === "/"}
+            onOpen={(newTab) => openDeviceTab({ deviceId: phone.id, deviceName: phone.name }, "/", pane, { newTab })} />
+        ))}
+      </SidebarSection>,
+    );
+  }
 
   return (
     <aside id="app-sidebar" className="sidebar" ref={sidebarRef} {...locationDrag}>

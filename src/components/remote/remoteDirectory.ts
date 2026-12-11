@@ -1,8 +1,9 @@
 // Remote names are case-sensitive. Whitespace and backslashes can be literal filename characters.
-import type { FileEntry, SortState } from "@/types";
+import type { SortState } from "@/types";
+import type { RemoteEntry } from "../../types/remote.ts";
 import { compareFolderEntries } from "../../lib/folderEntryOrder.ts";
 
-export type RemoteEntry = FileEntry & { isSymlink?: boolean };
+export type { RemoteEntry };
 
 export { remoteParent, remoteCrumbs } from "../../lib/remotePaths.ts";
 

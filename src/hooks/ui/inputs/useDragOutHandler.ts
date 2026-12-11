@@ -1,6 +1,7 @@
 // Coordinates drag-out operations and prevents concurrent drag sessions.
 import { useCallback, useEffect, useRef } from "react";
 import { cancelDragStart, startDrag } from "@/api";
+import type { DragOutcome } from "@/api/drag";
 import { getPathName, makeDebug, toMessage } from "@/lib";
 import type { BeginFileActivity } from "@/hooks/domain/filesystem/useFileActivity";
 import { usePromptStore } from "@/modules";
@@ -9,6 +10,9 @@ type UseDragOutHandlerOptions = {
   beginFileActivity: BeginFileActivity;
   viewParentPath: string | null;
   onRefresh: () => void | Promise<void>;
+  // Starts the native gesture. Defaults to dragging local file paths; phone
+  // panes pass their own, which offers the items without file paths.
+  start?: (paths: string[], id: number, canOpenFolderTab: boolean) => Promise<DragOutcome>;
 };
 
 const log = makeDebug("drag");
@@ -18,6 +22,7 @@ export const useDragOutHandler = ({
   beginFileActivity,
   viewParentPath,
   onRefresh,
+  start = startDrag,
 }: UseDragOutHandlerOptions) => {
   const active = useRef<(() => void) | null>(null);
   useEffect(() => () => active.current?.(), []);
@@ -54,7 +59,7 @@ export const useDragOutHandler = ({
       }
       let outcome;
       try {
-        outcome = await startDrag(unique, id, unique.length === 1 && unique[0] === folderPath);
+        outcome = await start(unique, id, unique.length === 1 && unique[0] === folderPath);
       } catch (error) {
         const message = toMessage(error, "Couldn't start the drag.");
         log("drag-out: failed %s", message);
@@ -74,6 +79,6 @@ export const useDragOutHandler = ({
       log("drag-out: outcome=%s", outcome);
       if (outcome === "move") await onRefresh();
     },
-    [beginFileActivity, onRefresh, viewParentPath],
+    [beginFileActivity, onRefresh, viewParentPath, start],
   );
 };

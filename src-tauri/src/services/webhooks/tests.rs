@@ -352,7 +352,7 @@ fn one_event_fans_out_by_subscription_and_paused_deliveries_resume() {
         destination: Location::Local(path.into()),
     });
     let selected = receiver.try_recv().unwrap();
-    db.capture(&[selected.clone()], 0).unwrap();
+    db.capture(std::slice::from_ref(&selected), 0).unwrap();
     let pause = |enabled| Edit {
         id: Some(hooks[0].id.clone()),
         name: hooks[0].name.clone(),

@@ -52,7 +52,7 @@ pub fn open_path(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        return open_path_windows(&path);
+        open_path_windows(&path)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -69,7 +69,7 @@ pub fn open_path_properties(paths: Vec<String>) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        return open_properties_windows(&normalized);
+        open_properties_windows(&normalized)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -88,7 +88,7 @@ pub fn list_open_with_handlers(
 
     #[cfg(target_os = "windows")]
     {
-        return list_open_with_handlers_windows(&path, app_local_data);
+        list_open_with_handlers_windows(&path, app_local_data)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -109,7 +109,7 @@ pub fn open_path_with_handler(path: String, handler_id: String) -> Result<(), St
 
     #[cfg(target_os = "windows")]
     {
-        return open_path_with_handler_windows(&path, normalized_handler_id);
+        open_path_with_handler_windows(&path, normalized_handler_id)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -125,7 +125,7 @@ pub fn open_path_with_dialog(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        return open_with_dialog_windows(&path);
+        open_with_dialog_windows(&path)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -159,15 +159,17 @@ fn open_path_windows(path: &str) -> Result<(), String> {
             .chain(once(0))
             .collect::<Vec<_>>()
     });
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_DDEWAIT | SEE_MASK_FLAG_NO_UI;
-    info.lpFile = PCWSTR(wide.as_ptr());
-    if let Some(directory) = &working_directory {
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_DDEWAIT | SEE_MASK_FLAG_NO_UI,
+        lpFile: PCWSTR(wide.as_ptr()),
         // Programs can resolve sibling assets without inheriting Stratum's cwd.
-        info.lpDirectory = PCWSTR(directory.as_ptr());
-    }
-    info.nShow = SW_SHOWNORMAL.0;
+        lpDirectory: working_directory
+            .as_ref()
+            .map_or_else(PCWSTR::null, |directory| PCWSTR(directory.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
 
     unsafe { ShellExecuteExW(&mut info).map_err(|err| err.to_string())? };
 
@@ -230,12 +232,14 @@ fn open_path_with_handler_windows(path: &str, handler_id: &str) -> Result<(), St
 fn open_with_dialog_windows(path: &str) -> Result<(), String> {
     let wide_path: Vec<u16> = OsStr::new(path).encode_wide().chain(once(0)).collect();
     let verb: Vec<u16> = OsStr::new("openas").encode_wide().chain(once(0)).collect();
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_INVOKEIDLIST;
-    info.lpVerb = PCWSTR(verb.as_ptr());
-    info.lpFile = PCWSTR(wide_path.as_ptr());
-    info.nShow = SW_SHOWNORMAL.0;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_INVOKEIDLIST,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(wide_path.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
 
     unsafe { ShellExecuteExW(&mut info).map_err(|err| err.to_string())? };
     Ok(())
@@ -398,12 +402,14 @@ fn open_properties_windows_single(path: &str) -> Result<(), String> {
         .encode_wide()
         .chain(once(0))
         .collect();
-    let mut info = SHELLEXECUTEINFOW::default();
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_INVOKEIDLIST;
-    info.lpVerb = PCWSTR(verb.as_ptr());
-    info.lpFile = PCWSTR(wide_path.as_ptr());
-    info.nShow = SW_SHOWNORMAL.0;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_INVOKEIDLIST,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(wide_path.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
 
     unsafe { ShellExecuteExW(&mut info).map_err(|err| err.to_string())? };
     Ok(())

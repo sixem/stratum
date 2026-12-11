@@ -3,6 +3,7 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { FolderMap } from "@/components/explorer/folderRenderers";
 import type { FolderMapVisit } from "@/types/tabs";
 import { EmptyState } from "@/components/primitives/EmptyState";
+import { buildKeybindFromEvent } from "@/modules/keybinds";
 import { useSettingsStore } from "@/modules/settings.store";
 import { useBottomPaneStore } from "@/modules/bottomPaneStore";
 import { useRemoteDrag } from "@/modules/remoteDrag";
@@ -67,20 +68,22 @@ export function RemoteFolderView(props: Props) {
   useEffect(() => listenRemoteDirectoryChanges(change => {
     if (change.profileId === props.hostId && change.sessionId === sessionId && change.path === data?.path) refresh();
   }), [props.hostId, sessionId, data?.path, refresh]);
+  const refreshKeybind = useSettingsStore(s => s.keybinds.refresh);
+  // The configurable Refresh keybind reloads this listing while its pane is active and focused.
+  // It is claimed even while connecting, so the key never reaches the webview's own reload.
   useEffect(() => {
+    if (!refreshKeybind) return;
     const onRefresh = (event: globalThis.KeyboardEvent) => {
-      if (useRemoteDrag.getState().preview) return;
-      if (event.defaultPrevented || event.altKey || event.metaKey || event.shiftKey) return;
-      if (!(event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r"))) return;
+      if (useRemoteDrag.getState().preview || event.defaultPrevented) return;
+      if (buildKeybindFromEvent(event) !== refreshKeybind) return;
       if (!isRemotePaneActive(props.pane, useBottomPaneStore.getState().active)) return;
-      const active = document.activeElement;
-      if (!isRemotePaneShortcutFocus(props.pane, active, document) || hasVisibleShortcutOverlay(document)) return;
-      if (!connected) return;
-      event.preventDefault(); event.stopPropagation(); refresh();
+      if (!isRemotePaneShortcutFocus(props.pane, document.activeElement, document) || hasVisibleShortcutOverlay(document)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (connected) refresh();
     };
     window.addEventListener("keydown", onRefresh, true);
     return () => window.removeEventListener("keydown", onRefresh, true);
-  }, [connected, props.pane, refresh]);
+  }, [connected, props.pane, refresh, refreshKeybind]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const entryMeta = useMemo(() => new Map(entries.map(entry => [entry.path, entry])), [entries]);
   const visibleSelection = useMemo(() => new Set([...selected].filter(path => entryMeta.has(path))), [selected, entryMeta]);
@@ -115,10 +118,6 @@ export function RemoteFolderView(props: Props) {
     onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }} onKeyDown={e => {
       if (useRemoteDrag.getState().preview) return;
       const input = e.target instanceof HTMLInputElement;
-      if (!input && (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r"))) {
-        e.preventDefault(); e.stopPropagation();
-        if (connected) refresh();
-      }
       if (!input && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         e.preventDefault(); e.stopPropagation();
         if (e.key === "ArrowLeft" && props.canBack) props.onBack();

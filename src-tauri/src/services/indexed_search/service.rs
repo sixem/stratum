@@ -3,6 +3,7 @@
 // This file owns construction, enable/disable state, shutdown state, and the
 // small mutation helpers shared by worker and reconcile modules. Backend scans,
 // path reconciliation, and query caching live beside it in focused modules.
+use crate::sync::MutexExt;
 use std::{
     path::PathBuf,
     sync::{
@@ -76,8 +77,7 @@ impl IndexedSearchHandle {
                 let snapshots = store.load_ready_drive_snapshots()?;
                 self.inner
                     .state
-                    .lock()
-                    .expect("indexed search state lock")
+                    .lock_or_recover()
                     .volumes
                     .load_snapshots(snapshots);
                 Ok(store)
@@ -86,7 +86,7 @@ impl IndexedSearchHandle {
     }
 
     pub fn service_status(&self) -> IndexedSearchServiceStatus {
-        let guard = self.inner.state.lock().expect("indexed search state lock");
+        let guard = self.inner.state.lock_or_recover();
         let mut status = guard.service_status.clone();
         status.catalog_revision = self.catalog_revision();
         if self.is_enabled() {
@@ -97,17 +97,13 @@ impl IndexedSearchHandle {
 
     pub fn set_configuration(&self, enabled: bool, excluded_drive_roots: Vec<String>) {
         let excluded_drives = state::normalize_excluded_drives(excluded_drive_roots);
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.is_shutting_down() {
             return;
         }
 
         {
-            let mut state = self.inner.state.lock().expect("indexed search state lock");
+            let mut state = self.inner.state.lock_or_recover();
             let enable_changed = self.is_enabled() != enabled;
             let scope_changed = state.excluded_drives != excluded_drives;
             if !enable_changed && !scope_changed {
@@ -159,11 +155,7 @@ impl IndexedSearchHandle {
 
     pub fn shutdown(&self) {
         let thread = {
-            let mut queue = self
-                .inner
-                .work_queue
-                .lock()
-                .expect("indexed search work queue");
+            let mut queue = self.inner.work_queue.lock_or_recover();
             self.inner.shutting_down.store(true, Ordering::SeqCst);
             self.inner.work_available.notify_one();
             queue.thread.take()
@@ -178,11 +170,7 @@ impl IndexedSearchHandle {
 
     // ShellExecute can fail after the updater has already stopped the writer.
     pub fn resume_after_failed_update(&self) {
-        let mut queue = self
-            .inner
-            .work_queue
-            .lock()
-            .expect("indexed search work queue");
+        let mut queue = self.inner.work_queue.lock_or_recover();
         if self.inner.shutting_down.swap(false, Ordering::SeqCst) && self.is_enabled() {
             queue.queue_volume_check();
             queue.queue_search_backfill();
@@ -196,7 +184,7 @@ impl IndexedSearchHandle {
             return Vec::new();
         }
 
-        let guard = self.inner.state.lock().expect("indexed search state lock");
+        let guard = self.inner.state.lock_or_recover();
         guard.drive_statuses_snapshot(self.is_enabled())
     }
 
@@ -205,7 +193,7 @@ impl IndexedSearchHandle {
         next_state: IndexedSearchServiceState,
         activity_label: Option<String>,
     ) {
-        let mut guard = self.inner.state.lock().expect("indexed search state lock");
+        let mut guard = self.inner.state.lock_or_recover();
         guard.update_service_status(next_state, activity_label);
     }
 
@@ -215,12 +203,12 @@ impl IndexedSearchHandle {
         next_state: IndexedDriveState,
         message: Option<String>,
     ) {
-        let mut guard = self.inner.state.lock().expect("indexed search state lock");
+        let mut guard = self.inner.state.lock_or_recover();
         guard.transition_drive_state(drive_path, next_state, message);
     }
 
     pub(super) fn touch_drive_status(&self, drive_path: &str) {
-        let mut guard = self.inner.state.lock().expect("indexed search state lock");
+        let mut guard = self.inner.state.lock_or_recover();
         guard.touch_drive(drive_path);
     }
 
@@ -253,13 +241,13 @@ impl IndexedSearchHandle {
         let drive_message = format!("Catalog initialization failed: {reason}");
         let activity_label = Some(format!("Indexed-search catalog unavailable: {reason}"));
 
-        let mut guard = self.inner.state.lock().expect("indexed search state lock");
+        let mut guard = self.inner.state.lock_or_recover();
         guard.mark_indexable_drives_error(&drive_message);
         guard.update_service_status(IndexedSearchServiceState::Error, activity_label);
     }
 
     fn reset_disabled_drive_statuses(&self) {
-        let mut guard = self.inner.state.lock().expect("indexed search state lock");
+        let mut guard = self.inner.state.lock_or_recover();
         for status in guard.drive_statuses.values_mut() {
             if !status.indexable {
                 continue;
