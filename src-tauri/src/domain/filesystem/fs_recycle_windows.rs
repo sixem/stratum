@@ -168,8 +168,10 @@ fn decode_recycle_info(buffer: &[u8]) -> Option<(String, u64)> {
         _ => return None,
     };
     let mut units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|unit| u16::from_le_bytes(*unit))
         .collect();
     if let Some(end) = units.iter().position(|unit| *unit == 0) {
         // Version 2 has at most one terminator. Version 1 may zero-pad its field.

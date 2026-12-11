@@ -78,8 +78,10 @@ pub(crate) fn named_streams(file: &File) -> io::Result<NamedStreams> {
             .and_then(|tail| tail.get(..length))
             .ok_or_else(invalid)?;
         let units = name
-            .chunks_exact(2)
-            .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]));
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_ne_bytes(*pair));
         if !length.is_multiple_of(2) {
             return Err(invalid());
         }

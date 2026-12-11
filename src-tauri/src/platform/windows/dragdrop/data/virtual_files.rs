@@ -116,7 +116,9 @@ fn read_descriptors(bytes: &[u8]) -> Result<Vec<Descriptor>, DropDataError> {
     }
     let mut items = Vec::with_capacity(count);
     for (index, record) in records
-        .chunks_exact(size_of::<FILEDESCRIPTORW>())
+        .as_chunks::<{ size_of::<FILEDESCRIPTORW>() }>()
+        .0
+        .iter()
         .take(count)
         .enumerate()
     {

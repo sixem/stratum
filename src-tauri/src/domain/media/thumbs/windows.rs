@@ -93,7 +93,7 @@ fn hbitmap_to_image(bitmap: HBITMAP) -> Result<image::DynamicImage, String> {
         return Err("Failed to read thumbnail pixels".to_string());
     }
 
-    for chunk in buffer.chunks_exact_mut(4) {
+    for chunk in buffer.as_chunks_mut::<4>().0 {
         chunk.swap(0, 2);
     }
 

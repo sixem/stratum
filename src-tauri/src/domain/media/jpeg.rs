@@ -63,8 +63,10 @@ fn decode(
             .map(|image| DynamicImage::ImageRgb8(orient(image, orientation))),
         PixelFormat::L16 => {
             let samples = pixels
-                .chunks_exact(2)
-                .map(|p| u16::from_ne_bytes([p[0], p[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| u16::from_ne_bytes(*p))
                 .collect();
             image::ImageBuffer::from_raw(width, height, samples)
                 .map(|image| DynamicImage::ImageLuma16(orient(image, orientation)))
@@ -72,7 +74,9 @@ fn decode(
         PixelFormat::CMYK32 => {
             // Match image's CMYK-to-RGB conversion for both prints and ordinary photos.
             let rgb = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|p| {
                     let k = 255 - u16::from(p[3]);
                     [p[0], p[1], p[2]].map(|ink| ((255 - u16::from(ink)) * k / 255) as u8)
@@ -104,7 +108,7 @@ fn exif_orientation(exif: &[u8]) -> Option<u16> {
     let offset = long(exif.get(4..8)?.try_into().ok()?) as usize;
     let directory = exif.get(offset..)?;
     let count = short(directory.get(..2)?.try_into().ok()?) as usize;
-    for entry in directory[2..].chunks_exact(12).take(count) {
+    for entry in directory[2..].as_chunks::<12>().0.iter().take(count) {
         // Orientation is one SHORT stored inline in the directory entry.
         if short([entry[0], entry[1]]) == 0x0112
             && short([entry[2], entry[3]]) == 3

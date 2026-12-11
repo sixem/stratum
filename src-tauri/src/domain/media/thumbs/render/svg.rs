@@ -52,7 +52,7 @@ fn render_svg_data(
 
 fn thumbnail_rgba(pixmap: Pixmap, backed: bool) -> Vec<u8> {
     let mut rgba = pixmap.take();
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]);
         if alpha == 255 {
             continue;
