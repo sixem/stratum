@@ -151,7 +151,8 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
   }, [selectionIndexMap]);
   const getSelectionSnapshot = useCallback(() => selectedRef.current, []);
 
-  return {
+  // One object per selection change, so callers can depend on the whole selection.
+  return useMemo(() => ({
     selected,
     isSelected,
     clearSelection,
@@ -160,5 +161,5 @@ export const useSelection = ({ items, resetKey, indexMap }: UseSelectionOptions)
     getAnchorPath,
     getSelectionIndex,
     getSelectionSnapshot,
-  };
+  }), [clearSelection, getAnchorPath, getSelectionIndex, getSelectionSnapshot, isSelected, selectItem, selected, setSelection]);
 };

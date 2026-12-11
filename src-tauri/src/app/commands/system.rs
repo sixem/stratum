@@ -115,11 +115,6 @@ pub async fn stage_clipboard_files(
         })
         .await
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = webview;
-        Ok(None)
-    }
 }
 
 #[tauri::command]
@@ -139,11 +134,6 @@ fn clipboard_owner(window: &tauri::Window) -> Result<usize, String> {
             .hwnd()
             .map(|hwnd| hwnd.0 as usize)
             .map_err(|err| err.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = window;
-        Err("File clipboard integration requires Windows.".into())
     }
 }
 
@@ -173,20 +163,12 @@ pub async fn start_drag(
         })
         .await
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (paths, window, id, can_open_folder_tab);
-        Err("Drag is only supported on Windows".into())
-    }
 }
 
 #[tauri::command]
 pub async fn cancel_drag_start(id: u64) {
     #[cfg(target_os = "windows")]
     drag::cancel_drag_start(id);
-    #[cfg(not(target_os = "windows"))]
-    let _ = id;
 }
 
 #[tauri::command]
@@ -201,8 +183,6 @@ pub fn file_drop_listener_ready(webview: tauri::Webview) {
                 .subscribe(webview.label());
         }
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = webview;
 }
 
 #[tauri::command]
@@ -215,8 +195,6 @@ pub async fn release_drop_stage(webview: tauri::Webview, id: u64) -> Result<(), 
             .release(webview.label(), id);
     })
     .await?;
-    #[cfg(not(target_os = "windows"))]
-    let _ = (webview, id);
     Ok(())
 }
 
@@ -285,11 +263,6 @@ pub fn is_windows_11() -> bool {
     #[cfg(target_os = "windows")]
     {
         query_windows_build_number().is_some_and(|build| build >= 22000)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
     }
 }
 

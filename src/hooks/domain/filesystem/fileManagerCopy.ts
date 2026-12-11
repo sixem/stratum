@@ -6,11 +6,12 @@ import { folderPathKey, getParentPath, getPathName, normalizeDropPath, toMessage
 import { refreshFileClipboard, usePromptStore, useTransferStore } from "@/modules";
 import { captureMoveHistoryWorkspace } from "@/modules/recentMoveStore";
 import type { UndoMoveEntry } from "./fileManagerUndo";
-import type { CreatedFolder } from "@/types/fs";
+import type { CopyConflictChoice, CreatedFolder } from "@/types/fs";
 import type { BeginFileActivity } from "./useFileActivity";
 import { planDropTransfer, resolveDropTransferConflicts } from "./dropTransferPlanning";
 import { runDropTransfer, showTransferResult } from "./runDropTransfer";
 import { resolveCopyConflicts } from "@/hooks/domain/filesystem/copyConflictResolution";
+import { isInsideFolder, resolveFolderConflicts } from "./folderConflictResolution";
 import { activeCuts, readRemoteClipboard, withStagedClipboardFiles } from "@/modules/clipboardStore";
 import { pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
 import {
@@ -65,13 +66,29 @@ export const useFileManagerCopy = ({
       const finishPreparing = beginFileActivity(`Preparing ${operationLabel.toLowerCase()} in ${target}`);
       try {
         const plan = await planCopyEntries(unique, target);
-        const decisions = await resolveCopyConflicts(
-          plan.conflicts,
-          promptStore,
-        );
-        if (!decisions) {
+        // Folders landing on folders merge, replace or skip as a whole first.
+        // Only files inside merged folders reach the per-file review.
+        const folders = plan.folders ?? [];
+        const folderChoices = folders.length ? await resolveFolderConflicts(folders, promptStore) : new Map();
+        if (!folderChoices) {
           return null;
         }
+        const wholeFolders = folders.filter((folder) => folderChoices.get(folder.sourcePath) !== "merge");
+        const fileDecisions = await resolveCopyConflicts(
+          plan.conflicts.filter((conflict) =>
+            !wholeFolders.some((folder) => isInsideFolder(conflict.sourcePath, folder.sourcePath))),
+          promptStore,
+        );
+        if (!fileDecisions) {
+          return null;
+        }
+        const decisions: CopyConflictChoice[] = [
+          ...wholeFolders.map(({ sourcePath, destinationPath, destinationVersion }): CopyConflictChoice =>
+            folderChoices.get(sourcePath) === "replace"
+              ? { sourcePath, destinationPath, action: "overwrite", destinationVersion }
+              : { sourcePath, destinationPath, action: "skip" }),
+          ...fileDecisions,
+        ];
         finishPreparing();
         job = registerTransferJob({
           label: operationLabel,

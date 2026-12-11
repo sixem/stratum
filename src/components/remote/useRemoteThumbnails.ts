@@ -1,5 +1,5 @@
 // Request previews only for visible, supported remote images.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { canPreviewRemote, canPreviewRemoteVideo, type RemoteEntry } from "./remoteDirectory";
 import { getRemoteThumbnail, requestRemoteThumbnail, remoteThumbnailGeneration, REMOTE_THUMBNAILS_CLEARED, REMOTE_THUMBNAIL_UPDATED } from "./remoteThumbnailCache";
 import { VisibleThumbnailQueue } from "./visibleThumbnailQueue";
@@ -17,7 +17,8 @@ export function useRemoteThumbnails(profileId: string, sessionId: number, visibl
     window.addEventListener(REMOTE_THUMBNAIL_UPDATED, clear);
     return () => { window.removeEventListener(REMOTE_THUMBNAILS_CLEARED, clear); window.removeEventListener(REMOTE_THUMBNAIL_UPDATED, clear); };
   }, []);
-  const keyFor = (entry: RemoteEntry) => JSON.stringify([profileId, sessionId, entry.path, entry.size, entry.modified]);
+  const keyFor = useCallback((entry: RemoteEntry) =>
+    JSON.stringify([profileId, sessionId, entry.path, entry.size, entry.modified]), [profileId, sessionId]);
   useEffect(() => {
     const generation = remoteThumbnailGeneration();
     const queue = new VisibleThumbnailQueue<ThumbnailItem>(async ({ key, entry }, signal) => {
@@ -37,7 +38,7 @@ export function useRemoteThumbnails(profileId: string, sessionId: number, visibl
     worker.current?.update(visible.filter(entry =>
       (enabled && canPreviewRemote(entry)) || (videosEnabled && canPreviewRemoteVideo(entry))
     ).map(entry => ({ key: keyFor(entry), entry })));
-  }, [enabled, videosEnabled, profileId, sessionId, visible, cacheRevision]);
+  }, [enabled, videosEnabled, keyFor, visible, cacheRevision]);
   return (entry: RemoteEntry) => ((enabled && canPreviewRemote(entry)) || (videosEnabled && canPreviewRemoteVideo(entry))) &&
     (getRemoteThumbnail(profileId, sessionId, entry) ?? local.current.get(keyFor(entry)));
 }

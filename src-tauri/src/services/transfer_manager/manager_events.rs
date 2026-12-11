@@ -96,11 +96,6 @@ pub(super) fn unstarted_result(
             Some(error),
         )))
     }
-    #[cfg(not(windows))]
-    {
-        let _ = operation;
-        Err(error)
-    }
 }
 
 pub(super) fn finish_unstarted(

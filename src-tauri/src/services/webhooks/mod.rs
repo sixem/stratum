@@ -1,9 +1,9 @@
 //! Delivery is best effort until capture commits to SQLite. Shutdown or buffer overflow can lose uncaptured events.
 //! Queued requests survive restart. A 2xx acknowledges delivery. Exhausted retries remain in Work.
 //! A receiver can see duplicates or out-of-order events. All retries preserve the payload and event ID.
-mod commands;
 mod delivery;
 mod payload;
+mod settings;
 mod store;
 mod target;
 #[cfg(test)]
@@ -11,16 +11,18 @@ pub(crate) mod tests;
 mod work;
 
 use crate::services::operation_events::{OperationEvent, OperationEvents};
-pub(crate) use commands::*;
 use delivery::{Failure, Next};
+pub(crate) use settings::Settings;
 use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
+pub(crate) use store::Edit;
 use store::Store;
 use tauri::async_runtime::{spawn, JoinHandle};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{broadcast, Notify};
+pub(crate) use work::Work;
 
 // Called with the webhook ID and whether its test delivery succeeded.
 type TestFinishedCallback = Box<dyn Fn(&str, bool) + Send + Sync>;

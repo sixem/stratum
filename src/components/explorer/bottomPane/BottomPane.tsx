@@ -134,6 +134,8 @@ export function BottomPane({ upper, actions, drop, onSummary, bottomPreview, men
     view: tabs.activeTab?.mapVisit ? "map" : tabs.displayPath ? tabs.viewMode : "lander",
     pathKey: folderPathKey(tabs.displayPath),
   });
+  // A fresh flag for each view and search, so a late selection from the previous one is ignored.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewVisit = useMemo(() => ({ current: false }), [viewKey, tabs.searchValue]);
   useLayoutEffect(() => {
     viewVisit.current = ready;

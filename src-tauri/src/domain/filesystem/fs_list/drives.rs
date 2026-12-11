@@ -26,11 +26,6 @@ pub fn list_drives() -> Vec<String> {
         }
         drives
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        vec!["/".to_string()]
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -52,11 +47,6 @@ fn drive_space(path: &str) -> (Option<u64>, Option<u64>) {
         return (None, None);
     }
     (Some(free), Some(total))
-}
-
-#[cfg(not(target_os = "windows"))]
-fn drive_space(_path: &str) -> (Option<u64>, Option<u64>) {
-    (None, None)
 }
 
 #[cfg(target_os = "windows")]
@@ -91,11 +81,6 @@ fn drive_label(path: &str) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn drive_label(_path: &str) -> Option<String> {
-    None
 }
 
 // Space and label for one drive root such as "C:\". Each drive is asked separately,

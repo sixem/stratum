@@ -11,18 +11,6 @@ use super::{
 #[cfg(target_os = "windows")]
 pub(super) use super::windows::{discover_drive, discover_drives, DiscoveredDrive};
 
-#[cfg(not(target_os = "windows"))]
-pub(super) struct DiscoveredDrive {
-    pub(super) status: crate::domain::indexed_search::IndexedDriveStatus,
-    pub(super) volume_identity: Option<String>,
-    pub(super) volume_guid: Option<String>,
-}
-
-#[cfg(not(target_os = "windows"))]
-pub(super) fn discover_drives() -> Result<Vec<DiscoveredDrive>, String> {
-    Ok(Vec::new())
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct VolumeMount {
     pub(super) drive_path: String,

@@ -7,16 +7,8 @@ mod verify;
 #[cfg(windows)]
 mod windows_path;
 
-const FFMPEG: &str = if cfg!(windows) {
-    "ffmpeg.exe"
-} else {
-    "ffmpeg"
-};
-const FFPROBE: &str = if cfg!(windows) {
-    "ffprobe.exe"
-} else {
-    "ffprobe"
-};
+const FFMPEG: &str = "ffmpeg.exe";
+const FFPROBE: &str = "ffprobe.exe";
 
 pub(crate) struct FfmpegTools {
     pub ffmpeg: PathBuf,

@@ -133,8 +133,4 @@ fn ambiguous_rename(old: &str, new: &str) -> bool {
         };
         matches!(result, 0 | CSTR_EQUAL)
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        old.to_uppercase() == new.to_uppercase()
-    }
 }

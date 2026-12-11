@@ -3,31 +3,9 @@
 use super::checks::{check_entry, checked_parent, child, lstat, rename};
 use super::SelectedEntry;
 use crate::services::operation_events::{ItemSuccess, Location, OperationEvents};
-use crate::services::remotes::{manager, wire::Error, ProfileSession};
-use tauri::{Manager, Webview};
+use crate::services::remotes::{wire::Error, ProfileSession};
 
-#[tauri::command]
-pub(crate) async fn remote_rename_entry(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    parent: String,
-    entry: SelectedEntry,
-    name: String,
-    operation_id: Option<String>,
-) -> Result<(), String> {
-    rename_entry(
-        &webview.state::<OperationEvents>(),
-        operation_id.as_deref(),
-        ProfileSession::new(&manager(&webview)?, &profile_id, session_id),
-        &parent,
-        &entry,
-        &name,
-    )
-    .await
-}
-
-pub(in crate::services::remotes) async fn rename_entry(
+pub(crate) async fn rename_entry(
     events: &OperationEvents,
     operation_id: Option<&str>,
     sftp: ProfileSession<'_>,
@@ -69,38 +47,23 @@ pub(in crate::services::remotes) async fn rename_entry(
     Ok(())
 }
 
-// SFTP rename is a same-server move. Both parents must still resolve to the
-// directories the user saw, and an occupied destination is never replaced.
-#[tauri::command]
-pub(crate) async fn remote_move_entry(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    parent: String,
-    destination: String,
-    entry: SelectedEntry,
+// Moves the entry and reports the outcome to operation-event subscribers.
+pub(crate) async fn move_entry_reported(
+    events: &OperationEvents,
+    sftp: ProfileSession<'_>,
+    parent: &str,
+    destination: &str,
+    entry: &SelectedEntry,
 ) -> Result<(), String> {
-    let source = child(&parent, &entry.name)?;
-    let result = move_entry(
-        ProfileSession::new(&manager(&webview)?, &profile_id, session_id),
-        &parent,
-        &destination,
-        &entry,
-    )
-    .await;
     use crate::services::remotes::direct_events::{finish, DirectTransfer};
+    let source = child(parent, &entry.name)?;
+    let profile = sftp.profile;
+    let result = move_entry(sftp, parent, destination, entry).await;
     let outcome = match &result {
         Ok(path) => DirectTransfer::Moved(path),
         Err(_) => DirectTransfer::Failed,
     };
-    finish(
-        &webview.state(),
-        None,
-        &profile_id,
-        &source,
-        entry.kind(),
-        outcome,
-    );
+    finish(events, None, profile, &source, entry.kind(), outcome);
     result.map(|_| ())
 }
 

@@ -82,6 +82,7 @@ export const useIndexedSearchResultMenu = ({
     setRequest({ path: match.path, ...point });
   };
 
+  const { onOpenFolder, onOpenFolderNewTab } = actions;
   const extraOpenItems = useMemo<ContextMenuItem[]>(() => {
     if (!result) return [];
     if (result.kind === "directory") {
@@ -89,7 +90,7 @@ export const useIndexedSearchResultMenu = ({
         id: "indexed-open-current-tab",
         label: "Open in current tab",
         icon: "open-folder",
-        onSelect: () => { closeSearch(); actions.onOpenFolder(result.path); },
+        onSelect: () => { closeSearch(); onOpenFolder(result.path); },
       }];
     }
     const locations = indexedResultLocations(result, results, copyPaths);
@@ -98,7 +99,7 @@ export const useIndexedSearchResultMenu = ({
     const openLocations = (background: boolean) => {
       if (!background) closeSearch();
       locations.forEach(({ folder, paths }, index) => {
-        actions.onOpenFolderNewTab(folder, { revealPath: paths, background: background || index > 0 });
+        onOpenFolderNewTab(folder, { revealPath: paths, background: background || index > 0 });
       });
     };
     return [{
@@ -112,7 +113,7 @@ export const useIndexedSearchResultMenu = ({
       icon: "open-new-tab",
       onSelect: () => openLocations(true),
     }];
-  }, [actions.onOpenFolder, actions.onOpenFolderNewTab, closeSearch, copyPaths, result, results]);
+  }, [onOpenFolder, onOpenFolderNewTab, closeSearch, copyPaths, result, results]);
 
   const openTarget = () => { if (result) openResult(result); };
   const items = useEntryMenuItems({

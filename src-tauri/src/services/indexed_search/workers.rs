@@ -636,8 +636,6 @@ impl IndexedSearchHandle {
     }
 
     fn run_watched_paths(&self, paths: Vec<WatchedPath>, generation: u64) {
-        #[cfg(not(windows))]
-        let _ = (paths, generation);
         #[cfg(windows)]
         {
             let catalog = self.catalog().expect("queued work has a catalog");
@@ -726,8 +724,6 @@ impl IndexedSearchHandle {
     }
 
     fn run_visited_folder(&self, folder: &str, generation: u64) {
-        #[cfg(not(windows))]
-        let _ = (folder, generation);
         #[cfg(windows)]
         {
             let drive = &folder[..3];

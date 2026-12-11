@@ -44,8 +44,6 @@ impl BatchOutput {
                 FILE_SHARE_READ | FILE_SHARE_DELETE,
             )?
         };
-        #[cfg(unix)]
-        let file = std::fs::File::open(payload)?;
         Ok(Self::RenamedRoot(file))
     }
 
@@ -54,10 +52,7 @@ impl BatchOutput {
             Self::Child(version) => Ok(version),
             Self::RenamedRoot(file) => {
                 let meta = file.metadata()?;
-                #[cfg(windows)]
-                return OverwriteVersion::from_file(&file, &meta);
-                #[cfg(unix)]
-                Ok(OverwriteVersion::from_metadata(&meta))
+                OverwriteVersion::from_file(&file, &meta)
             }
         }
     }
@@ -78,32 +73,12 @@ impl OverwriteVersion {
         )))
     }
 
-    #[cfg(unix)]
-    fn from_metadata(meta: &std::fs::Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self(format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            meta.dev(),
-            meta.ino(),
-            meta.len(),
-            meta.mtime(),
-            meta.mtime_nsec(),
-            meta.ctime(),
-            meta.ctime_nsec()
-        ))
-    }
-
     pub(super) fn inspect(path: &Path) -> io::Result<(Self, std::fs::Metadata)> {
         #[cfg(windows)]
         {
             let file = open_target(path, false)?;
             let meta = file.metadata()?;
             Ok((Self::from_file(&file, &meta)?, meta))
-        }
-        #[cfg(unix)]
-        {
-            let meta = std::fs::symlink_metadata(path)?;
-            Ok((Self::from_metadata(&meta), meta))
         }
     }
 
@@ -130,35 +105,6 @@ impl OverwriteVersion {
                 crate::domain::filesystem::file_identity::file_id(&file)?,
             ))?;
             crate::domain::filesystem::file_identity::rename_pinned_file(&file, backup)?;
-            Ok((kind, record))
-        }
-        #[cfg(unix)]
-        {
-            use crate::domain::filesystem::staging::rename_new;
-            use std::os::unix::fs::MetadataExt;
-            let before = std::fs::symlink_metadata(path)?;
-            if Self::from_metadata(&before) != *self {
-                return Err(changed(path));
-            }
-            let kind = super::common::transfer_entry_kind(path, &before);
-            let record = before_rename(crate::domain::filesystem::EntryIdentity::from_parts((
-                before.dev(),
-                before.ino().into(),
-            )))?;
-            rename_new(path, backup)?;
-            // A rename updates ctime. Check the identity and data timestamps of the staged item.
-            let data =
-                |m: &std::fs::Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec());
-            if !std::fs::symlink_metadata(backup).is_ok_and(|m| data(&m) == data(&before)) {
-                rename_new(backup, path).map_err(|err| {
-                    io::Error::other(format!(
-                        "Could not restore {} ({err}). The previous item is at {}",
-                        path.display(),
-                        backup.display()
-                    ))
-                })?;
-                return Err(changed(path));
-            }
             Ok((kind, record))
         }
     }

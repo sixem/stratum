@@ -185,6 +185,8 @@ export const useGridFolderSamples = ({
       }
     }
     return samples;
+    // directoryChildRevision re-reads getDirectoryChildVersion, which lives outside React.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [directoryChildRevision, folderPaths, folderSampleByPath, thumbnailFolders, thumbnailsEnabled]);
 
   const folderThumbRequests = useMemo(() => {

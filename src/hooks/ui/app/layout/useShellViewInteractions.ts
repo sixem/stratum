@@ -67,6 +67,7 @@ export const useShellViewInteractions = ({
 }: UseShellViewInteractionsOptions) => {
   // Async file commands retain the visit that launched them. Returning to
   // the same folder later starts a new visit with its own selection.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewVisit = useMemo(() => ({ current: false }), [resolvedView.viewKey]);
   useLayoutEffect(() => {
     viewVisit.current = true;
@@ -270,11 +271,12 @@ export const useShellViewInteractions = ({
   });
 
   // Select what was pasted once it shows up, like a newly created item.
+  const { pasteEntries } = fileManager;
   const handlePasteEntries = useCallback(async (destination?: string) => {
     const target = destination ?? resolvedView.viewPath;
-    const pasted = await fileManager.pasteEntries(target);
+    const pasted = await pasteEntries(target);
     if (pasted.length && viewVisit.current) queueCreateSelection(pasted, target);
-  }, [fileManager.pasteEntries, queueCreateSelection, resolvedView.viewPath, viewVisit]);
+  }, [pasteEntries, queueCreateSelection, resolvedView.viewPath, viewVisit]);
 
   const {
     handleCreateFile,

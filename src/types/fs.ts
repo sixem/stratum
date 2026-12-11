@@ -93,7 +93,8 @@ export type CopyReport = {
 export type CopyConflictKind =
   | "fileToFile"
   | "fileToDirectory"
-  | "directoryToFile";
+  | "directoryToFile"
+  | "directoryToDirectory";
 
 export type CopyConflict = {
   sourcePath: string;
@@ -104,6 +105,8 @@ export type CopyConflict = {
 
 export type CopyPlan = {
   conflicts: CopyConflict[];
+  // Selected folders that land on an existing folder of the same name.
+  folders: CopyConflict[];
   work: { fileCount: number; byteCount: number };
 };
 

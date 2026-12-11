@@ -123,6 +123,4 @@ fn is_local_absolute_path(path: &Path) -> bool {
         };
         local && path.is_absolute()
     }
-    #[cfg(not(windows))]
-    path.is_absolute()
 }

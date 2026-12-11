@@ -186,6 +186,9 @@ pub struct TransferOptions {
     pub overwrite_paths: Option<HashSet<PathBuf>>,
     pub reviewed_overwrites: Option<std::collections::HashMap<PathBuf, ReviewedDestination>>,
     pub protected_folder: Option<super::CreatedFolder>,
+    // Folder sources the user chose to merge into an existing folder of the
+    // same name. Their occupied children follow `reviewed_overwrites`.
+    pub merge_folders: Option<HashSet<PathBuf>>,
     // Undo requires an identity for every requested source.
     pub expected_sources: Option<std::collections::HashMap<String, super::EntryIdentity>>,
 }

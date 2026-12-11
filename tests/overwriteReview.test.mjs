@@ -56,6 +56,7 @@ test("paste reviews each incoming file and submits its decision and progress est
       ],
     };
     if (command === "matching_drop_paths") return [];
+    if (command === "plain_directories") return args.paths.map(() => false);
     if (command === "inspect_overwrite_targets") return { [destination]: version };
     if (command === "copy_entries" || command === "transfer_entries") {
       submitted.push(command === "copy_entries" ? args.options : args.options.reviewedOverwrites);
@@ -158,7 +159,8 @@ test("a copied drop can overwrite one incoming file and skip another with the sa
   const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
   const sources = ["C:\\one\\notes.txt", "C:\\two\\notes.txt"], folder = "E:\\to";
   const destination = folder + "\\notes.txt";
-  mockIPC(command => {
+  mockIPC((command, args) => {
+    if (command === "plain_directories") return args.paths.map(() => false);
     assert.equal(command, "inspect_overwrite_targets");
     return { [destination]: "approved" };
   });
@@ -236,6 +238,7 @@ test("Overwrite all submits only the winning drag source and counts superseded i
     mockIPC((command, args) => {
       if (command === "matching_drop_paths") return [];
       if (command === "inspect_overwrite_targets") return { [target]: "reviewed version" };
+      if (command === "plain_directories") return args.paths.map(() => false);
       assert.equal(command, "transfer_entries");
       submitted = args;
       return { status: "completed", published: true, copied: mode === "copy" ? 2 : 0, moved: mode === "move" ? 2 : 0, skipped: 1, failures: [], movedEntries: [] };
@@ -295,4 +298,128 @@ test("case-only drag names follow their destination folder's comparisons", async
     }, true);
     assert.deepEqual(plan.items.map(item => item.candidate.path), sensitive ? sources : [sources[1]]);
   }
+});
+
+// Answers a folder prompt, optionally ticking "Do this for the next folders" first.
+const answerFolder = (prompt, label, forAll = false) => {
+  if (forAll) {
+    const label = [prompt.content.props.children].flat().find(child => child?.type === "label");
+    const input = [label.props.children].flat().find(child => child?.type === "input");
+    input.props.onChange({ currentTarget: { checked: true } });
+  }
+  if (label === "Merge") prompt.onConfirm();
+  else prompt.actions.find(action => action.label === label).onClick();
+};
+
+test("dropped folders merge, replace or skip, and only files inside merged folders are reviewed", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const folder = "D:\\to", sources = ["C:\\from\\A", "C:\\from\\B", "C:\\from\\C", "C:\\from\\note.txt"];
+  const target = path => folder + path.slice(path.lastIndexOf("\\"));
+  const nested = name => ({ sourcePath: `${sources[0]}\\${name}`, destinationPath: `${target(sources[0])}\\${name}`, destinationVersion: `${name} version`, kind: "fileToFile" });
+  const planned = [];
+  mockIPC((command, args) => {
+    if (command === "inspect_overwrite_targets") return Object.fromEntries(args.paths.map(path => [path, `${path} version`]));
+    if (command === "plain_directories") return args.paths.map(path => !path.endsWith(".txt"));
+    if (command === "matching_drop_paths") return [];
+    assert.equal(command, "plan_copy_entries");
+    planned.push([args.paths, args.destination]);
+    return { conflicts: [nested("x.txt"), nested("y.txt")], folders: [], work: { fileCount: 2, byteCount: 0 } };
+  });
+  const answers = [["Folder already exists", "Merge"], ["Folder already exists", "Replace"], ["Folder already exists", "Skip"],
+    ["Item already exists", "Overwrite"], ["Item already exists", "Overwrite"], ["Item already exists", "Skip"]];
+  const resolved = await resolveDropTransferConflicts(planDropTransfer(sources, folder, "move"), { showPrompt(prompt) {
+    const [title, answer] = answers.shift();
+    assert.equal(prompt.title, title);
+    if (title === "Folder already exists") answerFolder(prompt, answer);
+    else if (answer === "Overwrite") prompt.onConfirm();
+    else prompt.actions.find(action => action.label === answer).onClick();
+  } });
+  assert.deepEqual(answers, []);
+  assert.deepEqual(planned, [[[sources[0]], folder]]);
+  assert.deepEqual(resolved.items.map(item => item.candidate.path), [sources[0], sources[1], sources[3]]);
+  assert.equal(resolved.skippedByPrompt, 1);
+  assert.deepEqual(resolved.mergeFolders, [sources[0]]);
+  assert.deepEqual(resolved.reviewedOverwrites, {
+    [sources[1]]: { destinationPath: target(sources[1]), destinationVersion: `${target(sources[1])} version` },
+    [sources[3]]: { destinationPath: target(sources[3]), destinationVersion: `${target(sources[3])} version` },
+    [nested("x.txt").sourcePath]: { destinationPath: nested("x.txt").destinationPath, destinationVersion: "x.txt version" },
+  });
+});
+
+test("one folder answer can apply to the rest, and cancelling a folder stops the transfer", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { planDropTransfer, resolveDropTransferConflicts } = await server.ssrLoadModule("/src/hooks/domain/filesystem/dropTransferPlanning.ts");
+  const folder = "D:\\to", sources = ["C:\\from\\A", "C:\\from\\B", "C:\\from\\C"];
+  mockIPC((command, args) => {
+    if (command === "inspect_overwrite_targets") return Object.fromEntries(args.paths.map(path => [path, "version"]));
+    if (command === "plain_directories") return args.paths.map(() => true);
+    if (command === "matching_drop_paths") return [];
+    assert.equal(command, "plan_copy_entries");
+    return { conflicts: [], folders: [], work: { fileCount: 0, byteCount: 0 } };
+  });
+  let prompts = 0;
+  const merged = await resolveDropTransferConflicts(planDropTransfer(sources, folder, "move"), { showPrompt(prompt) {
+    prompts++;
+    assert.match(prompt.content.props.children.find(child => child?.type === "label").props.children[1], /next 2 folders/);
+    answerFolder(prompt, "Merge", true);
+  } });
+  assert.equal(prompts, 1);
+  assert.deepEqual(merged.mergeFolders, sources);
+  assert.deepEqual(merged.reviewedOverwrites, {});
+  const cancelled = await resolveDropTransferConflicts(planDropTransfer(sources, folder, "move"), { showPrompt(prompt) {
+    prompt.onCancel();
+  } });
+  assert.equal(cancelled, null);
+});
+
+test("a copied folder can replace its namesake without reviewing the files inside it", async (t) => {
+  const server = await loadFileManagerModules(t);
+  const { useFileManagerCopy } = await server.ssrLoadModule("/src/hooks/domain/filesystem/fileManagerCopy.ts");
+  const { usePromptStore } = await server.ssrLoadModule("/src/modules/promptStore.ts");
+  const folder = "D:\\to", sources = ["C:\\from\\A", "C:\\from\\B", "C:\\from\\note.txt"];
+  const conflict = (source, kind) => ({
+    sourcePath: source, destinationPath: folder + source.slice("C:\\from".length), destinationVersion: `${source} version`, kind,
+  });
+  const submitted = [];
+  mockIPC((command, args) => {
+    if (command === "plan_copy_entries") return {
+      folders: [conflict(sources[0], "directoryToDirectory"), conflict(sources[1], "directoryToDirectory")],
+      conflicts: [conflict(`${sources[0]}\\inside.txt`, "fileToFile"), conflict(`${sources[1]}\\inside.txt`, "fileToFile"), conflict(sources[2], "fileToFile")],
+      work: { fileCount: 3, byteCount: 0 },
+    };
+    assert.equal(command, "copy_entries");
+    submitted.push(args.options.decisions);
+    return { status: "completed", published: true, copied: 2, skipped: 0, failures: [] };
+  });
+  const answers = ["Replace", "Merge", "Skip", "Overwrite"];
+  const contents = [];
+  usePromptStore.setState({ showPrompt(prompt) {
+    contents.push(prompt.title);
+    const answer = answers.shift();
+    if (prompt.title === "Folder already exists") answerFolder(prompt, answer);
+    else if (answer === "Overwrite") prompt.onConfirm();
+    else prompt.actions.find(action => action.label === answer).onClick();
+  } });
+  let actions;
+  function FileManager() {
+    actions = useFileManagerCopy({
+      beginFileActivity: () => () => {}, currentPathRef: { current: "C:\\from" },
+      copyInFlightRef: { current: false }, refreshAfterChange: async () => {}, onRecordMoveUndo() {},
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(FileManager));
+  await actions.copyEntriesToFolder(sources, folder);
+  assert.deepEqual(answers, []);
+  // The completion prompt follows the four answers.
+  assert.deepEqual(contents.slice(0, 4), ["Folder already exists", "Folder already exists", "Item already exists", "Item already exists"]);
+  const replace = conflict(sources[0]);
+  const inside = conflict(`${sources[1]}\\inside.txt`);
+  const file = conflict(sources[2]);
+  assert.deepEqual(submitted, [[
+    { sourcePath: replace.sourcePath, destinationPath: replace.destinationPath, action: "overwrite", destinationVersion: replace.destinationVersion },
+    { sourcePath: inside.sourcePath, destinationPath: inside.destinationPath, action: "skip" },
+    { sourcePath: file.sourcePath, destinationPath: file.destinationPath, action: "overwrite", destinationVersion: file.destinationVersion },
+  ]]);
 });

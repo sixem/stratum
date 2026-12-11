@@ -50,11 +50,6 @@ pub(super) fn scan_drive_into_catalog(
     {
         return Ok(summary);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (catalog, started_at, validate_mount);
-        Err("Indexed-search drive scans require Windows.".into())
-    }
     #[cfg(windows)]
     refresh_published_drive(catalog, capture, started_at, should_cancel, validate_mount)
 }
@@ -276,9 +271,4 @@ pub(super) fn can_descend_into(metadata: &fs::Metadata) -> bool {
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
-}
-
-#[cfg(not(target_os = "windows"))]
-fn can_descend_into(_metadata: &fs::Metadata) -> bool {
-    true
 }

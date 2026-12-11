@@ -1,12 +1,12 @@
 // Backend planning for managed transfer jobs.
 // The queue scans manifests for stable work estimates before
 // execution starts, without following Windows reparse points by accident.
-use super::common::check_transfer_control;
+use super::common::{check_transfer_control, same_drive};
 use super::delete_discovery::{
     discover_delete_plan, DeleteDiscoveryPlan, DeleteDiscoveryProgressCallback,
 };
 use super::manifest::{estimate_manifest_work, requested_roots, validate_destination};
-use super::strategy::classify_transfer_root;
+use super::strategy::{classify_transfer_root, merges_into_existing};
 use super::types::TransferWorkEstimate;
 use crate::domain::filesystem::{CopyOptions, TransferControlCallback, TransferOptions};
 use std::path::Path;
@@ -102,8 +102,13 @@ pub(crate) fn plan_transfer_job(
             continue;
         };
 
-        if strategy.use_fast_move {
-            // A root rename has no file or byte work, including an approved replacement.
+        // A root rename has no file or byte work, including an approved replacement.
+        // A merge on one drive renames each child the same way.
+        if strategy.use_fast_move
+            || (strategy.should_move
+                && same_drive(&strategy.source, &target_path)
+                && merges_into_existing(&strategy, options))
+        {
             continue;
         }
 

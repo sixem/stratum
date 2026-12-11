@@ -93,12 +93,7 @@ pub(super) struct CatalogQueryHit {
 impl CatalogQueryHit {
     // Catalogs written by older versions may contain an ambiguous filename or ancestor.
     fn is_actionable(&self) -> bool {
-        #[cfg(windows)]
-        return !crate::platform::windows::file_names::has_unsupported_component(Path::new(
-            &self.path,
-        ));
-        #[cfg(not(windows))]
-        true
+        !crate::platform::windows::file_names::has_unsupported_component(Path::new(&self.path))
     }
 
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {

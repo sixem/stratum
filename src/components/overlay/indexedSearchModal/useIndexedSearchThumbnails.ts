@@ -32,6 +32,8 @@ type Options = {
 
 export function useIndexedSearchThumbnails({ visible, enabled, results, query, options, optionsKey, resetKey }: Options) {
   const active = visible && enabled && Boolean(options && optionsKey);
+  // A new visit id whenever the search or its settings change, so stale thumbnails are not reused.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const visit = useMemo(() => `indexed:${++nextVisit}`, [visible, enabled, query, optionsKey, resetKey]);
   const candidates = useMemo(() => {
     if (!active || !options) return [];
@@ -50,6 +52,8 @@ export function useIndexedSearchThumbnails({ visible, enabled, results, query, o
 
   const context = useMemo<Context | null>(() => active && options && optionsKey ? {
     options, key: optionsKey, requests: new Map(candidates.map(request => [request.path, request])),
+    // windowKey stands in for candidates, so an equal list keeps the same context.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   } : null, [active, windowKey, options, optionsKey]);
   useLayoutEffect(() => {
     contextRef.current = context;

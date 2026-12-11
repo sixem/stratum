@@ -84,6 +84,8 @@ const useIconLookup = (lookup: IconLookup, requests: IconRequest[], canRequest: 
       if (match) visible.set(id, match.url);
     }
     return visible;
+    // lookup.icons is filled outside React; revision and canRequest say when to read it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lookup, canRequest, requests, revision]);
 };
 

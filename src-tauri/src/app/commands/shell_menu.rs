@@ -10,8 +10,6 @@ pub async fn warm_shell_context_menu(app: tauri::AppHandle) {
         use tauri::Manager;
         let _ = tauri::async_runtime::spawn_blocking(move || app.state::<MenuHost>().warm()).await;
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = app;
 }
 
 #[tauri::command]
@@ -41,18 +39,5 @@ pub async fn show_shell_context_menu(
             )
         })
         .await
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (
-            window,
-            paths,
-            x,
-            y,
-            background_path,
-            extended,
-            offer_gallery,
-        );
-        Err("The Windows context menu is unavailable on this platform.".into())
     }
 }

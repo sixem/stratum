@@ -9,31 +9,35 @@
     "dev:fresh": "node scripts/dev-fresh.mjs",
     "build": "tsc && vite build",
     "test": "node scripts/test-frontend.mjs",
+    "lint": "eslint --max-warnings 0",
     "build:exe": "tauri build --no-bundle",
     "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "zustand": "^4.5.5",
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2",
     "@xterm/xterm": "6.0.0",
     "debug": "^4.4.3",
     "marked": "^18.3.0",
-    "tinykeys": "^3.0.0"
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tinykeys": "^3.0.0",
+    "zustand": "^4.5.5"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.11.5",
+    "@types/debug": "^4.1.12",
     "@types/node": "^24.3.0",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
-    "@types/debug": "^4.1.12",
     "@vitejs/plugin-react": "^4.6.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "sass": "^1.108.2",
     "typescript": "~5.8.3",
-    "vite": "^7.3.8",
-    "@tauri-apps/cli": "^2.11.5"
+    "typescript-eslint": "^8.75.0",
+    "vite": "^7.3.8"
   }
 }

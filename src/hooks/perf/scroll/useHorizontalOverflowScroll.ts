@@ -114,7 +114,7 @@ export function useHorizontalOverflowScroll<T extends HTMLElement>(
       window.removeEventListener("resize", scheduleUpdate);
       if (frame != null) window.cancelAnimationFrame(frame);
     };
-  }, [enabled, observeSelector, refreshKey, updateScrollState]);
+  }, [containerRef, enabled, observeSelector, refreshKey, updateScrollState]);
 
   return {
     ...overflow,

@@ -307,7 +307,7 @@ async fn upload_entry_inner(
     folder: &str,
     checkpoint: Checkpoint<'_>,
     progress: Progress<'_>,
-    mut copied: Option<&mut CopiedMoveSources>,
+    copied: Option<&mut CopiedMoveSources>,
 ) -> Result<(String, EntryKind), String> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -346,120 +346,22 @@ async fn upload_entry_inner(
         }
         return Err(error);
     }
-    let mut created = vec![(stage.clone(), true)];
-    let result: Result<(), String> = async {
-        // Enter/leave frames keep ancestor handles pinned while walking children.
-        enum Frame {
-            Enter(PathBuf, String, usize),
-            Leave(fs::File, std::time::SystemTime, Option<PinnedMoveSource>),
-        }
-        let mut pending = vec![Frame::Enter(source.to_path_buf(), stage.clone(), 0)];
-        let mut count = 0usize;
-        let mut completed_bytes = 0u64;
-        progress(0, 0);
-        while let Some(frame) = pending.pop() {
-            checkpoint()?;
-            match frame {
-                Frame::Leave(guard, modified, pinned) => {
-                    if guard.metadata().and_then(|m| m.modified()).ok() != Some(modified) {
-                        return Err("A source folder changed during copying.".into());
-                    }
-                    if let Some(pinned) = pinned {
-                        copied.as_deref_mut().unwrap().record(pinned);
-                    }
-                }
-                Frame::Enter(local, remote, depth) => {
-                    if depth > MAX_DEPTH {
-                        return Err("The folder is nested too deeply to copy.".into());
-                    }
-                    let guard = pin_directory(&local)?;
-                    let pinned = if copied.is_some() {
-                        Some(PinnedMoveSource::open(&local, true)?)
-                    } else {
-                        None
-                    };
-                    if let Some(pinned) = &pinned {
-                        pinned.matches(&guard)?;
-                    }
-                    let modified = guard
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .map_err(|e| e.to_string())?;
-                    let mut entries = Vec::new();
-                    for entry in fs::read_dir(&local).map_err(|e| e.to_string())? {
-                        checkpoint()?;
-                        if entries.len() >= MAX_ENTRIES.saturating_sub(count) {
-                            return Err("The folder contains too many entries to copy.".into());
-                        }
-                        entries.push(entry.map_err(|e| e.to_string())?);
-                    }
-                    pending.push(Frame::Leave(guard, modified, pinned));
-                    for entry in entries {
-                        checkpoint()?;
-                        count += 1;
-                        if count > MAX_ENTRIES {
-                            return Err("The folder contains too many entries to copy.".into());
-                        }
-                        let name = entry
-                            .file_name()
-                            .into_string()
-                            .map_err(|_| "A filename cannot be represented on the remote host.")?;
-                        let child = format!("{remote}/{name}");
-                        check_path(&child, false).map_err(|e| e.message().to_owned())?;
-                        let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
-                        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                            return Err(format!(
-                                "Links cannot be copied: {}",
-                                entry.path().display()
-                            ));
-                        }
-                        if meta.is_dir() {
-                            remote_mkdir(&session, &child).await?;
-                            created.push((child.clone(), true));
-                            pending.push(Frame::Enter(entry.path(), child, depth + 1));
-                        } else if meta.is_file() {
-                            let pinned = if copied.is_some() {
-                                Some(PinnedMoveSource::open(&entry.path(), false)?)
-                            } else {
-                                None
-                            };
-                            let file_bytes = std::cell::Cell::new(0u64);
-                            let base = completed_bytes;
-                            let uploaded = upload_file(
-                                sftp,
-                                &entry.path(),
-                                &remote,
-                                checkpoint,
-                                &mut |done, _| {
-                                    file_bytes.set(done);
-                                    progress(base.saturating_add(done), 0);
-                                },
-                            )
-                            .await?;
-                            if let Some(pinned) = pinned {
-                                copied.as_deref_mut().unwrap().record(pinned);
-                            }
-                            completed_bytes = completed_bytes.saturating_add(file_bytes.get());
-                            created.push((uploaded, false));
-                        } else {
-                            return Err(format!(
-                                "Special files cannot be copied: {}",
-                                entry.path().display()
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        checkpoint()?;
-        remote_rename(&session, &stage, &target)
-            .await
-            .map_err(|e| {
-                format!("Could not publish the folder; the destination may already exist: {e}")
-            })?;
-        Ok(())
-    }
-    .await;
+    let mut tree = TreeUpload {
+        sftp,
+        session: Arc::clone(&session),
+        checkpoint: &mut *checkpoint,
+        progress,
+        copied,
+        created: vec![(stage.clone(), true)],
+        count: 0,
+        completed_bytes: 0,
+    };
+    let copied_tree = tree.copy_tree(source, &stage).await;
+    let created = tree.created;
+    let result = match copied_tree {
+        Ok(()) => publish_stage(&session, &stage, &target, checkpoint).await,
+        Err(error) => Err(error),
+    };
     if let Err(error) = result {
         let mut clean = true;
         for (path, directory) in created.iter().rev() {
@@ -475,6 +377,168 @@ async fn upload_entry_inner(
     }
     UploadTrack::finish(track);
     Ok((target, EntryKind::Directory))
+}
+
+// Renames the finished stage to its real name. Never replaces an existing entry.
+async fn publish_stage(
+    session: &Arc<Session>,
+    stage: &str,
+    target: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<(), String> {
+    checkpoint()?;
+    remote_rename(session, stage, target).await.map_err(|e| {
+        format!("Could not publish the folder; the destination may already exist: {e}")
+    })
+}
+
+// Copies a local folder tree into a staging folder on the remote host.
+// `created` lists every remote item made so far, in order, so a failed copy can
+// remove them. A move also records each source it copied in `copied`.
+struct TreeUpload<'a> {
+    sftp: ProfileSession<'a>,
+    session: Arc<Session>,
+    checkpoint: Checkpoint<'a>,
+    progress: Progress<'a>,
+    copied: Option<&'a mut CopiedMoveSources>,
+    created: Vec<(String, bool)>,
+    count: usize,
+    completed_bytes: u64,
+}
+
+// Enter/leave frames keep ancestor handles pinned while walking children.
+enum Frame {
+    Enter(PathBuf, String, usize),
+    Leave(fs::File, std::time::SystemTime, Option<PinnedMoveSource>),
+}
+
+impl TreeUpload<'_> {
+    async fn copy_tree(&mut self, source: &Path, stage: &str) -> Result<(), String> {
+        let mut pending = vec![Frame::Enter(source.to_path_buf(), stage.to_owned(), 0)];
+        (self.progress)(0, 0);
+        while let Some(frame) = pending.pop() {
+            (self.checkpoint)()?;
+            match frame {
+                Frame::Leave(guard, modified, pinned) => {
+                    if guard.metadata().and_then(|m| m.modified()).ok() != Some(modified) {
+                        return Err("A source folder changed during copying.".into());
+                    }
+                    if let Some(pinned) = pinned {
+                        self.copied.as_deref_mut().unwrap().record(pinned);
+                    }
+                }
+                Frame::Enter(local, remote, depth) => {
+                    self.enter(&local, &remote, depth, &mut pending).await?
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Pins a folder, reads its entries, then copies or queues each child.
+    async fn enter(
+        &mut self,
+        local: &Path,
+        remote: &str,
+        depth: usize,
+        pending: &mut Vec<Frame>,
+    ) -> Result<(), String> {
+        if depth > MAX_DEPTH {
+            return Err("The folder is nested too deeply to copy.".into());
+        }
+        let guard = pin_directory(local)?;
+        let pinned = if self.copied.is_some() {
+            Some(PinnedMoveSource::open(local, true)?)
+        } else {
+            None
+        };
+        if let Some(pinned) = &pinned {
+            pinned.matches(&guard)?;
+        }
+        let modified = guard
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|e| e.to_string())?;
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(local).map_err(|e| e.to_string())? {
+            (self.checkpoint)()?;
+            if entries.len() >= MAX_ENTRIES.saturating_sub(self.count) {
+                return Err("The folder contains too many entries to copy.".into());
+            }
+            entries.push(entry.map_err(|e| e.to_string())?);
+        }
+        pending.push(Frame::Leave(guard, modified, pinned));
+        for entry in entries {
+            (self.checkpoint)()?;
+            self.count += 1;
+            if self.count > MAX_ENTRIES {
+                return Err("The folder contains too many entries to copy.".into());
+            }
+            self.copy_child(&entry, remote, depth, pending).await?;
+        }
+        Ok(())
+    }
+
+    // Creates a child folder and queues it, or uploads a child file.
+    async fn copy_child(
+        &mut self,
+        entry: &fs::DirEntry,
+        remote: &str,
+        depth: usize,
+        pending: &mut Vec<Frame>,
+    ) -> Result<(), String> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "A filename cannot be represented on the remote host.")?;
+        let child = format!("{remote}/{name}");
+        check_path(&child, false).map_err(|e| e.message().to_owned())?;
+        let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(format!(
+                "Links cannot be copied: {}",
+                entry.path().display()
+            ));
+        }
+        if meta.is_dir() {
+            remote_mkdir(&self.session, &child).await?;
+            self.created.push((child.clone(), true));
+            pending.push(Frame::Enter(entry.path(), child, depth + 1));
+        } else if meta.is_file() {
+            let pinned = if self.copied.is_some() {
+                Some(PinnedMoveSource::open(&entry.path(), false)?)
+            } else {
+                None
+            };
+            let file_bytes = std::cell::Cell::new(0u64);
+            let base = self.completed_bytes;
+            let progress = &mut *self.progress;
+            let uploaded = upload_file(
+                self.sftp,
+                &entry.path(),
+                remote,
+                &mut *self.checkpoint,
+                &mut |done, _| {
+                    file_bytes.set(done);
+                    progress(base.saturating_add(done), 0);
+                },
+            )
+            .await?;
+            if let Some(pinned) = pinned {
+                self.copied.as_deref_mut().unwrap().record(pinned);
+            }
+            self.completed_bytes = self.completed_bytes.saturating_add(file_bytes.get());
+            self.created.push((uploaded, false));
+        } else {
+            return Err(format!(
+                "Special files cannot be copied: {}",
+                entry.path().display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

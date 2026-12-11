@@ -275,9 +275,7 @@ fn execute_remote_batch(
     batch: &crate::services::remotes::transfer::TransferBatch,
     settled: &mut super::remote_events::Settled<'_>,
 ) -> crate::services::remotes::transfer::BatchResult {
-    use crate::services::remotes::transfer::{
-        BatchItemResult, BatchResult, Direction, RootOutcome,
-    };
+    use crate::services::remotes::transfer::{preflight::Decision, BatchResult, RootOutcome};
     run_with_progress_dispatcher(context, move |callback| {
         let total = batch.items.len();
         let mut items = Vec::with_capacity(total);
@@ -303,144 +301,40 @@ fn execute_remote_batch(
             Ok(checks) => checks,
             Err(error) => return BatchResult::finish(total, items, Some(error)),
         };
-        let conflicts: Vec<usize> = checks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, result)| matches!(result, Ok(true)).then_some(index))
-            .collect();
         let moving = batch.items[0].moving;
-        let decision = if conflicts.is_empty() || moving {
-            crate::services::remotes::transfer::preflight::Decision::Skip
-        } else {
-            callback(fs::TransferProgressUpdate {
-                processed: 0,
-                total,
-                status_text: Some("Waiting for replacement choice".into()),
-                ..Default::default()
-            });
-            let decision = (batch.request_decision)(conflicts.clone())
-                .and_then(|pending| pending.wait(&mut || control.checkpoint()));
-            match decision {
-                Ok(decision) => decision,
-                Err(error) => return BatchResult::finish(total, items, Some(error)),
+        let decision = match replacement_decision(batch, &checks, moving, &control, callback) {
+            Ok(Decision::Cancel) => {
+                return BatchResult::finish(total, items, Some(TRANSFER_CANCELLED_MESSAGE.into()))
             }
+            Ok(decision) => decision,
+            Err(error) => return BatchResult::finish(total, items, Some(error)),
         };
-        if matches!(
-            decision,
-            crate::services::remotes::transfer::preflight::Decision::Cancel
-        ) {
-            return BatchResult::finish(total, items, Some(TRANSFER_CANCELLED_MESSAGE.into()));
-        }
         let mut last_boundary_flush: Option<std::time::Instant> = None;
-        let mut finish_item = |job: &crate::services::remotes::transfer::Transfer,
-                               item: BatchItemResult| {
-            settled(job, 0, &item);
-            items.push(item);
-        };
         for (index, job) in batch.items.iter().enumerate() {
             if let Err(error) = control.checkpoint() {
                 return BatchResult::finish(total, items, Some(error));
             }
-            let replace = match &checks[index] {
-                Err(error) => {
-                    finish_item(
-                        job,
-                        BatchItemResult::settled(index, moving, Err(error.clone())),
-                    );
+            let replace = match settle_before_run(&checks[index], index, moving, decision) {
+                BeforeRun::Run { replace } => replace,
+                BeforeRun::Settled(item, status) => {
+                    settled(job, 0, &item);
+                    items.push(item);
                     (batch.item_finished)(index);
                     callback(fs::TransferProgressUpdate {
                         processed: index + 1,
                         total,
-                        status_text: Some("Checking destinations".into()),
+                        status_text: Some(status.into()),
                         ..Default::default()
                     });
                     continue;
                 }
-                Ok(true) if moving => {
-                    finish_item(
-                        job,
-                        BatchItemResult::settled(
-                            index,
-                            true,
-                            Err("An item with this name already exists in the destination.".into()),
-                        ),
-                    );
-                    (batch.item_finished)(index);
-                    callback(fs::TransferProgressUpdate {
-                        processed: index + 1,
-                        total,
-                        status_text: Some("Checking destinations".into()),
-                        ..Default::default()
-                    });
-                    continue;
-                }
-                Ok(true)
-                    if matches!(
-                        decision,
-                        crate::services::remotes::transfer::preflight::Decision::Skip
-                    ) =>
-                {
-                    finish_item(job, BatchItemResult::skipped(index));
-                    (batch.item_finished)(index);
-                    callback(fs::TransferProgressUpdate {
-                        processed: index + 1,
-                        total,
-                        status_text: Some("Skipping existing items".into()),
-                        ..Default::default()
-                    });
-                    continue;
-                }
-                Ok(conflict) => *conflict,
             };
-            let path = match &job.direction {
-                Direction::Download { remote_path, .. } | Direction::Remote { remote_path, .. } => {
-                    remote_path.clone()
-                }
-                Direction::Upload { local_path, .. } => local_path.to_string_lossy().into_owned(),
-                Direction::Rename { .. } => unreachable!(),
-            };
-            let label = if job.moving {
-                "Moving"
-            } else if matches!(&job.direction, Direction::Upload { .. }) {
-                "Uploading"
-            } else if matches!(&job.direction, Direction::Download { .. }) {
-                "Downloading"
-            } else {
-                "Copying"
-            };
-            let mut on_control = || control.checkpoint();
-            let mut on_progress = |done, bytes_total| {
-                let fraction = if bytes_total > 0 {
-                    (done as f64 / bytes_total as f64).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                callback(fs::TransferProgressUpdate {
-                    processed: index,
-                    total,
-                    current_path: Some(path.clone()),
-                    current_bytes: Some(done),
-                    current_total_bytes: (bytes_total > 0).then_some(bytes_total),
-                    progress_percent: Some((index as f64 + fraction) * 100.0 / total as f64),
-                    status_text: Some(label.into()),
-                    ..Default::default()
-                });
-            };
-            let mut prepared = job.clone();
-            prepared.replace = replace;
-            let result = run_remote_item(&prepared, &mut on_control, &mut on_progress);
-            let item = BatchItemResult::settled(
-                index,
-                moving,
-                result.map(|mut result| {
-                    if matches!(&job.direction, Direction::Download { .. }) {
-                        result.local_path = Some(std::path::PathBuf::from(&result.path));
-                    }
-                    result
-                }),
-            );
+            let path = remote_item_path(job);
+            let label = remote_item_label(job);
+            let item = run_batch_item(job, index, total, moving, replace, &control, callback);
             let cancelled = item.outcome == RootOutcome::Cancelled;
-            finish_item(job, item);
+            settled(job, 0, &item);
+            items.push(item);
             // Keep the first completion responsive without flooding the UI
             // with queue snapshots for large batches of tiny files.
             let now = std::time::Instant::now();
@@ -470,6 +364,151 @@ fn execute_remote_batch(
         }
         BatchResult::finish(total, items, None)
     })
+}
+
+// A copy into occupied names asks the person once for the whole batch.
+// Moves never replace, so they skip the question.
+#[cfg(windows)]
+fn replacement_decision(
+    batch: &crate::services::remotes::transfer::TransferBatch,
+    checks: &[Result<bool, String>],
+    moving: bool,
+    control: &TransferJobControlHandle,
+    callback: &mut fs::TransferProgressCallback,
+) -> Result<crate::services::remotes::transfer::preflight::Decision, String> {
+    let conflicts: Vec<usize> = checks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, result)| matches!(result, Ok(true)).then_some(index))
+        .collect();
+    if conflicts.is_empty() || moving {
+        return Ok(crate::services::remotes::transfer::preflight::Decision::Skip);
+    }
+    callback(fs::TransferProgressUpdate {
+        processed: 0,
+        total: batch.items.len(),
+        status_text: Some("Waiting for replacement choice".into()),
+        ..Default::default()
+    });
+    (batch.request_decision)(conflicts)
+        .and_then(|pending| pending.wait(&mut || control.checkpoint()))
+}
+
+// Whether a batch item runs, and if so whether it replaces what is there.
+#[cfg(windows)]
+enum BeforeRun {
+    Run {
+        replace: bool,
+    },
+    // The item's result and the progress status to show for it.
+    Settled(
+        crate::services::remotes::transfer::BatchItemResult,
+        &'static str,
+    ),
+}
+
+// Settles an item that will not run: its check failed, a move found the name
+// taken, or the person chose to skip existing items.
+#[cfg(windows)]
+fn settle_before_run(
+    check: &Result<bool, String>,
+    index: usize,
+    moving: bool,
+    decision: crate::services::remotes::transfer::preflight::Decision,
+) -> BeforeRun {
+    use crate::services::remotes::transfer::{preflight::Decision, BatchItemResult};
+    match check {
+        Err(error) => BeforeRun::Settled(
+            BatchItemResult::settled(index, moving, Err(error.clone())),
+            "Checking destinations",
+        ),
+        Ok(true) if moving => BeforeRun::Settled(
+            BatchItemResult::settled(
+                index,
+                true,
+                Err("An item with this name already exists in the destination.".into()),
+            ),
+            "Checking destinations",
+        ),
+        Ok(true) if matches!(decision, Decision::Skip) => {
+            BeforeRun::Settled(BatchItemResult::skipped(index), "Skipping existing items")
+        }
+        Ok(conflict) => BeforeRun::Run { replace: *conflict },
+    }
+}
+
+// The path shown while an item runs: the remote source, or the local file for uploads.
+#[cfg(windows)]
+fn remote_item_path(job: &crate::services::remotes::transfer::Transfer) -> String {
+    use crate::services::remotes::transfer::Direction;
+    match &job.direction {
+        Direction::Download { remote_path, .. } | Direction::Remote { remote_path, .. } => {
+            remote_path.clone()
+        }
+        Direction::Upload { local_path, .. } => local_path.to_string_lossy().into_owned(),
+        Direction::Rename { .. } => unreachable!(),
+    }
+}
+
+#[cfg(windows)]
+fn remote_item_label(job: &crate::services::remotes::transfer::Transfer) -> &'static str {
+    use crate::services::remotes::transfer::Direction;
+    if job.moving {
+        "Moving"
+    } else if matches!(&job.direction, Direction::Upload { .. }) {
+        "Uploading"
+    } else if matches!(&job.direction, Direction::Download { .. }) {
+        "Downloading"
+    } else {
+        "Copying"
+    }
+}
+
+// Runs one batch item, reporting its byte progress as a share of the batch.
+#[cfg(windows)]
+fn run_batch_item(
+    job: &crate::services::remotes::transfer::Transfer,
+    index: usize,
+    total: usize,
+    moving: bool,
+    replace: bool,
+    control: &TransferJobControlHandle,
+    callback: &mut fs::TransferProgressCallback,
+) -> crate::services::remotes::transfer::BatchItemResult {
+    use crate::services::remotes::transfer::{BatchItemResult, Direction};
+    let path = remote_item_path(job);
+    let label = remote_item_label(job);
+    let mut on_control = || control.checkpoint();
+    let mut on_progress = |done, bytes_total| {
+        let fraction = if bytes_total > 0 {
+            (done as f64 / bytes_total as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        callback(fs::TransferProgressUpdate {
+            processed: index,
+            total,
+            current_path: Some(path.clone()),
+            current_bytes: Some(done),
+            current_total_bytes: (bytes_total > 0).then_some(bytes_total),
+            progress_percent: Some((index as f64 + fraction) * 100.0 / total as f64),
+            status_text: Some(label.into()),
+            ..Default::default()
+        });
+    };
+    let mut prepared = job.clone();
+    prepared.replace = replace;
+    let result = run_remote_item(&prepared, &mut on_control, &mut on_progress);
+    BatchItemResult::settled(
+        index,
+        moving,
+        result.map(|mut result| {
+            if matches!(&job.direction, Direction::Download { .. }) {
+                result.local_path = Some(std::path::PathBuf::from(&result.path));
+            }
+            result
+        }),
+    )
 }
 
 #[cfg(windows)]
@@ -579,8 +618,6 @@ fn run_remote_item(
 pub(super) fn terminal_status_for_error(error: &str) -> TransferJobStatus {
     #[cfg(windows)]
     let cancelled = crate::services::remotes::transfer::is_cancelled_error(error);
-    #[cfg(not(windows))]
-    let cancelled = error == TRANSFER_CANCELLED_MESSAGE;
     if cancelled {
         TransferJobStatus::Cancelled
     } else {

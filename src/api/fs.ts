@@ -66,6 +66,10 @@ export const statDirChildren = (folder: string, paths: readonly string[], showHi
 export const inspectOverwriteTargets = (paths: string[]) =>
   invoke<Record<string, string>>("inspect_overwrite_targets", { paths });
 
+// Which paths are ordinary folders that a transfer can merge into.
+export const plainDirectories = (paths: string[]) =>
+  invoke<boolean[]>("plain_directories", { paths });
+
 export const equivalentDropNames = (directory: string, names: string[]) =>
   invoke<Record<string, string>>("equivalent_drop_names", { directory, names });
 
@@ -100,6 +104,7 @@ export const transferEntries = (
     mode?: TransferMode;
     overwrite?: boolean;
     reviewedOverwrites?: ReviewedOverwrites;
+    mergeFolders?: string[];
     skippedByPrompt?: number;
     protectedFolder?: CreatedFolder;
     expectedSources?: Record<string, string>;

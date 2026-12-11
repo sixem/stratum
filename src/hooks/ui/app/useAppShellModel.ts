@@ -82,6 +82,7 @@ export const useAppShellModel = (welcomeOpen = false) => {
     seedDefaultPlaces(fileManager.places);
   }, [fileManager.places, fileManager.placesLoaded, placesInitialized, seedDefaultPlaces]);
 
+  const { refreshDriveInfo } = fileManager;
   useEffect(() => {
     if (!tauriEnv) return;
     if (!settings.indexedSearchEnabled) {
@@ -93,7 +94,7 @@ export const useAppShellModel = (welcomeOpen = false) => {
     const syncIndexedSearchState = async () => {
       await setIndexedSearchEnabled(settings.indexedSearchEnabled, settings.excludedIndexedDrives);
       if (canceled) return;
-      await fileManager.refreshDriveInfo();
+      await refreshDriveInfo();
     };
 
     void syncIndexedSearchState().catch((error) => console.warn("Couldn't configure indexed search", error));
@@ -102,7 +103,7 @@ export const useAppShellModel = (welcomeOpen = false) => {
       canceled = true;
     };
   }, [
-    fileManager.refreshDriveInfo,
+    refreshDriveInfo,
     settings.excludedIndexedDrives,
     settings.indexedSearchEnabled,
     tauriEnv,

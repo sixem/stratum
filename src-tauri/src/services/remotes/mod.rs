@@ -1,5 +1,5 @@
 // App-scoped connections are keyed by a saved profile, independently of tab lifetime.
-mod browse;
+pub(crate) mod browse;
 mod cancellable_requests;
 mod connection;
 pub(crate) mod delete_recovery;
@@ -10,8 +10,9 @@ pub(crate) mod operations;
 pub(crate) mod properties;
 pub(crate) mod recovery;
 pub(crate) mod recovery_review;
+mod requests;
 mod thumbnail;
-pub(crate) mod thumbnail_commands;
+pub(crate) mod thumbnail_jobs;
 pub(crate) mod transfer;
 mod wire;
 
@@ -24,13 +25,40 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
-use tauri::{Emitter, Manager, Webview};
+use tauri::Emitter;
 use tokio::sync::{watch, Mutex as AsyncMutex, Semaphore};
 use wire::{Error, Wire};
 
 const DISCONNECTED: &str = "The remote host is disconnected. Reconnect to browse it.";
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteDirectoryChange {
+    profile_id: String,
+    session_id: u32,
+    path: String,
+}
+
+// Tells the main window that a folder on this session changed, so open tabs refresh.
+pub(crate) fn directory_change_notifier(
+    app: tauri::AppHandle,
+    profile_id: String,
+    session_id: u32,
+) -> Arc<dyn Fn(String) + Send + Sync> {
+    Arc::new(move |path| {
+        let _ = app.emit_to(
+            "main",
+            "remote-directory-changed",
+            RemoteDirectoryChange {
+                profile_id: profile_id.clone(),
+                session_id,
+                path,
+            },
+        );
+    })
+}
 type Sessions = HashMap<String, Arc<Session>>;
-type OnExit = Arc<dyn Fn(Disconnected) + Send + Sync>;
+pub(crate) type OnExit = Arc<dyn Fn(Disconnected) + Send + Sync>;
 
 struct Session {
     host: String,
@@ -153,7 +181,7 @@ impl<'a> ProfileSession<'a> {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Disconnected {
+pub(crate) struct Disconnected {
     profile_id: String,
     session_id: u32,
 }
@@ -406,7 +434,6 @@ impl Remotes {
     }
     // The caller may cancel by dropping the future. An interrupted packet retires
     // the session, while cancellation before the stream is acquired leaves it usable.
-    #[allow(dead_code)]
     pub(crate) async fn read_range(
         &self,
         id: &str,
@@ -431,108 +458,6 @@ impl Remotes {
             let _ = finished.wait_for(|done| *done).await;
         }
     }
-}
-fn manager(webview: &Webview) -> Result<Remotes, String> {
-    if webview.label() != "main" {
-        return Err("Remote folders are available in the main window.".into());
-    }
-    Ok(webview.state::<Remotes>().inner().clone())
-}
-#[tauri::command]
-pub(crate) async fn remote_connect(
-    webview: Webview,
-    profile_id: String,
-    host: String,
-    start_path: String,
-) -> Result<Connected, String> {
-    let peers = manager(&webview)?;
-    let journal = recovery::RecoveryJournal::for_webview(&webview)?;
-    let app = webview.app_handle().clone();
-    peers
-        .connect_journalled(
-            &profile_id,
-            &host,
-            &start_path,
-            Arc::new(move |event| {
-                let _ = app.emit_to("main", "remote-disconnected", event);
-            }),
-            Some(journal),
-        )
-        .await
-}
-#[tauri::command]
-pub(crate) async fn remote_disconnect(webview: Webview, profile_id: String) -> Result<(), String> {
-    manager(&webview)?.disconnect(&profile_id).await;
-    Ok(())
-}
-#[tauri::command]
-pub(crate) async fn remote_list(
-    webview: Webview,
-    profile_id: String,
-    path: String,
-    session_id: Option<u32>,
-    listing_id: Option<String>,
-) -> Result<Listing, String> {
-    let remotes = manager(&webview)?;
-    match listing_id {
-        Some(id) => {
-            remotes
-                .list_view(&profile_id, &path, session_id.ok_or(DISCONNECTED)?, &id)
-                .await
-        }
-        None => remotes.list(&profile_id, &path, session_id).await,
-    }
-}
-#[tauri::command]
-pub(crate) fn remote_begin_listing(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-) -> Result<String, String> {
-    manager(&webview)?
-        .current(&profile_id, Some(session_id))?
-        .listing_requests
-        .register()
-}
-#[tauri::command]
-pub(crate) fn remote_cancel_listing(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    listing_id: String,
-) -> Result<(), String> {
-    if let Ok(session) = manager(&webview)?.current(&profile_id, Some(session_id)) {
-        session.listing_requests.cancel(&listing_id);
-    }
-    Ok(())
-}
-#[tauri::command]
-pub(crate) async fn remote_resolve_target(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    path: String,
-) -> Result<browse::LinkTarget, String> {
-    check_path(&path, false).map_err(|e| e.message().to_owned())?;
-    let session = manager(&webview)?.current(&profile_id, Some(session_id))?;
-    let mut wire = session.wire.lock().await;
-    session
-        .complete(browse::resolve_target(&mut wire, &path), 20)
-        .await
-}
-#[tauri::command]
-pub(crate) async fn remote_link_target(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    path: String,
-) -> Result<browse::LinkTarget, String> {
-    check_path(&path, false).map_err(|e| e.message().to_owned())?;
-    let session = manager(&webview)?.current(&profile_id, Some(session_id))?;
-    let mut wire = session.wire.lock().await;
-    session
-        .complete(browse::link_target(&mut wire, &path), 20)
-        .await
 }
 #[cfg(test)]
 mod tests;

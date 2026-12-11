@@ -2,7 +2,8 @@
 // The planner walks the same manifest shape that execution uses so conflict
 // detection stays aligned with Windows reparse-point handling.
 use super::common::{
-    destination_kind, entry_kind_for_transfer_kind, normalize_path_key, EntryKind,
+    destination_kind, entry_kind_for_transfer_kind, existing_entry_kind, normalize_path_key,
+    EntryKind, TransferEntryKind,
 };
 use super::manifest::{build_copy_manifest, validate_destination};
 use crate::domain::filesystem::{CopyConflict, CopyConflictKind, CopyPlan};
@@ -63,6 +64,22 @@ pub fn plan_copy_entries(paths: Vec<String>, destination: String) -> Result<Copy
         let manifest = build_copy_manifest(&source, &target_path, &mut None)?;
 
         plan.work.add(manifest.file_count, manifest.byte_count);
+        if manifest.kind == TransferEntryKind::Directory
+            && matches!(
+                existing_entry_kind(&manifest.destination),
+                Ok(Some(TransferEntryKind::Directory))
+            )
+        {
+            let version = super::OverwriteVersion::read(&manifest.destination).map_err(|err| {
+                format!("Cannot inspect {}: {err}", manifest.destination.display())
+            })?;
+            plan.folders.push(CopyConflict {
+                source_path: manifest.source.to_string_lossy().into_owned(),
+                destination_path: manifest.destination.to_string_lossy().into_owned(),
+                destination_version: Some(version),
+                kind: CopyConflictKind::DirectoryToDirectory,
+            });
+        }
         for entry in manifest.entries {
             let source_kind = entry_kind_for_transfer_kind(entry.kind);
             plan_manifest_entry(

@@ -253,6 +253,9 @@ export const QuickPreviewTimeline = ({
       listeners.abort();
       stopFrames();
     };
+    // syncDisplay and cancelInteraction only touch refs and the DOM, so a newer
+    // render's copy behaves the same and the media listeners need not be rebound.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [disabled, mediaKey, mediaRef, open]);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {

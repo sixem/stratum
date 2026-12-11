@@ -58,7 +58,7 @@ impl PendingDecision {
 
 // A disconnected-tab drop already has a Work ID while the webview connects SSH.
 // It hands reporting to the native queue only when it submits the transfer.
-pub(super) fn ended(
+pub(crate) fn ended(
     events: &crate::services::operation_events::OperationEvents,
     id: Option<&str>,
     cancelled: bool,
@@ -74,16 +74,17 @@ pub(super) fn ended(
         .finish_transfer(outcome, Default::default());
 }
 
-#[tauri::command]
-pub(crate) fn remote_transfer_preflight_ended(
-    webview: tauri::Webview,
-    transfer_id: String,
-    cancelled: bool,
-) -> Result<(), String> {
-    use tauri::Manager;
-    super::super::manager(&webview)?;
-    ended(&webview.state(), Some(&transfer_id), cancelled);
-    Ok(())
+// Delivers the user's answer to a batch that is waiting on a replacement prompt.
+pub(crate) fn decide(transfer_id: &str, decision: Decision) -> Result<(), String> {
+    let sender = pending()
+        .lock()
+        .map_err(|_| "Replacement decision unavailable.")?
+        .get(transfer_id)
+        .cloned();
+    sender
+        .ok_or("The replacement decision is no longer pending.")?
+        .send(decision)
+        .map_err(|_| "The replacement decision is no longer pending.".into())
 }
 
 impl Drop for PendingDecision {
@@ -129,22 +130,6 @@ pub(super) fn request_decision(
     )
     .map_err(|error| format!("Could not request a replacement decision: {error}"))?;
     Ok(decision)
-}
-
-#[tauri::command]
-pub(crate) fn remote_transfer_conflict_decision(
-    transfer_id: String,
-    decision: Decision,
-) -> Result<(), String> {
-    let sender = pending()
-        .lock()
-        .map_err(|_| "Replacement decision unavailable.")?
-        .get(&transfer_id)
-        .cloned();
-    sender
-        .ok_or("The replacement decision is no longer pending.")?
-        .send(decision)
-        .map_err(|_| "The replacement decision is no longer pending.".into())
 }
 
 // Larger groups can share exact hits from a listing. Only the server can confirm a miss

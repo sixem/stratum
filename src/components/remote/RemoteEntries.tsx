@@ -109,6 +109,7 @@ export function RemoteEntries(props: Props) {
       showRemoteError("Paste failed", error, "Couldn't paste the items."));
   }, [hostId, sessionId, props.directoryPath]);
   const ops = useRemoteOperations(hostId, sessionId, props.directoryPath, selection.clearSelection, props.pane);
+  const { startRename, startBatchRename, deleteEntries } = ops;
   const quickMove = useCallback((items: RemoteEntry[]) => openRemoteQuickMove({
     profileId: hostId, sessionId, epoch: props.sessionEpoch, path: props.directoryPath,
   }, items), [hostId, sessionId, props.sessionEpoch, props.directoryPath]);
@@ -124,10 +125,10 @@ export function RemoteEntries(props: Props) {
     } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === "v") {
       paste();
     } else if (!event.repeat && binding === settings.keybinds.renameSelection && anchor && selected.size && entryByPath.has(anchor)) {
-      if (selected.size === 1) ops.startRename(entryByPath.get(anchor)!);
-      else ops.startBatchRename(entries.filter(entry => selected.has(entry.path)));
+      if (selected.size === 1) startRename(entryByPath.get(anchor)!);
+      else startBatchRename(entries.filter(entry => selected.has(entry.path)));
     } else if (!event.repeat && binding === settings.keybinds.deleteSelection && selected.size) {
-      ops.deleteEntries(selectedRemoteEntries(selected, entryByPath));
+      deleteEntries(selectedRemoteEntries(selected, entryByPath));
     } else if (!event.repeat && binding === settings.keybinds.quickMove && selected.size) {
       return quickMove(selectedRemoteEntries(selected, entryByPath));
     } else if (!event.repeat && binding && (binding === settings.keybinds.copyToOtherPane || binding === settings.keybinds.moveToOtherPane)) {
@@ -137,9 +138,9 @@ export function RemoteEntries(props: Props) {
       if (!event.repeat && items.length === 1) showRemoteProperties({ profileId: hostId, sessionId, path: items[0].path });
     } else if (!handleSelectAllOrClear(event, selection, entries.map(entry => entry.path))) return false;
     return true;
-  }, [copySelection, paste, selection.selected, selection.getAnchorPath, selection.setSelection, selection.clearSelection,
+  }, [copySelection, paste, selection,
     settings.keybinds.renameSelection, settings.keybinds.deleteSelection, entryByPath, entries,
-    ops.startRename, ops.startBatchRename, ops.deleteEntries, quickMove, settings.keybinds.quickMove,
+    startRename, startBatchRename, deleteEntries, quickMove, settings.keybinds.quickMove,
     paneTransfer, settings.keybinds.copyToOtherPane, settings.keybinds.moveToOtherPane, hostId, sessionId]);
   const createPrompt = useCreateEntryPrompt();
   const createFolderAndOpen = async (folder: string, name: string) => {
@@ -150,12 +151,13 @@ export function RemoteEntries(props: Props) {
     onCreateFolderAndGo: createFolderAndOpen, onCreateFile: (folder, name) => ops.create(folder, name, false), preserveWhitespace: true,
     shellAvailability: null, menuOpenPwsh: false, menuOpenWsl: false, onOpenShell: noop,
     hiddenItems: { shown: settings.remoteShowHidden, onToggle: () => settings.updateSettings({ remoteShowHidden: !settings.remoteShowHidden }) } });
-  useLayoutEffect(() => { onSelection(selection.selected); }, [onSelection, selection.selected]);
+  const { selected: selectedPaths, setSelection } = selection;
+  useLayoutEffect(() => { onSelection(selectedPaths); }, [onSelection, selectedPaths]);
   const gallery = useMemo<PreviewGallerySource>(() => ({
     remote: { profileId: hostId, sessionId }, items: entries.filter(entry => !entry.isSymlink), entryByPath,
     origin: { pane: props.pane, tabId: props.tabId, tabPath: props.path, folderPath: props.directoryPath, search: props.search },
-    onSelectPath: path => selection.setSelection([path], path),
-  }), [hostId, sessionId, entries, entryByPath, selection.setSelection, props.pane, props.tabId, props.path, props.directoryPath, props.search]);
+    onSelectPath: path => setSelection([path], path),
+  }), [hostId, sessionId, entries, entryByPath, setSelection, props.pane, props.tabId, props.path, props.directoryPath, props.search]);
   const register = props.preview.registerSource;
   const getSelectionSnapshot = selection.getSelectionSnapshot;
   useLayoutEffect(() => {
@@ -178,10 +180,10 @@ export function RemoteEntries(props: Props) {
     const index = paths.indexOf(reveal.path);
     clearRemoteGalleryReveal(reveal);
     if (index < 0 || !entryByPath.has(reveal.path)) return;
-    selection.setSelection([reveal.path], reveal.path);
+    setSelection([reveal.path], reveal.path);
     requestScrollToIndex(index, undefined, props.viewMode === "list" ? "center" : "nearest");
   }, [reveal, props.tabId, props.revealReady, props.viewMode, hostId, path, paths, entryByPath,
-    selection.setSelection, requestScrollToIndex]);
+    setSelection, requestScrollToIndex]);
   const browsable = (target: string) => target === parent || !!entryByPath.get(target) && canBrowseEntry(entryByPath.get(target)!);
   const showMenu = (event: PointerEvent, target: { path: string }) => {
     if (target.path !== parent && !entryByPath.has(target.path)) return;

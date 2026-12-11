@@ -29,11 +29,6 @@ pub(super) fn capture_checkpoint(mount: &VolumeMount) -> Result<JournalCheckpoin
             next_usn: snapshot.next_usn,
         })
     }
-    #[cfg(not(windows))]
-    {
-        let _ = mount;
-        Err("NTFS change tracking is unavailable.".to_string())
-    }
 }
 
 fn prepare_volume_checks(
@@ -171,8 +166,6 @@ impl IndexedSearchHandle {
             Ok(UserJournalChanges::Cancelled) => {}
             Err(error) => self.report_journal_unavailable(mount, generation, &error, true),
         }
-        #[cfg(not(windows))]
-        let _ = previous;
     }
 
     #[cfg(windows)]

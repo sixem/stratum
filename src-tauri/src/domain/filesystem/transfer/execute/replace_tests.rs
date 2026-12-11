@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod folders;
+mod merge;
 
 struct Fixture {
     root: PathBuf,

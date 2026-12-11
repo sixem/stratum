@@ -4,8 +4,6 @@ use crate::domain::filesystem::{
     file_identity::{file_id, rename_verified, resolved_id},
     EntryIdentity,
 };
-#[cfg(unix)]
-use std::fs::File;
 use std::{fs, io, path::Path};
 
 fn entry_exists(path: &Path) -> io::Result<bool> {
@@ -63,13 +61,6 @@ impl Intent {
         }
         #[cfg(windows)]
         let guard = crate::domain::filesystem::staging::pin_directory(&stage)?;
-        #[cfg(unix)]
-        let guard = {
-            if !fs::symlink_metadata(&stage)?.is_dir() {
-                return Err(invalid());
-            }
-            File::open(&stage)?
-        };
         self.stage_id.verify(file_id(&guard)?)?;
         let previous = stage.join(self.backup_name());
         let staged_copy = self.incoming == self.stage.join("incoming").join("item");

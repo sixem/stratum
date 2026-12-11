@@ -53,10 +53,11 @@ export const useShellNavigationModel = ({
   places,
   reorderPinnedPlace,
 }: UseShellNavigationModelOptions) => {
+  const { openEntry } = fileManager;
   const handleOpenRecycleBin = useCallback(() => {
     // The promise tracks the shell request. Explorer loads the view separately.
-    return fileManager.openEntry("shell:RecycleBinFolder");
-  }, [fileManager.openEntry]);
+    return openEntry("shell:RecycleBinFolder");
+  }, [openEntry]);
   const handleOpenJobDestination = ({ folderPath, entryPath }: TransferDestination) => {
     setBottomPaneActive(false);
     viewState.mainRef.current?.focus({ preventScroll: true });

@@ -16,10 +16,6 @@ use std::os::windows::fs::{FileTypeExt, MetadataExt};
 #[cfg(target_os = "windows")]
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
-// Chunk size for the non-Windows/manual fallback copy loop.
-#[cfg(not(target_os = "windows"))]
-pub(crate) const COPY_CHUNK_SIZE: usize = 1024 * 1024;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EntryKind {
     File,
@@ -119,11 +115,6 @@ pub(crate) fn normalize_path_string(value: &str) -> String {
     {
         value.replace('/', "\\").to_lowercase()
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        value.to_string()
-    }
 }
 
 pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
@@ -216,23 +207,6 @@ pub(crate) fn transfer_entry_kind(_path: &Path, metadata: &fs::Metadata) -> Tran
     #[cfg(target_os = "windows")]
     {
         transfer_entry_kind_from_metadata_windows(metadata)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let file_type = metadata.file_type();
-        if file_type.is_symlink() {
-            match fs::metadata(_path) {
-                Ok(target_metadata) if target_metadata.is_dir() => {
-                    TransferEntryKind::SymlinkDirectory
-                }
-                _ => TransferEntryKind::SymlinkFile,
-            }
-        } else if metadata.is_dir() {
-            TransferEntryKind::Directory
-        } else {
-            TransferEntryKind::File
-        }
     }
 }
 
@@ -345,15 +319,6 @@ fn drive_key(path: &Path) -> Option<String> {
         };
     }
     None
-}
-
-#[cfg(not(target_os = "windows"))]
-fn drive_key(path: &Path) -> Option<String> {
-    if path.is_absolute() {
-        Some("/".to_string())
-    } else {
-        None
-    }
 }
 
 pub(crate) fn same_drive(left: &Path, right: &Path) -> bool {

@@ -55,6 +55,8 @@ export const RenameField = ({
     input.focus();
     const { start, end } = getRenameSelection(value, isDir);
     input.setSelectionRange(start, end);
+    // Select the name part once, when editing starts; later edits keep the user's caret.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCommit = () => {

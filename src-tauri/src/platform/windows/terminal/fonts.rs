@@ -55,10 +55,7 @@ fn installed_monospace_families() -> windows::core::Result<Vec<String>> {
     Ok(families)
 }
 
-#[tauri::command]
-pub(crate) async fn list_terminal_fonts() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(installed_monospace_families)
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+// Blocking: enumerates the installed font families through DirectWrite.
+pub(crate) fn monospace_families() -> Result<Vec<String>, String> {
+    installed_monospace_families().map_err(|error| error.to_string())
 }

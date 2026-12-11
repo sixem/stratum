@@ -119,14 +119,6 @@ pub(crate) fn equivalent(
     Ok(aliases)
 }
 
-#[cfg(not(windows))]
-pub(crate) fn equivalent(
-    _directory: &Path,
-    _names: Vec<String>,
-) -> io::Result<HashMap<String, String>> {
-    Ok(HashMap::new())
-}
-
 #[cfg(all(test, windows))]
 #[test]
 fn grouping_matches_filesystem_case_lookup() {

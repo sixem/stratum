@@ -59,6 +59,7 @@ pub enum CopyConflictKind {
     FileToFile,
     FileToDirectory,
     DirectoryToFile,
+    DirectoryToDirectory,
 }
 
 #[derive(Clone, Serialize)]
@@ -74,6 +75,9 @@ pub struct CopyConflict {
 #[serde(rename_all = "camelCase")]
 pub struct CopyPlan {
     pub conflicts: Vec<CopyConflict>,
+    // Selected folders whose name is already a folder at the destination.
+    // They merge unless the user chooses to replace or skip the whole folder.
+    pub folders: Vec<CopyConflict>,
     pub work: super::transfer::TransferManifestWork,
 }
 

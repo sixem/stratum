@@ -12,40 +12,6 @@ mod windows;
 #[cfg(windows)]
 use windows::SourceFile;
 
-#[cfg(unix)]
-struct SourceFile(std::fs::Metadata);
-
-#[cfg(unix)]
-impl SourceFile {
-    fn open(path: &Path, _for_cleanup: bool) -> io::Result<Self> {
-        std::fs::symlink_metadata(path).map(Self)
-    }
-
-    fn metadata(&self) -> io::Result<std::fs::Metadata> {
-        Ok(self.0.clone())
-    }
-
-    fn identity(&self) -> io::Result<(u64, u128)> {
-        use std::os::unix::fs::MetadataExt;
-        Ok((self.0.dev(), u128::from(self.0.ino())))
-    }
-
-    fn change_time(&self) -> io::Result<Option<i128>> {
-        use std::os::unix::fs::MetadataExt;
-        Ok(Some(
-            i128::from(self.0.ctime()) * 1_000_000_000 + i128::from(self.0.ctime_nsec()),
-        ))
-    }
-
-    fn remove(&self, entry: &TransferManifestEntry) -> io::Result<()> {
-        if entry.kind.is_traversable_directory() {
-            std::fs::remove_dir(&entry.source)
-        } else {
-            std::fs::remove_file(&entry.source)
-        }
-    }
-}
-
 #[derive(PartialEq)]
 pub(super) struct SourceSnapshot {
     identity: (u64, u128),
@@ -228,8 +194,6 @@ impl<'a> MoveCleanup<'a> {
             .aliases
             .verify(entry, snapshot, current)
             .map_err(retained)?;
-        #[cfg(unix)]
-        let matches = current == *snapshot;
         if !matches {
             return Err(format!(
                 "Source changed during the move and was kept: {}",

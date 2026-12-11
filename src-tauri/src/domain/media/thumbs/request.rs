@@ -193,10 +193,6 @@ fn select_thumbnail_kind(path: &Path, options: &ThumbOptions) -> Option<ThumbKin
         {
             return Some(ThumbKind::Video);
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            return None;
-        }
     }
     None
 }

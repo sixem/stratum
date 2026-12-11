@@ -94,7 +94,7 @@ export function DeviceEntries(props: Props) {
       return true;
     }
     return handleSelectAllOrClear(event, selection, props.entries.map(entry => entry.path));
-  }, [copySelection, props.entries, selection.selected, selection.setSelection, selection.clearSelection]);
+  }, [copySelection, props.entries, selection]);
   const [menu, setMenu] = useState<{ path?: string; x: number; y: number } | null>(null);
   const showMenu = (event: PointerEvent, target: { path: string }) => {
     if (target.path === parent || !entryByPath.has(target.path)) return;

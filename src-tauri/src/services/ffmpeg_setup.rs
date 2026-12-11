@@ -166,14 +166,3 @@ mod install {
         }
     }
 }
-
-#[cfg(not(windows))]
-mod install {
-    pub(super) fn is_available() -> bool {
-        false
-    }
-
-    pub(super) async fn run() -> Result<(), String> {
-        Err("Installing FFmpeg is only supported on Windows.".into())
-    }
-}

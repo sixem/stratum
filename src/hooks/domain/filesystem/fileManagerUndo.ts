@@ -1,7 +1,7 @@
 // Handles undo stack operations for delete, rename, and move actions.
 import { useCallback, useRef } from "react";
 import type { RefObject } from "react";
-import { removeCreatedFolderIfEmpty, restoreRecycleItems, statEntries, transferEntries } from "@/api";
+import { ensureDir, removeCreatedFolderIfEmpty, restoreRecycleItems, statEntries, transferEntries } from "@/api";
 import type { CreatedFolder } from "@/types/fs";
 import { entryExists, formatFailures, getParentPath, toMessage } from "@/lib";
 import { usePromptStore } from "@/modules";
@@ -117,6 +117,20 @@ export const useFileManagerUndo = ({
         grouped.set(destination, list);
       });
 
+      // A merged move removes the source folders it empties. Recreate them so
+      // each moved item can go back where it came from.
+      const parents = [...grouped.keys()];
+      const parentMeta = parents.length ? await statEntries(parents) : [];
+      for (const [index, parent] of parents.entries()) {
+        if (entryExists(parentMeta[index])) continue;
+        try {
+          await ensureDir(parent);
+        } catch (error) {
+          failures.push(`${parent}: ${toMessage(error, "Couldn't recreate the folder.")}`);
+          grouped.delete(parent);
+        }
+      }
+
       const restoredPaths = await restoreGroups(grouped, failures, createdFolder);
       const restored = restoredPaths.size;
 
@@ -205,7 +219,7 @@ export const useFileManagerUndo = ({
 
       return { restored, remaining };
     },
-    [refreshAfterChange],
+    [onDirectoryChildrenChanged, refreshAfterChange],
   );
 
   const restoreRecycledItems = useCallback(

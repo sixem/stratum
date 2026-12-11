@@ -25,8 +25,6 @@ impl EntryIdentity {
     pub(super) fn read(path: &Path) -> io::Result<Self> {
         #[cfg(windows)]
         let id = file_id(&windows::open_identity_handle(path, false)?)?;
-        #[cfg(unix)]
-        let id = unix_path_id(path)?;
         Ok(Self::from_parts(id))
     }
 
@@ -62,11 +60,6 @@ impl ObservedEntry {
             let id = EntryIdentity::from_parts(file_id(&file).ok()?);
             Some(Self { id, _guard: file })
         }
-        #[cfg(unix)]
-        {
-            let id = EntryIdentity::from_parts(unix_path_id(path).ok()?);
-            Some(Self { id })
-        }
     }
 
     pub(super) fn published(self, path: &Path) -> Option<EntryIdentity> {
@@ -92,18 +85,11 @@ pub(crate) fn rename_verified(
         expected.verify(file_id(&file)?)?;
         rename_pinned_file(&file, destination)
     }
-    #[cfg(unix)]
-    {
-        expected.verify(unix_path_id(source)?)?;
-        super::staging::rename_new(source, destination)
-    }
 }
 
 pub(super) fn same_volume(left: &Path, right: &Path) -> io::Result<bool> {
     #[cfg(windows)]
     let volume = |path: &Path| file_id(&windows::open_identity_handle(path, false)?).map(|id| id.0);
-    #[cfg(unix)]
-    let volume = |path: &Path| unix_path_id(path).map(|id| id.0);
     Ok(volume(left)? == volume(right)?)
 }
 
@@ -118,12 +104,6 @@ pub(super) fn resolved_id(path: &Path) -> io::Result<(u64, u128)> {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)?;
         file_id(&file)
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path)?;
-        Ok((meta.dev(), meta.ino().into()))
     }
 }
 
@@ -145,13 +125,6 @@ pub(crate) fn matching_drop_paths(
         }
     }
     Ok(matches)
-}
-
-#[cfg(unix)]
-fn unix_path_id(path: &Path) -> io::Result<(u64, u128)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::symlink_metadata(path)?;
-    Ok((meta.dev(), meta.ino().into()))
 }
 
 #[cfg(windows)]
@@ -194,11 +167,4 @@ pub(crate) fn file_id(file: &File) -> io::Result<(u64, u128)> {
         ));
     }
     Ok((u64::from(info.dwVolumeSerialNumber), index))
-}
-
-#[cfg(unix)]
-pub(crate) fn file_id(file: &File) -> io::Result<(u64, u128)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = file.metadata()?;
-    Ok((meta.dev(), meta.ino().into()))
 }

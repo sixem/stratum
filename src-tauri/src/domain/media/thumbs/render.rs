@@ -94,11 +94,6 @@ fn render_video_thumbnail(path: &Path, size: u32) -> Result<image::DynamicImage,
     super::windows::render_video_thumbnail(path, size)
 }
 
-#[cfg(not(target_os = "windows"))]
-fn render_video_thumbnail(_path: &Path, _size: u32) -> Result<image::DynamicImage, String> {
-    Err("Video thumbnails are not supported on this platform".to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -73,8 +73,6 @@ pub fn get_shell_availability() -> ShellAvailability {
         powershell_path().is_some(),
         find_command_path("wsl").is_some(),
     );
-    #[cfg(not(windows))]
-    let (pwsh, wsl) = (false, false);
     ShellAvailability { pwsh, wsl }
 }
 
@@ -140,11 +138,6 @@ pub fn open_shell(kind: String, path: String) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|err| format!("Failed to launch shell: {err}"))
-}
-
-#[cfg(not(windows))]
-pub fn open_shell(_kind: String, _path: String) -> Result<(), String> {
-    Err("Opening a terminal from Stratum requires Windows.".into())
 }
 
 #[cfg(all(test, windows))]

@@ -1,11 +1,6 @@
 // Inspect the selected directory entry itself, including links with missing targets.
-use super::{
-    browse::check_path,
-    manager,
-    wire::{Error, Fields, Reply, Request, Result, Wire},
-};
+use super::wire::{Error, Fields, Reply, Request, Result, Wire};
 use serde::Serialize;
-use tauri::Webview;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +13,7 @@ pub(crate) struct Properties {
     link_target: Option<String>,
 }
 
-async fn inspect(wire: &mut Wire, path: &str) -> Result<Properties> {
+pub(super) async fn inspect(wire: &mut Wire, path: &str) -> Result<Properties> {
     let packet = wire
         .path_request(Request::Lstat, path.as_bytes(), Reply::Attrs)
         .await?;
@@ -54,19 +49,6 @@ async fn inspect(wire: &mut Wire, path: &str) -> Result<Properties> {
         is_symlink,
         link_target,
     })
-}
-
-#[tauri::command]
-pub(crate) async fn remote_properties(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    path: String,
-) -> std::result::Result<Properties, String> {
-    check_path(&path, false).map_err(|error| error.message().to_owned())?;
-    let session = manager(&webview)?.current(&profile_id, Some(session_id))?;
-    let mut wire = session.wire.lock().await;
-    session.complete(inspect(&mut wire, &path), 20).await
 }
 
 #[cfg(test)]

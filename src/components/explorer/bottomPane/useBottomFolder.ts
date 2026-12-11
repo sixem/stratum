@@ -31,13 +31,14 @@ export function useBottomFolder() {
     keepFilterOnNavigation,
   });
   const navigation = useBottomPaneStore(state => state.navigation);
+  const { openInNewTab, jumpTo } = tabs;
   useEffect(() => {
     if (navigation && useBottomPaneStore.getState().navigation === navigation) {
       useBottomPaneStore.setState({ navigation: null });
-      if (navigation.newTab) tabs.openInNewTab(navigation.path);
-      else tabs.jumpTo(navigation.path);
+      if (navigation.newTab) openInNewTab(navigation.path);
+      else jumpTo(navigation.path);
     }
-  }, [navigation, tabs.openInNewTab, tabs.jumpTo]);
+  }, [navigation, openInNewTab, jumpTo]);
 
   const path = dir.currentPath;
   const watchPath = tabs.activeTab?.path ?? "";

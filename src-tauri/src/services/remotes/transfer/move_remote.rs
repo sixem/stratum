@@ -8,9 +8,11 @@ use super::{
 use crate::domain::filesystem::transfer::is_transfer_cancelled;
 use crate::services::remotes::{
     browse,
-    recovery::{stage_path, ActiveMove, RecoveredMove, RecoveryEntry},
-    wire::{Fields, Reply, Request},
+    recovery::{stage_path, ActiveMove, RecoveredMove, RecoveryEntry, RecoveryJournal},
+    wire::{Attrs, Fields, Reply, Request},
+    Session,
 };
+use std::sync::Arc;
 
 pub(crate) async fn move_entry(
     job: &Transfer,
@@ -21,6 +23,38 @@ pub(crate) async fn move_entry(
     checkpoint()?;
     let journal = job.recovery.as_ref().ok_or("Could not prepare the move.")?;
     let session = job.remotes.current(&job.profile, Some(job.session))?;
+    let initial = checked_source(job, source).await?;
+    let id = new_move_id()?;
+    let _active = ActiveMove::start(&id)?;
+    let (directory, staged) = stage_path(source, &id)?;
+    let entry = RecoveryEntry {
+        id: id.clone(),
+        profile: job.profile.clone(),
+        host: session.host.clone(),
+        original: source.into(),
+        stage: staged.clone(),
+        destination: destination_label(job)?,
+        state: "planned".into(),
+    };
+    journal.insert(&entry)?;
+    let staged_move = StagedMove {
+        job,
+        journal,
+        session: &session,
+        id: &id,
+        source,
+        directory: &directory,
+        staged: &staged,
+    };
+    match staged_move.run(&initial, checkpoint, progress).await {
+        Ok(result) => Ok(result),
+        Err(error) => Err(staged_move.restore(error).await),
+    }
+}
+
+// Stats the source and confirms it is still the plain file or folder the
+// person selected, with a modification time to check it against later.
+async fn checked_source(job: &Transfer, source: &str) -> Result<Attrs, String> {
     let initial = job.remotes.stat(&job.profile, job.session, source).await?;
     if let Some(expected) = &job.expected {
         if source.rsplit('/').next() != Some(expected.name.as_str())
@@ -35,41 +69,112 @@ pub(crate) async fn move_entry(
     if initial.modified.is_none() {
         return Err("The server did not provide a modification time.".into());
     }
+    Ok(initial)
+}
+
+fn new_move_id() -> Result<String, String> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(|_| "Could not create a recovery ID.")?;
-    let id = format!("{:032x}", u128::from_le_bytes(random));
-    let _active = ActiveMove::start(&id)?;
-    let (directory, staged) = stage_path(source, &id)?;
-    let destination = match &job.direction {
-        Direction::Download { local_folder, .. } => local_folder.to_string_lossy().into_owned(),
+    Ok(format!("{:032x}", u128::from_le_bytes(random)))
+}
+
+// Where the move goes, as the recovery record shows it.
+fn destination_label(job: &Transfer) -> Result<String, String> {
+    match &job.direction {
+        Direction::Download { local_folder, .. } => Ok(local_folder.to_string_lossy().into_owned()),
         Direction::Remote {
             dest_profile,
             remote_folder,
             ..
-        } => format!("{dest_profile}:{remote_folder}"),
+        } => Ok(format!("{dest_profile}:{remote_folder}")),
         Direction::Upload { .. } | Direction::Rename { .. } => {
-            return Err("Invalid move destination.".into())
+            Err("Invalid move destination.".into())
         }
-    };
-    let entry = RecoveryEntry {
-        id: id.clone(),
-        profile: job.profile.clone(),
-        host: session.host.clone(),
-        original: source.into(),
-        stage: staged.clone(),
-        destination,
-        state: "planned".into(),
-    };
-    journal.insert(&entry)?;
-    let result: Result<TransferResult, String> = async {
-    remote_private_mkdir(&session, &directory)
+    }
+}
+
+fn parent_of(source: &str) -> Option<&str> {
+    source
+        .rsplit_once('/')
+        .map(|(parent, _)| if parent.is_empty() { "/" } else { parent })
+}
+
+// One journalled move: the source is renamed into a private stage folder, copied
+// to the destination, verified, and only then removed.
+struct StagedMove<'a> {
+    job: &'a Transfer,
+    journal: &'a RecoveryJournal,
+    session: &'a Arc<Session>,
+    id: &'a str,
+    source: &'a str,
+    directory: &'a str,
+    staged: &'a str,
+}
+
+impl StagedMove<'_> {
+    async fn run(
+        &self,
+        initial: &Attrs,
+        checkpoint: &mut dyn FnMut() -> Result<(), String>,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<TransferResult, String> {
+        let Self {
+            job,
+            journal,
+            session,
+            id,
+            ..
+        } = *self;
+        remote_private_mkdir(session, self.directory).await?;
+        journal.advance(id, "planned", "prepared")?;
+        checkpoint()?;
+        // Recheck the parent and metadata immediately before the no-replace rename.
+        let parent = parent_of(self.source).ok_or("Invalid remote source.")?;
+        self.recheck_source(parent, initial).await?;
+        remote_rename(session, self.source, self.staged).await?;
+        // Staging changes the source view before a potentially long copy starts.
+        if let Some(notify) = &job.source_changed {
+            notify(parent.to_owned());
+        }
+        journal.advance(id, "prepared", "staged")?;
+        let mut copied_source = CopiedSource::capture(
+            ProfileSession::new(&job.remotes, &job.profile, job.session),
+            self.staged,
+            checkpoint,
+        )
         .await?;
-    journal.advance(&id, "planned", "prepared")?;
-    checkpoint()?;
-    // Recheck the parent and metadata immediately before the no-replace rename.
-    let (parent, _) = source.rsplit_once('/').ok_or("Invalid remote source.")?;
-    let parent = if parent.is_empty() { "/" } else { parent };
-    {
+        let (path, _, kind) = destination_stage::copy(
+            job,
+            id,
+            self.staged,
+            Some(&mut copied_source),
+            checkpoint,
+            progress,
+        )
+        .await?;
+        let cleanup = self.remove_source(copied_source, &path, checkpoint).await;
+        let completion = match &cleanup {
+            Ok(()) => super::ItemCompletion::Confirmed(kind),
+            Err(error) if is_transfer_cancelled(error) => super::ItemCompletion::Cancelled,
+            Err(_) => super::ItemCompletion::Incomplete,
+        };
+        let warning = match cleanup {
+            Ok(()) => self.clear_stage().await,
+            Err(error) => Some(self.partial_warning(&path, error).await),
+        };
+        Ok(TransferResult {
+            completion,
+            path,
+            backup: None,
+            warning,
+            local_path: None,
+        })
+    }
+
+    // The source's folder and metadata must still be what was stated at the start.
+    async fn recheck_source(&self, parent: &str, initial: &Attrs) -> Result<(), String> {
+        let session = self.session;
+        let source = self.source;
         let mut wire = session.wire.lock().await;
         session
             .complete(
@@ -95,86 +200,109 @@ pub(crate) async fn move_entry(
                 },
                 60,
             )
+            .await
+    }
+
+    // Removes the staged original once the published copy checks out.
+    async fn remove_source(
+        &self,
+        copied_source: CopiedSource,
+        path: &str,
+        checkpoint: &mut dyn FnMut() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Self {
+            job, journal, id, ..
+        } = *self;
+        journal.advance(id, "staged", "destination_published")?;
+        copied_source
+            .verify_destination_metadata(job, self.staged, path, checkpoint)
             .await?;
+        copied_source
+            .remove(
+                ProfileSession::new(&job.remotes, &job.profile, job.session),
+                self.staged,
+                self.session,
+                checkpoint,
+                || journal.advance(id, "destination_published", "deleting"),
+            )
+            .await
     }
-    remote_rename(&session, source, &staged).await?;
-    // Staging changes the source view before a potentially long copy starts.
-    if let Some(notify) = &job.source_changed {
-        notify(parent.to_owned());
+
+    // Removes the empty stage folder and the record. A leftover is only a warning.
+    async fn clear_stage(&self) -> Option<String> {
+        let directory_cleanup =
+            super::tree::remote_remove(self.session, self.directory, true).await;
+        let record_cleanup = self.journal.remove(self.id);
+        match (directory_cleanup, record_cleanup) {
+            (Ok(()), Ok(())) => None,
+            (directory_result, record_result) => Some(format!(
+                "Move completed. Temporary cleanup may be needed at {} on {}: {}",
+                self.directory,
+                self.session.host,
+                directory_result
+                    .err()
+                    .or_else(|| record_result.err())
+                    .unwrap_or_default()
+            )),
+        }
     }
-    journal.advance(&id, "prepared", "staged")?;
-    let mut copied_source = CopiedSource::capture(ProfileSession::new(&job.remotes, &job.profile, job.session), &staged, checkpoint).await?;
-    let (path, _, kind) = destination_stage::copy(job, &id, &staged, Some(&mut copied_source), checkpoint, progress)
-        .await?;
-    let cleanup = async {
-        journal.advance(&id, "staged", "destination_published")?;
-        copied_source.verify_destination_metadata(job, &staged, &path, checkpoint).await?;
-        copied_source.remove(ProfileSession::new(&job.remotes, &job.profile, job.session), &staged, &session, checkpoint,
-            || journal.advance(&id, "destination_published", "deleting")).await?;
-        Ok::<(), String>(())
-    }.await;
-    let completion = match &cleanup {
-        Ok(()) => super::ItemCompletion::Confirmed(kind),
-        Err(error) if is_transfer_cancelled(error) => super::ItemCompletion::Cancelled,
-        Err(_) => super::ItemCompletion::Incomplete,
-    };
-    let warning = match cleanup {
-        Ok(()) => {
-            let directory_cleanup = super::tree::remote_remove(&session, &directory, true).await;
-            let record_cleanup = journal.remove(&id);
-            match (directory_cleanup, record_cleanup) {
-                (Ok(()), Ok(())) => None,
-                (directory_result, record_result) => Some(format!("Move completed. Temporary cleanup may be needed at {directory} on {}: {}", session.host, directory_result.err().or_else(|| record_result.err()).unwrap_or_default())),
-            }
-        }
-        Err(error) => {
-            let restored = crate::services::remotes::recovery::recover_active(&job.remotes, journal, &id, &job.profile, job.session).await;
-            let location = match restored {
-                Ok(RecoveredMove::AtOriginal) => format!("The original is at {source} on {}.", session.host),
-                Ok(RecoveredMove::RestoredPartial) => format!("Remaining items are at {source} on {}. Some original contents may have been removed.", session.host),
-                Ok(RecoveredMove::SourceAbsent) => format!("The source is no longer at {source} on {}.", session.host),
-                Err(_) => format!("Check {staged} on {} for the original.", session.host),
-            };
-            Some(format!("A copy was saved at {path}. {location} {error}"))
-        }
-    };
-    Ok(TransferResult {
-        completion,
-        path,
-        backup: None,
-        warning,
-        local_path: None,
-    })
-    }.await;
-    if let Err(error) = result {
+
+    // The copy was published but the original could not be removed. Put the
+    // original back and say where each one is.
+    async fn partial_warning(&self, path: &str, error: String) -> String {
+        let host = &self.session.host;
+        let source = self.source;
         let restored = crate::services::remotes::recovery::recover_active(
-            &job.remotes,
-            journal,
-            &id,
-            &job.profile,
-            job.session,
+            &self.job.remotes,
+            self.journal,
+            self.id,
+            &self.job.profile,
+            self.job.session,
         )
         .await;
-        if let Some(notify) = &job.source_changed {
-            if let Some((parent, _)) = source.rsplit_once('/') {
-                notify(if parent.is_empty() { "/" } else { parent }.into());
+        let location = match restored {
+            Ok(RecoveredMove::AtOriginal) => format!("The original is at {source} on {host}."),
+            Ok(RecoveredMove::RestoredPartial) => format!(
+                "Remaining items are at {source} on {host}. Some original contents may have been removed."
+            ),
+            Ok(RecoveredMove::SourceAbsent) => {
+                format!("The source is no longer at {source} on {host}.")
+            }
+            Err(_) => format!("Check {} on {host} for the original.", self.staged),
+        };
+        format!("A copy was saved at {path}. {location} {error}")
+    }
+
+    // The move failed before the copy was published. Put the original back and
+    // say where it is if that did not work.
+    async fn restore(&self, error: String) -> String {
+        let restored = crate::services::remotes::recovery::recover_active(
+            &self.job.remotes,
+            self.journal,
+            self.id,
+            &self.job.profile,
+            self.job.session,
+        )
+        .await;
+        if let Some(notify) = &self.job.source_changed {
+            if let Some(parent) = parent_of(self.source) {
+                notify(parent.into());
             }
         }
-        return Err(match restored {
+        match restored {
             Ok(_) => error,
             Err(_) if is_transfer_cancelled(&error) => format!(
                 "{}{} on {}",
                 super::RECOVERY_CANCELLED_PREFIX,
-                staged,
-                session.host
+                self.staged,
+                self.session.host
             ),
             Err(_) => format!(
-                "{error} The original may be at {staged} on {}; reconnect to restore it.",
-                session.host
+                "{error} The original may be at {} on {}; reconnect to restore it.",
+                self.staged, self.session.host
             ),
-        });
+        }
     }
-    result
 }
 
 #[cfg(test)]

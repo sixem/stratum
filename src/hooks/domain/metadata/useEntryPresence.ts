@@ -159,6 +159,8 @@ export const useEntryPresence = ({
     initialLoadRef.current = false;
     rebuildItems(mergedKeys, nextMap);
     scheduleCleanup();
+    // rebuildItems and scheduleCleanup only use refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [animate, items, resetKey]);
 
   useEffect(() => {

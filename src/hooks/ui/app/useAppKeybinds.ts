@@ -342,7 +342,6 @@ export const useAppKeybinds = ({
     [
       canHandleGlobalKeybind,
       canHandlePaneCommand,
-      canHandleViewKeybind,
       getSelectionTarget,
       handleAdjacentTab,
       handleCloseTabKeybind,

@@ -31,13 +31,7 @@ pub struct ExecutableIconHit {
 }
 
 pub fn get_executable_icons(app_handle: &AppHandle, paths: Vec<String>) -> Vec<ExecutableIconHit> {
-    #[cfg(target_os = "windows")]
-    return executable::load_icons(&resolve_cache_dir(app_handle), paths);
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (app_handle, paths);
-        Vec::new()
-    }
+    executable::load_icons(&resolve_cache_dir(app_handle), paths)
 }
 
 pub fn get_file_icons(

@@ -167,19 +167,16 @@ pub(super) async fn recover_interrupted_deletes(
 }
 
 // Only an explicit acknowledgement may retire a notice, and only for this host.
-#[tauri::command]
-pub(crate) async fn remote_acknowledge_delete_recovery(
-    webview: tauri::Webview,
-    profile_id: String,
-    session_id: u32,
-    ids: Vec<String>,
+pub(crate) fn acknowledge(
+    source: super::ProfileSession<'_>,
+    journal: &RecoveryJournal,
+    ids: &[String],
 ) -> Result<(), String> {
     if ids.len() > 100_000 {
         return Err("Too many recovery notices.".into());
     }
-    let remotes = super::manager(&webview)?;
-    let session = remotes.current(&profile_id, Some(session_id))?;
-    RecoveryJournal::for_webview(&webview)?.acknowledge_delete_notices(&session.host, &ids)
+    let session = source.current()?;
+    journal.acknowledge_delete_notices(&session.host, ids)
 }
 
 #[cfg(test)]

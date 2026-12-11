@@ -9,15 +9,18 @@ export type PaneSelection = ReturnType<typeof useSelection>;
 
 export function useCachedPaneSelection(paths: string[], resetKey: string, cacheKey: string): PaneSelection {
   const selection = useSelection({ items: paths, resetKey });
+  const { setSelection, getSelectionSnapshot, getAnchorPath } = selection;
   // Restore once on entry; the selection hook prunes missing paths on refresh.
+  // setSelection changes with the listing, which must not restore again.
   useLayoutEffect(() => {
     const saved = remoteSelectionCache.get(cacheKey);
-    if (saved) selection.setSelection(saved.paths, saved.anchor ?? undefined);
+    if (saved) setSelection(saved.paths, saved.anchor ?? undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey]);
   useLayoutEffect(() => () => {
-    const snapshot = [...selection.getSelectionSnapshot()];
+    const snapshot = [...getSelectionSnapshot()];
     const estimatedBytes = snapshot.reduce((bytes, path) => bytes + 64 + path.length * 2, 64);
-    remoteSelectionCache.set(cacheKey, { paths: snapshot, anchor: selection.getAnchorPath() }, estimatedBytes);
-  }, [cacheKey, selection.getSelectionSnapshot, selection.getAnchorPath]);
+    remoteSelectionCache.set(cacheKey, { paths: snapshot, anchor: getAnchorPath() }, estimatedBytes);
+  }, [cacheKey, getSelectionSnapshot, getAnchorPath]);
   return selection;
 }

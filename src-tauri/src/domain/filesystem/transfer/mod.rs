@@ -40,6 +40,20 @@ pub use manifest::TransferManifestWork;
 pub use overwrite::{inspect_overwrite_targets, OverwriteTargets, OverwriteVersion};
 pub use plan::plan_copy_entries;
 
+/// Which paths are ordinary folders, which a transfer can merge into. Links,
+/// junctions, files and missing paths are all false.
+pub fn plain_directories(paths: Vec<std::path::PathBuf>) -> Vec<bool> {
+    paths
+        .iter()
+        .map(|path| {
+            matches!(
+                common::existing_entry_kind(path),
+                Ok(Some(common::TransferEntryKind::Directory))
+            )
+        })
+        .collect()
+}
+
 /// The error text every cancellable job returns when the user stops it. The
 /// frontend recognises cancellation by this exact text, so never reword it.
 pub(crate) const TRANSFER_CANCELLED_MESSAGE: &str = "Transfer cancelled";

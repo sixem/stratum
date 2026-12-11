@@ -23,7 +23,7 @@ use self::file_operation::{create_file_operation, file_operation_flags};
 use self::progress_sink::{create_progress_sink, root_key, DeleteOperationState, SelectedRoot};
 use self::shell_items::{read_shell_item_path, shell_item_from_path};
 use windows::Win32::Foundation::{E_ABORT, HWND};
-use windows::Win32::UI::Shell::{IFileOperationProgressSink, IShellItem};
+use windows::Win32::UI::Shell::{IFileOperation, IFileOperationProgressSink, IShellItem};
 
 #[derive(Clone, Copy)]
 pub(crate) enum ShellDeleteMode<'a> {
@@ -104,7 +104,6 @@ fn shell_delete_pass(
     let discovery = discovery
         .cloned()
         .unwrap_or_else(|| fallback_delete_discovery(&paths));
-    let total_items = discovery.item_count.max(discovery.roots.len());
     let progress_ptr = on_progress
         .as_deref_mut()
         .map(|handler| handler as *mut TransferProgressCallback);
@@ -125,12 +124,64 @@ fn shell_delete_pass(
     // The state holds raw callback pointers, so it is neither Send nor Sync. It is only
     // touched on this STA thread, by this function and the COM progress sink it creates.
     #[allow(clippy::arc_with_non_send_sync)]
-    let sink_state = Arc::new(Mutex::new(DeleteOperationState {
-        total_items,
+    let sink_state = Arc::new(Mutex::new(initial_delete_state(
+        &discovery,
+        mode,
+        progress_ptr,
+        control_ptr,
+    )));
+    let sink: IFileOperationProgressSink = create_progress_sink(Arc::clone(&sink_state));
+    let cookie = unsafe { file_operation.Advise(&sink) }.map_err(|err| err.to_string())?;
+
+    let mut report = ShellDeleteReport::default();
+    let queued_roots = match queue_delete_roots(
+        &file_operation,
+        &discovery,
+        mode,
+        &sink_state,
+        on_control,
+        &mut report,
+    ) {
+        Ok(Some(roots)) if !roots.is_empty() => roots,
+        // Nothing was queued, the pass was cancelled, or queuing failed.
+        other => {
+            let _ = unsafe { file_operation.Unadvise(cookie) };
+            return other.map(|_| report);
+        }
+    };
+
+    let perform_error = unsafe { file_operation.PerformOperations() }.err();
+    let any_aborted = unsafe { file_operation.GetAnyOperationsAborted() }
+        .map(|value| value.as_bool())
+        .unwrap_or(false);
+    let _ = unsafe { file_operation.Unadvise(cookie) };
+
+    let mut sink_state = sink_state
+        .lock()
+        .map_err(|_| "delete progress lock".to_string())?;
+    let recycle_refused = read_operation_outcome(
+        &mut sink_state,
+        perform_error.as_ref(),
+        any_aborted,
+        &mut report,
+    );
+    settle_queued_roots(queued_roots, &mut sink_state, recycle_refused, &mut report);
+    Ok(report)
+}
+
+// Every selected root starts unprocessed, keyed by its normalized path.
+fn initial_delete_state(
+    discovery: &DeleteDiscoveryPlan,
+    mode: ShellDeleteMode<'_>,
+    on_progress: Option<*mut TransferProgressCallback>,
+    on_control: Option<*mut TransferControlCallback>,
+) -> DeleteOperationState {
+    DeleteOperationState {
+        total_items: discovery.item_count.max(discovery.roots.len()),
         processed_items: 0,
         current_path: None,
-        on_progress: progress_ptr,
-        on_control: control_ptr,
+        on_progress,
+        on_control,
         roots: discovery
             .roots
             .iter()
@@ -153,13 +204,20 @@ fn shell_delete_pass(
         recycled_items: Vec::new(),
         aborted: false,
         recycle_refused: false,
-    }));
-    let sink: IFileOperationProgressSink = create_progress_sink(Arc::clone(&sink_state));
-    let cookie = unsafe { file_operation.Advise(&sink) }.map_err(|err| err.to_string())?;
+    }
+}
 
+// Adds each root to the operation. Roots that cannot be prepared are reported
+// and skipped. Returns the queued roots, or None when the person cancelled.
+fn queue_delete_roots(
+    file_operation: &IFileOperation,
+    discovery: &DeleteDiscoveryPlan,
+    mode: ShellDeleteMode<'_>,
+    sink_state: &Mutex<DeleteOperationState>,
+    on_control: &mut Option<&mut TransferControlCallback>,
+    report: &mut ShellDeleteReport,
+) -> Result<Option<Vec<String>>, String> {
     let mut queued_roots = Vec::new();
-    let mut report = ShellDeleteReport::default();
-
     for root in &discovery.roots {
         if let Some(handler) = on_control.as_mut() {
             if let Err(error) = handler() {
@@ -168,10 +226,8 @@ fn shell_delete_pass(
                     report
                         .remaining_paths
                         .extend(discovery.roots.iter().map(|value| value.path.clone()));
-                    let _ = unsafe { file_operation.Unadvise(cookie) };
-                    return Ok(report);
+                    return Ok(None);
                 }
-                let _ = unsafe { file_operation.Unadvise(cookie) };
                 return Err(error);
             }
         }
@@ -198,29 +254,22 @@ fn shell_delete_pass(
                     .insert(root_key(Path::new(&shell_path)), selected);
             }
         }
-        if let Err(error) =
-            unsafe { file_operation.DeleteItem(&item, None::<&IFileOperationProgressSink>) }
-        {
-            let _ = unsafe { file_operation.Unadvise(cookie) };
-            return Err(error.to_string());
-        }
+        unsafe { file_operation.DeleteItem(&item, None::<&IFileOperationProgressSink>) }
+            .map_err(|error| error.to_string())?;
         queued_roots.push(root.path.clone());
     }
+    Ok(Some(queued_roots))
+}
 
-    if queued_roots.is_empty() {
-        let _ = unsafe { file_operation.Unadvise(cookie) };
-        return Ok(report);
-    }
-
-    let perform_error = unsafe { file_operation.PerformOperations() }.err();
-    let any_aborted = unsafe { file_operation.GetAnyOperationsAborted() }
-        .map(|value| value.as_bool())
-        .unwrap_or(false);
-    let _ = unsafe { file_operation.Unadvise(cookie) };
-
-    let mut sink_state = sink_state
-        .lock()
-        .map_err(|_| "delete progress lock".to_string())?;
+// Reads how the Shell operation ended into the report: cancellation, the
+// operation-level failure, the roots it removed and the items it recycled.
+// Returns whether a recycle was refused.
+fn read_operation_outcome(
+    sink_state: &mut DeleteOperationState,
+    perform_error: Option<&windows::core::Error>,
+    any_aborted: bool,
+    report: &mut ShellDeleteReport,
+) -> bool {
     report.stopped_for_identity = sink_state.identity_failure.is_some();
     // A refused recycle stops the Shell on purpose. Its roots report their own reason
     // and stay available for a permanent delete the person confirms.
@@ -230,13 +279,12 @@ fn shell_delete_pass(
         && (any_aborted
             || sink_state.aborted
             || perform_error
-                .as_ref()
                 .map(|error| error.code() == E_ABORT)
                 .unwrap_or(false));
 
     if let Some(message) = sink_state.identity_failure.take() {
         report.failures.push(message);
-    } else if let Some(error) = perform_error.as_ref() {
+    } else if let Some(error) = perform_error {
         if error.code() != E_ABORT && !recycle_refused {
             report.failures.push(error.to_string());
         }
@@ -267,9 +315,18 @@ fn shell_delete_pass(
                 .collect();
         }
     }
+    recycle_refused
+}
 
-    // A successful Shell post can precede another process recreating the same name.
-    // A dangling link still at that name counts as an existing entry.
+// Sorts each queued root into completed, remaining or retry.
+// A successful Shell post can precede another process recreating the same name.
+// A dangling link still at that name counts as an existing entry.
+fn settle_queued_roots(
+    queued_roots: Vec<String>,
+    sink_state: &mut DeleteOperationState,
+    recycle_refused: bool,
+    report: &mut ShellDeleteReport,
+) {
     let removed: HashSet<&str> = report
         .removed_roots
         .iter()
@@ -303,8 +360,6 @@ fn shell_delete_pass(
             }
         }
     }
-
-    Ok(report)
 }
 
 fn fallback_delete_discovery(paths: &[String]) -> DeleteDiscoveryPlan {

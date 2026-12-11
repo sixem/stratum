@@ -6,9 +6,13 @@ pub mod diagnostics;
 pub mod filesystem;
 pub mod indexed_search;
 pub mod media;
+pub mod remotes;
 pub mod shell_menu;
 pub mod system;
+#[cfg(windows)]
+pub mod terminal;
 pub mod updates;
+pub mod webhooks;
 mod workers;
 
 pub use backup::*;

@@ -229,6 +229,8 @@ export const useTabDragDrop = ({ containerRef, stripRef, onReorder, onMoveTab, o
       clearSuppress();
       showDrop(null);
     };
+    // Unmount clean-up; these helpers only touch refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return {

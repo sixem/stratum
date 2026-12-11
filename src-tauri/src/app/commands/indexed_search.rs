@@ -165,11 +165,6 @@ fn absolute_drive_root(path: &Path) -> Option<String> {
         };
         Some(format!("{}:\\", char::from(letter)))
     }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        None
-    }
 }
 
 #[cfg(all(test, windows))]

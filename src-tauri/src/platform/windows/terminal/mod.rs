@@ -1,5 +1,8 @@
+// PowerShell sessions for the terminal pane. The Tauri commands live in
+// app/commands/terminal.rs, which allows only the main window.
 // A bounded pull stream lets a slow or hidden WebView apply backpressure to ConPTY.
 mod directory;
+pub(crate) use directory::Location;
 pub(crate) mod fonts;
 mod process;
 use crate::sync::MutexExt;
@@ -8,10 +11,6 @@ use std::io::{PipeWriter, Read, Write};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{
-    ipc::{Channel, Response},
-    State, Webview,
-};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use windows_sys::Win32::System::{JobObjects::TerminateJobObject, Threading::WaitForSingleObject};
 
@@ -114,8 +113,7 @@ impl Terminals {
             }
         }
     }
-    fn get(&self, webview: &Webview, id: u32) -> Result<Arc<Session>, String> {
-        owner(webview)?;
+    fn session(&self, id: u32) -> Result<Arc<Session>, String> {
         self.0
             .lock_or_recover()
             .sessions
@@ -133,65 +131,119 @@ fn stop(session: &Session) {
     }
 }
 
-fn owner(webview: &Webview) -> Result<(), String> {
-    if webview.label() == "main" {
-        Ok(())
-    } else {
-        Err("Unavailable in this window.".into())
-    }
-}
-
 #[derive(serde::Serialize)]
 pub(crate) struct OpenedTerminal {
     id: u32,
     directory: String,
 }
 
-#[tauri::command]
-pub(crate) async fn terminal_open(
-    webview: Webview,
-    state: State<'_, Terminals>,
-    directory: String,
-    cols: u16,
-    rows: u16,
-    location: Channel<directory::Location>,
-) -> Result<OpenedTerminal, String> {
-    owner(&webview)?;
-    let id = {
-        let mut registry = state.0.lock_or_recover();
-        if registry.installing_update {
-            return Err("Stratum is restarting for an update.".into());
+impl Terminals {
+    // Reserves an id, starts PowerShell in `directory` (home when empty) and
+    // reports later working-folder changes through `on_location`.
+    pub(crate) async fn open(
+        &self,
+        directory: String,
+        cols: u16,
+        rows: u16,
+        on_location: impl Fn(Location) + Send + 'static,
+    ) -> Result<OpenedTerminal, String> {
+        let id = {
+            let mut registry = self.0.lock_or_recover();
+            if registry.installing_update {
+                return Err("Stratum is restarting for an update.".into());
+            }
+            if registry.sessions.len() >= MAX_SESSIONS {
+                return Err("Close a terminal before opening another.".into());
+            }
+            registry.next = registry
+                .next
+                .checked_add(1)
+                .ok_or("Terminal ID limit reached.")?;
+            let id = registry.next;
+            registry.sessions.insert(id, None);
+            id
+        };
+        let opened =
+            tauri::async_runtime::spawn_blocking(move || open(directory, cols, rows, on_location))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|result| result);
+        let mut registry = self.0.lock_or_recover();
+        match opened {
+            Ok((session, directory)) => {
+                // A reload or window close also invalidates opens still in flight.
+                let slot = registry.sessions.get_mut(&id).ok_or("Terminal closed.")?;
+                *slot = Some(Arc::new(session));
+                Ok(OpenedTerminal { id, directory })
+            }
+            Err(error) => {
+                registry.sessions.remove(&id);
+                Err(error)
+            }
         }
-        if registry.sessions.len() >= MAX_SESSIONS {
-            return Err("Close a terminal before opening another.".into());
-        }
-        registry.next = registry
-            .next
-            .checked_add(1)
-            .ok_or("Terminal ID limit reached.")?;
-        let id = registry.next;
-        registry.sessions.insert(id, None);
-        id
-    };
-    let opened = tauri::async_runtime::spawn_blocking(move || {
-        open(directory, cols, rows, move |report| {
-            let _ = location.send(report);
+    }
+
+    // Tells the shell which folder pane it follows, or none.
+    pub(crate) async fn link_directory(
+        &self,
+        id: u32,
+        version: u32,
+        path: Option<String>,
+    ) -> Result<(), String> {
+        let session = self.session(id)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            session
+                .directory
+                .as_ref()
+                .ok_or("PowerShell directory linking is unavailable.")?
+                .update_link(version, path)
         })
-    })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|result| result);
-    let mut registry = state.0.lock_or_recover();
-    match opened {
-        Ok((session, directory)) => {
-            // A reload or window close also invalidates opens still in flight.
-            let slot = registry.sessions.get_mut(&id).ok_or("Terminal closed.")?;
-            *slot = Some(Arc::new(session));
-            Ok(OpenedTerminal { id, directory })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    // Waits for the next output chunk; empty once the shell has exited.
+    pub(crate) async fn read(&self, id: u32) -> Result<Vec<u8>, String> {
+        let session = self.session(id)?;
+        let mut reader = session
+            .output
+            .try_lock()
+            .map_err(|_| "Read already pending.")?;
+        Ok(reader.recv().await.unwrap_or_default())
+    }
+
+    pub(crate) async fn write(&self, id: u32, data: Vec<u8>) -> Result<(), String> {
+        if data.len() > CHUNK {
+            return Err("Terminal input too large.".into());
         }
-        Err(error) => {
-            registry.sessions.remove(&id);
-            Err(error)
+        let session = self.session(id)?;
+        let mut input = session
+            .input
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| "Write already pending.")?;
+        tauri::async_runtime::spawn_blocking(move || input.write_all(&data))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) async fn resize(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+        let session = self.session(id)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let console = session.console.lock_or_recover();
+            if let Some(console) = console.as_ref() {
+                console.resize(cols, rows).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub(crate) fn close(&self, id: u32) {
+        if let Some(Some(session)) = self.0.lock_or_recover().sessions.remove(&id) {
+            stop(&session);
         }
     }
 }
@@ -227,106 +279,6 @@ fn open(
     let mut session = Session::new(process);
     session.directory = bridge;
     Ok((session, directory.to_string_lossy().into_owned()))
-}
-
-#[tauri::command]
-pub(crate) async fn terminal_link_directory(
-    webview: Webview,
-    state: State<'_, Terminals>,
-    id: u32,
-    version: u32,
-    path: Option<String>,
-) -> Result<(), String> {
-    let session = state.get(&webview, id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        session
-            .directory
-            .as_ref()
-            .ok_or("PowerShell directory linking is unavailable.")?
-            .update_link(version, path)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub(crate) async fn terminal_read(
-    webview: Webview,
-    state: State<'_, Terminals>,
-    id: u32,
-) -> Result<Response, String> {
-    let session = state.get(&webview, id)?;
-    let mut reader = session
-        .output
-        .try_lock()
-        .map_err(|_| "Read already pending.")?;
-    Ok(Response::new(reader.recv().await.unwrap_or_default()))
-}
-
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-pub(crate) enum TerminalInput {
-    Text(String),
-    Bytes(Vec<u8>),
-}
-
-#[tauri::command]
-pub(crate) async fn terminal_write(
-    webview: Webview,
-    state: State<'_, Terminals>,
-    id: u32,
-    data: TerminalInput,
-) -> Result<(), String> {
-    let data = match data {
-        TerminalInput::Text(text) => text.into_bytes(),
-        TerminalInput::Bytes(bytes) => bytes,
-    };
-    if data.len() > CHUNK {
-        return Err("Terminal input too large.".into());
-    }
-    let session = state.get(&webview, id)?;
-    let mut input = session
-        .input
-        .clone()
-        .try_lock_owned()
-        .map_err(|_| "Write already pending.")?;
-    tauri::async_runtime::spawn_blocking(move || input.write_all(&data))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub(crate) async fn terminal_resize(
-    webview: Webview,
-    state: State<'_, Terminals>,
-    id: u32,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
-    let session = state.get(&webview, id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let console = session.console.lock_or_recover();
-        if let Some(console) = console.as_ref() {
-            console.resize(cols, rows).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub(crate) fn terminal_close(
-    webview: Webview,
-    state: State<Terminals>,
-    id: u32,
-) -> Result<(), String> {
-    owner(&webview)?;
-    if let Some(Some(session)) = state.0.lock_or_recover().sessions.remove(&id) {
-        stop(&session);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 // Plans drag-and-drop transfers before the UI asks questions or starts backend work.
 // Keeping this logic separate helps the hook stay focused on event wiring and hover state.
-import { equivalentDropNames, inspectOverwriteTargets, matchingDropPaths } from "@/api";
+import { equivalentDropNames, inspectOverwriteTargets, matchingDropPaths, plainDirectories, planCopyEntries } from "@/api";
 import { resolveCopyConflicts } from "./copyConflictResolution";
+import { isInsideFolder, resolveFolderConflicts } from "./folderConflictResolution";
 import type { ReviewedOverwrites } from "@/types/fs";
 import {
   buildDropCandidate,
@@ -34,6 +35,8 @@ export type DropTransferPlan = {
 
 export type ResolvedDropTransferPlan = DropTransferPlan & {
   reviewedOverwrites: ReviewedOverwrites;
+  // Folder sources that merge into an existing folder of the same name.
+  mergeFolders?: string[];
   skippedByPrompt: number;
 };
 
@@ -126,20 +129,50 @@ export const resolveDropTransferConflicts = async (
       sourcePath: item.candidate.path, destinationPath: item.destination, destinationVersion: duplicate ? null : version,
     }] : [];
   });
-  const decisions = await resolveCopyConflicts(conflicts, promptStore, seen.size < plan.items.length);
+  // Folders landing on folders first choose Merge, Replace or Skip. Files
+  // that clash inside a merged folder then join the per-file review.
+  const occupied = conflicts.filter(conflict => conflict.destinationVersion != null);
+  const kinds = occupied.length
+    ? await plainDirectories(occupied.flatMap(conflict => [conflict.sourcePath, conflict.destinationPath]))
+    : [];
+  const folders = occupied.filter((_, index) => kinds[index * 2] && kinds[index * 2 + 1]);
+  const folderChoices = folders.length ? await resolveFolderConflicts(folders, promptStore) : new Map();
+  if (!folderChoices) return null;
+  const merged = [...folderChoices].flatMap(([source, choice]) => choice === "merge" ? [source] : []);
+  const nested = merged.length ? (await planCopyEntries(merged, plan.destination)).conflicts : [];
+  const decisions = await resolveCopyConflicts(
+    [...conflicts.filter(conflict => !folderChoices.has(conflict.sourcePath)), ...nested],
+    promptStore,
+    seen.size < plan.items.length,
+  );
   if (!decisions) return null;
   // Choose one source per destination before a move can retire any originals.
-  const skipped = new Set(decisions.filter(choice => choice.action === "skip").map(choice => choice.sourcePath));
+  const skipped = new Set([
+    ...decisions.filter(choice => choice.action === "skip").map(choice => choice.sourcePath),
+    ...[...folderChoices].flatMap(([source, choice]) => choice === "skip" ? [source] : []),
+  ]);
   const winners = new Map<string, PlannedDropItem>();
   for (const item of plan.items) {
     if (!skipped.has(item.candidate.path)) winners.set(key(item), item);
   }
   const items = plan.items.filter(item => winners.get(key(item)) === item);
   const reviewedOverwrites: ReviewedOverwrites = {};
+  const mergeFolders: string[] = [];
   for (const { candidate, destination } of items) {
-    if (versions[destination] !== undefined) {
+    if (folderChoices.get(candidate.path) === "merge") {
+      mergeFolders.push(candidate.path);
+    } else if (versions[destination] !== undefined) {
       reviewedOverwrites[candidate.path] = { destinationPath: destination, destinationVersion: versions[destination] };
     }
   }
-  return items.length ? { ...plan, items, reviewedOverwrites, skippedByPrompt: plan.items.length - items.length } : null;
+  // Inside a merged folder, only approved files replace what is there.
+  for (const choice of decisions) {
+    if (choice.action !== "overwrite" || choice.destinationVersion == null) continue;
+    if (!mergeFolders.some(folder => isInsideFolder(choice.sourcePath, folder))) continue;
+    reviewedOverwrites[choice.sourcePath] = { destinationPath: choice.destinationPath, destinationVersion: choice.destinationVersion };
+  }
+  return items.length ? {
+    ...plan, items, reviewedOverwrites, skippedByPrompt: plan.items.length - items.length,
+    ...(mergeFolders.length ? { mergeFolders } : {}),
+  } : null;
 };

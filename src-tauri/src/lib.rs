@@ -3,6 +3,10 @@
 // `release_webview_resources`.
 use tauri::Manager;
 
+// Stratum is Windows-only; stop other targets here with a clear message.
+#[cfg(not(windows))]
+compile_error!("Stratum only builds for Windows.");
+
 mod app;
 #[cfg(all(windows, debug_assertions))]
 mod dev_profile;
@@ -44,15 +48,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
-            services::webhooks::webhook_settings,
-            services::webhooks::webhook_save,
-            services::webhooks::webhook_remove,
-            services::webhooks::webhook_test,
-            services::webhooks::webhook_work,
-            services::webhooks::webhook_retry,
-            services::webhooks::webhook_dismiss,
-            services::webhooks::webhook_retry_all,
-            services::webhooks::webhook_dismiss_all,
+            app::commands::webhooks::webhook_settings,
+            app::commands::webhooks::webhook_save,
+            app::commands::webhooks::webhook_remove,
+            app::commands::webhooks::webhook_test,
+            app::commands::webhooks::webhook_work,
+            app::commands::webhooks::webhook_retry,
+            app::commands::webhooks::webhook_dismiss,
+            app::commands::webhooks::webhook_retry_all,
+            app::commands::webhooks::webhook_dismiss_all,
             app::commands::log_folder,
             app::commands::log_frontend_error,
             app::commands::updates::check_app_update,
@@ -77,6 +81,7 @@ pub fn run() {
             app::commands::parent_dir,
             app::commands::plan_copy_entries,
             app::commands::inspect_overwrite_targets,
+            app::commands::plain_directories,
             app::commands::equivalent_drop_names,
             app::commands::local_overwrite_recovery,
             app::commands::acknowledge_local_overwrite,
@@ -150,69 +155,69 @@ pub fn run() {
             app::commands::get_file_icons,
             app::commands::get_executable_icons,
             #[cfg(windows)]
-            services::remotes::remote_connect,
+            app::commands::remotes::session::remote_connect,
             #[cfg(windows)]
-            services::remotes::remote_disconnect,
+            app::commands::remotes::session::remote_disconnect,
             #[cfg(windows)]
-            services::remotes::remote_list,
+            app::commands::remotes::session::remote_list,
             #[cfg(windows)]
-            services::remotes::remote_begin_listing,
+            app::commands::remotes::session::remote_begin_listing,
             #[cfg(windows)]
-            services::remotes::remote_cancel_listing,
-            services::remotes::properties::remote_properties,
+            app::commands::remotes::session::remote_cancel_listing,
+            app::commands::remotes::session::remote_properties,
             #[cfg(windows)]
-            services::remotes::thumbnail_commands::remote_begin_thumbnail,
+            app::commands::remotes::thumbnails::remote_begin_thumbnail,
             #[cfg(windows)]
-            services::remotes::thumbnail_commands::remote_cancel_thumbnail,
+            app::commands::remotes::thumbnails::remote_cancel_thumbnail,
             #[cfg(windows)]
-            services::remotes::thumbnail_commands::remote_thumbnail,
-            services::remotes::remote_link_target,
-            services::remotes::remote_resolve_target,
-            services::remotes::operations::create::remote_create_entry,
-            services::remotes::operations::relocate::remote_rename_entry,
-            services::remotes::operations::relocate::remote_move_entry,
-            services::remotes::recovery::remote_move_recovery_list,
-            services::remotes::recovery_review::remote_recovery_details,
-            services::remotes::recovery_review::remote_recovery_acknowledge,
-            services::remotes::recovery::remote_finish_interrupted_transfers,
-            services::remotes::delete_recovery::remote_acknowledge_delete_recovery,
-            services::remotes::recovery::remote_move_recovery_delete,
-            services::remotes::recovery::remote_move_destination_stages,
-            services::remotes::recovery::remote_move_destination_cleanup,
-            services::remotes::recovery::remote_move_recovery_restore,
-            services::remotes::recovery::remote_move_recovery_forget,
-            services::remotes::operations::delete::remote_delete_entries,
-            services::remotes::thumbnail_commands::prepare_remote_video_thumbnail,
-            services::remotes::thumbnail_commands::store_remote_video_thumbnail,
+            app::commands::remotes::thumbnails::remote_thumbnail,
+            app::commands::remotes::session::remote_link_target,
+            app::commands::remotes::session::remote_resolve_target,
+            app::commands::remotes::operations::remote_create_entry,
+            app::commands::remotes::operations::remote_rename_entry,
+            app::commands::remotes::operations::remote_move_entry,
+            app::commands::remotes::recovery::remote_move_recovery_list,
+            app::commands::remotes::recovery::remote_recovery_details,
+            app::commands::remotes::recovery::remote_recovery_acknowledge,
+            app::commands::remotes::recovery::remote_finish_interrupted_transfers,
+            app::commands::remotes::operations::remote_acknowledge_delete_recovery,
+            app::commands::remotes::recovery::remote_move_recovery_delete,
+            app::commands::remotes::recovery::remote_move_destination_stages,
+            app::commands::remotes::recovery::remote_move_destination_cleanup,
+            app::commands::remotes::recovery::remote_move_recovery_restore,
+            app::commands::remotes::recovery::remote_move_recovery_forget,
+            app::commands::remotes::operations::remote_delete_entries,
+            app::commands::remotes::thumbnails::prepare_remote_video_thumbnail,
+            app::commands::remotes::thumbnails::store_remote_video_thumbnail,
             #[cfg(windows)]
-            services::remotes::transfer::remote_transfer_file,
-            services::remotes::transfer::remote_transfer_batch,
+            app::commands::remotes::transfer::remote_transfer_file,
+            app::commands::remotes::transfer::remote_transfer_batch,
             #[cfg(windows)]
-            services::remotes::transfer::preflight::remote_transfer_conflict_decision,
-            services::remotes::transfer::preflight::remote_transfer_preflight_ended,
-            services::remotes::open::remote_start_open,
-            services::remotes::open::remote_cancel_open,
-            services::remotes::open::remote_local_copies,
-            services::remotes::thumbnail_commands::create_remote_preview_grant,
-            services::remotes::thumbnail_commands::store_remote_gallery_thumbnail,
+            app::commands::remotes::transfer::remote_transfer_conflict_decision,
+            app::commands::remotes::transfer::remote_transfer_preflight_ended,
+            app::commands::remotes::open::remote_start_open,
+            app::commands::remotes::open::remote_cancel_open,
+            app::commands::remotes::open::remote_local_copies,
+            app::commands::remotes::thumbnails::create_remote_preview_grant,
+            app::commands::remotes::thumbnails::store_remote_gallery_thumbnail,
             app::commands::get_shell_availability,
             app::commands::get_ffmpeg_status,
             app::commands::install_ffmpeg,
             app::commands::open_shell,
             #[cfg(windows)]
-            platform::windows::terminal::terminal_open,
+            app::commands::terminal::terminal_open,
             #[cfg(windows)]
-            platform::windows::terminal::fonts::list_terminal_fonts,
+            app::commands::terminal::list_terminal_fonts,
             #[cfg(windows)]
-            platform::windows::terminal::terminal_link_directory,
+            app::commands::terminal::terminal_link_directory,
             #[cfg(windows)]
-            platform::windows::terminal::terminal_read,
+            app::commands::terminal::terminal_read,
             #[cfg(windows)]
-            platform::windows::terminal::terminal_write,
+            app::commands::terminal::terminal_write,
             #[cfg(windows)]
-            platform::windows::terminal::terminal_resize,
+            app::commands::terminal::terminal_resize,
             #[cfg(windows)]
-            platform::windows::terminal::terminal_close,
+            app::commands::terminal::terminal_close,
             app::commands::is_windows_11,
             app::commands::get_indexing_launch_preferences,
             app::commands::create_preview_grant,
@@ -228,8 +233,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app::log::init(app.path().app_log_dir()?);
     #[cfg(target_os = "windows")]
     let windows_build = app::commands::system::query_windows_build_number();
-    #[cfg(not(target_os = "windows"))]
-    let windows_build = None;
     app::log::record_startup(&app.package_info().version.to_string(), windows_build);
     // Keep a failed or stalled WebView startup from leaving an invisible process.
     if let Some(window) = app.get_webview_window("main") {

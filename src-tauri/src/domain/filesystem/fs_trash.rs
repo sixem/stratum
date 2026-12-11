@@ -14,8 +14,7 @@ mod restore;
 
 // Capture the selected roots before scheduling or discovery can delay the recycle attempt.
 pub(crate) fn capture_recycle_identities(paths: &[String]) -> DeleteIdentities {
-    #[cfg(windows)]
-    return paths
+    paths
         .iter()
         .filter_map(|path| {
             let target = path.as_ref();
@@ -25,12 +24,7 @@ pub(crate) fn capture_recycle_identities(paths: &[String]) -> DeleteIdentities {
             let id = super::fs_recycle_windows::recycle_source_identity(target).ok()?;
             Some((path.clone(), id.fallback_id()))
         })
-        .collect();
-    #[cfg(not(windows))]
-    {
-        let _ = paths;
-        DeleteIdentities::new()
-    }
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -74,17 +68,6 @@ pub(crate) fn trash_entries(
     })
 }
 
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn trash_entries(
-    _paths: Vec<String>,
-    _identities: DeleteIdentities,
-    _discovery: Option<&DeleteDiscoveryPlan>,
-    _on_progress: Option<&mut TransferProgressCallback>,
-    _on_control: Option<&mut TransferControlCallback>,
-) -> Result<TrashReport, String> {
-    Err("Native trash is only supported on Windows.".to_string())
-}
-
 fn skipped_trash_paths(paths: &[String]) -> usize {
     paths.iter().filter(|path| path.trim().is_empty()).count()
 }
@@ -124,11 +107,6 @@ pub fn restore_recycle_items(receipt: String) -> Result<RestoreRecycleReport, St
     }
     report.can_retry = receipts::remember(receipt, remaining);
     Ok(report)
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn restore_recycle_items(_receipt: String) -> Result<RestoreRecycleReport, String> {
-    Err("Recycle restore is only supported on Windows.".to_string())
 }
 
 #[cfg(all(test, target_os = "windows"))]

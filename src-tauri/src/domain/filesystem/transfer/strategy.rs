@@ -1,7 +1,10 @@
 // Root-level transfer strategy classification.
 // This keeps cheap move/copy decisions separate from recursive manifest work so
 // simple same-volume moves do not pay a full tree walk up front.
-use super::common::{check_transfer_control, inspect_path, path_exists, same_drive};
+use super::common::{
+    check_transfer_control, existing_entry_kind, inspect_path, path_exists, same_drive, same_path,
+    TransferEntryKind,
+};
 use super::manifest::build_transfer_destination;
 use crate::domain::filesystem::{TransferControlCallback, TransferMode, TransferOptions};
 use std::collections::{HashMap, HashSet};
@@ -58,6 +61,29 @@ pub(super) fn superseded_reviews(
         }
     }
     Ok(skipped)
+}
+
+// A merge applies only to a plain folder landing on a plain folder. Anything
+// else takes the ordinary path, which refuses an occupied name.
+pub(crate) fn merges_into_existing(
+    strategy: &TransferRootStrategy,
+    options: Option<&TransferOptions>,
+) -> bool {
+    let Some(options) = options else {
+        return false;
+    };
+    strategy.kind == TransferEntryKind::Directory
+        && !same_path(&strategy.source, &strategy.destination)
+        && options.protected_folder.is_none()
+        && options.expected_sources.is_none()
+        && options
+            .merge_folders
+            .as_ref()
+            .is_some_and(|folders| folders.contains(&strategy.source))
+        && matches!(
+            existing_entry_kind(&strategy.destination),
+            Ok(Some(TransferEntryKind::Directory))
+        )
 }
 
 pub(crate) fn classify_transfer_root(

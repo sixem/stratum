@@ -20,14 +20,6 @@ fn folder_identity(directory: &File) -> io::Result<String> {
 #[cfg(windows)]
 use super::staging::pin_directory;
 
-#[cfg(not(windows))]
-fn pin_directory(path: &Path) -> io::Result<File> {
-    if !std::fs::symlink_metadata(path)?.is_dir() {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    File::open(path)
-}
-
 pub fn create_tracked_folder(parent: String, name: String) -> Result<CreatedFolder, String> {
     let parent = Path::new(&parent);
     let valid = parent.is_absolute()
@@ -84,8 +76,6 @@ pub fn remove_created_folder_if_empty(folder: CreatedFolder) -> Result<bool, Str
     };
     #[cfg(windows)]
     let removed = super::staging::remove_empty_pinned_directory(&directory);
-    #[cfg(not(windows))]
-    let removed = std::fs::remove_dir(&folder.path);
     match removed {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(false),

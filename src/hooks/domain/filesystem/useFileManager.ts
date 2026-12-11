@@ -70,11 +70,13 @@ export function useFileManager() {
     [beginFileActivity, reportError],
   );
 
+  const { refresh: refreshDirectory } = directoryLoader;
+  const { refreshDriveInfo } = fsBootstrap;
   const refresh = useCallback(async () => {
     const start = perf.enabled ? performance.now() : 0;
     await Promise.all([
-      directoryLoader.refresh(),
-      fsBootstrap.refreshDriveInfo(),
+      refreshDirectory(),
+      refreshDriveInfo(),
     ]);
     if (perf.enabled) {
       perf(
@@ -82,7 +84,7 @@ export function useFileManager() {
         Math.round(performance.now() - start),
       );
     }
-  }, [directoryLoader.refresh, fsBootstrap.refreshDriveInfo]);
+  }, [refreshDirectory, refreshDriveInfo]);
 
   const indexState = fsBootstrap.indexedSearchStatus?.state;
   const indexActivity = fsBootstrap.indexedSearchStatus?.activityLabel;

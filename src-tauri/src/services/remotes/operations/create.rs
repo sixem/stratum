@@ -2,32 +2,11 @@
 use super::checks::{checked_parent, child, mkdir};
 use crate::services::operation_events::{EntryKind, ItemSuccess, Location, OperationEvents};
 use crate::services::remotes::{
-    manager,
     wire::{put_string, Fields, Reply, Request},
     ProfileSession,
 };
-use tauri::{Manager, Webview};
 
-#[tauri::command]
-pub(crate) async fn remote_create_entry(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    parent: String,
-    name: String,
-    directory: bool,
-) -> Result<(), String> {
-    create(
-        &webview.state::<OperationEvents>(),
-        ProfileSession::new(&manager(&webview)?, &profile_id, session_id),
-        &parent,
-        &name,
-        directory,
-    )
-    .await
-}
-
-pub(in crate::services::remotes) async fn create(
+pub(crate) async fn create(
     events: &OperationEvents,
     sftp: ProfileSession<'_>,
     parent: &str,

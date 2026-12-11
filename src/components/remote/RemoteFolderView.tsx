@@ -59,9 +59,10 @@ export function RemoteFolderView(props: Props) {
   useRemotePaneDirectory(props.pane, transferLocation);
   const showHidden = useSettingsStore(s => s.remoteShowHidden);
   const { key: sortKey, dir: sortDirection } = props.sort;
-  const sortedEntries = useMemo(() => data
-    ? sortRemoteEntries(data.entries, { key: sortKey, dir: sortDirection }, showHidden) : [],
-  [data?.entries, sortKey, sortDirection, showHidden]);
+  const listedEntries = data?.entries;
+  const sortedEntries = useMemo(() => listedEntries
+    ? sortRemoteEntries(listedEntries, { key: sortKey, dir: sortDirection }, showHidden) : [],
+  [listedEntries, sortKey, sortDirection, showHidden]);
   const entries = useMemo(() => filterRemoteEntries(sortedEntries, props.search), [sortedEntries, props.search]);
   const connected = connection?.status === "connected";
   const scrollKey = JSON.stringify([props.tabId, props.hostId, sessionId, connection?.epoch, props.path, props.sort.key, props.sort.dir, props.viewMode]);

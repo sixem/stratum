@@ -2,6 +2,7 @@
 // The executor walks a manifest built during planning so it never has to
 // rediscover reparse-point behavior in the hot copy loop.
 mod copy;
+mod merge;
 mod move_source;
 #[cfg(windows)]
 pub(crate) use move_source::{CopiedMoveSources, PinnedMoveSource};
@@ -16,13 +17,14 @@ use self::progress::{emit_path_progress, emit_root_completion};
 use self::transfer::{
     execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
 };
+use super::common::EntryKind;
 use super::common::{
     check_transfer_control, entry_kind_for_transfer_kind, BatchPosition, CopyDecisions,
     TransferCallbacks,
 };
 use super::manifest::{build_copy_manifest, validate_destination};
 use super::recovery::OverwriteJournal;
-use super::strategy::{classify_transfer_root, TransferRootStrategy};
+use super::strategy::{classify_transfer_root, merges_into_existing, TransferRootStrategy};
 use super::TRANSFER_CANCELLED_MESSAGE;
 use crate::domain::filesystem::{
     CopyOptions, CopyReport, EntryIdentity, MovedTransferEntry, RootOutcome, RootReporter,
@@ -301,6 +303,26 @@ fn transfer_roots(
                 }
             };
 
+        if merges_into_existing(&strategy, options) {
+            let source_removed = merge_root(
+                journal,
+                &strategy,
+                options,
+                BatchPosition { processed, total },
+                &mut callbacks,
+                report,
+                on_root,
+            )?;
+            emit_root_completion(
+                raw_path,
+                source_removed,
+                completed,
+                total,
+                &mut callbacks.on_progress,
+            );
+            continue;
+        }
+
         // Grouping uses sibling paths on one volume. Never fall back to merging
         // or copying over a name that appeared while the move was queued.
         let grouped_move = strategy.should_move
@@ -403,6 +425,69 @@ fn transfer_roots(
     }
 
     Ok(())
+}
+
+// Each moved child becomes its own Undo entry. The root succeeds only when
+// every child landed; a name left in place counts as a skipped conflict.
+fn merge_root(
+    journal: &OverwriteJournal,
+    strategy: &TransferRootStrategy,
+    options: Option<&TransferOptions>,
+    position: BatchPosition,
+    callbacks: &mut TransferCallbacks<'_>,
+    report: &mut TransferReport,
+    on_root: &mut RootReporter<'_>,
+) -> Result<bool, String> {
+    emit_path_progress(
+        &strategy.source,
+        position.processed,
+        position.total,
+        &mut callbacks.on_progress,
+    );
+    let mut merge = merge::FolderMerge {
+        journal,
+        options,
+        should_move: strategy.should_move,
+        position,
+        callbacks,
+        report,
+        skipped: 0,
+        failed: false,
+    };
+    let result = merge.folder(&strategy.source, &strategy.destination);
+    let (skipped, failed) = (merge.skipped, merge.failed);
+    if report.published {
+        report.destination.record_output(&strategy.destination);
+    }
+    let settled = match result {
+        Ok(settled) => settled,
+        Err(error) => {
+            record_root_failure(
+                &mut report.failures,
+                &strategy.source.to_string_lossy(),
+                error,
+                on_root,
+            )?;
+            return Ok(false);
+        }
+    };
+    for _ in 0..skipped {
+        on_root.record(&strategy.source, RootOutcome::Skipped);
+    }
+    if failed {
+        on_root.record(&strategy.source, RootOutcome::Failed);
+    } else if settled {
+        let landed = (EntryKind::Directory, strategy.destination.as_path());
+        on_root.record(
+            &strategy.source,
+            if strategy.should_move {
+                RootOutcome::Moved(landed)
+            } else {
+                RootOutcome::Copied(landed)
+            },
+        );
+    }
+    Ok(settled && strategy.should_move)
 }
 
 fn record_move(

@@ -277,6 +277,11 @@ pub async fn inspect_overwrite_targets(
 }
 
 #[tauri::command]
+pub async fn plain_directories(paths: Vec<std::path::PathBuf>) -> Result<Vec<bool>, String> {
+    run_blocking(move || Ok(fs::transfer::plain_directories(paths))).await
+}
+
+#[tauri::command]
 pub async fn plan_copy_entries(
     paths: Vec<String>,
     destination: String,
@@ -339,8 +344,6 @@ pub async fn transfer_entries(
                 .take_for_transfer(webview.label(), id, &paths)
         })
         .transpose()?;
-    #[cfg(not(windows))]
-    let _ = drop_stage;
 
     let manager = transfer_manager.inner().clone();
     let indexed_search = webview

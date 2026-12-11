@@ -223,6 +223,8 @@ export const usePinnedPlaceDragDrop = ({
       stopWindowTracking();
       clearSuppress();
     };
+    // Unmount clean-up; both helpers only touch refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return {

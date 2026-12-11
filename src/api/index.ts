@@ -26,6 +26,7 @@ export {
   getHome,
   inspectOverwriteTargets,
   equivalentDropNames,
+  plainDirectories,
   matchingDropPaths,
   getPlaces,
   listTransferJobs,

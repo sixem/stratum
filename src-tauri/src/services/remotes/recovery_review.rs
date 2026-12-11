@@ -1,12 +1,8 @@
 // Work reads the operational journal, including records created by older versions.
 // Acknowledging a notice changes only the journal and never touches either filesystem.
-use super::{
-    manager,
-    recovery::{active_moves, source_deletion_started, ActiveMove, RecoveryJournal},
-};
+use super::recovery::{active_moves, source_deletion_started, ActiveMove, RecoveryJournal};
 use rusqlite::params;
 use serde::Serialize;
-use tauri::Webview;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +27,7 @@ enum ReviewAction {
 }
 
 impl RecoveryJournal {
-    fn details(&self) -> Result<Vec<RecoveryDetail>, String> {
+    pub(crate) fn details(&self) -> Result<Vec<RecoveryDetail>, String> {
         let db = self.open()?;
         let mut query = db.prepare("
             SELECT id, 'delete', host, original, host, stage || '/item', state FROM remote_deletes
@@ -100,7 +96,13 @@ impl RecoveryJournal {
             .map_err(|e| e.to_string())
     }
 
-    fn acknowledge(&self, kind: &str, id: &str, host: &str, state: &str) -> Result<(), String> {
+    pub(crate) fn acknowledge(
+        &self,
+        kind: &str,
+        id: &str,
+        host: &str,
+        state: &str,
+    ) -> Result<(), String> {
         let _guard = ActiveMove::start(id)?;
         let db = self.open()?;
         let changed = if (kind == "destination" && state == "remaining")
@@ -142,26 +144,6 @@ fn source_tables(kind: &str) -> Result<(&'static str, &'static str), String> {
         "delete" => Ok(("remote_deletes", "reviewed_deletes")),
         _ => Err("Unknown recovery notice.".into()),
     }
-}
-
-#[tauri::command]
-pub(crate) async fn remote_recovery_details(
-    webview: Webview,
-) -> Result<Vec<RecoveryDetail>, String> {
-    manager(&webview)?;
-    RecoveryJournal::for_webview(&webview)?.details()
-}
-
-#[tauri::command]
-pub(crate) async fn remote_recovery_acknowledge(
-    webview: Webview,
-    kind: String,
-    id: String,
-    host: String,
-    state: String,
-) -> Result<(), String> {
-    manager(&webview)?;
-    RecoveryJournal::for_webview(&webview)?.acknowledge(&kind, &id, &host, &state)
 }
 
 #[cfg(test)]

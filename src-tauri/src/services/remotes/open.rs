@@ -1,5 +1,5 @@
 // Materialize an explicitly opened remote file without modifying the server.
-use super::{browse::check_path, file, manager, ProfileSession, Remotes};
+use super::{browse::check_path, file, ProfileSession, Remotes};
 mod local_copy;
 use crate::platform::windows::file_names::plain_component;
 use local_copy::{attachment_zone_hash, remove_unchanged_copy};
@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
-use tauri::{Emitter, Manager, Webview};
+use tauri::{Emitter, Manager};
 use tokio::sync::watch;
 
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -28,6 +28,59 @@ impl OpenJobs {
             }
         }
     }
+
+    // Downloads a remote file to a local copy in the background and opens it.
+    // Progress and the result arrive as events; `id` names the request.
+    pub(crate) fn start(
+        &self,
+        app: tauri::AppHandle,
+        source: ProfileSession<'_>,
+        id: String,
+        path: String,
+    ) -> Result<(), String> {
+        if !valid_id(&id) {
+            return Err("Invalid open request.".into());
+        }
+        check_path(&path, false).map_err(|e| e.message().to_owned())?;
+        let host = source.current()?.host.clone();
+        let (sender, receiver) = watch::channel(false);
+        {
+            let mut active = self.0.lock().map_err(|_| "Could not start the download.")?;
+            if active.len() >= MAX_JOBS || active.contains_key(&id) {
+                return Err("Too many files are opening.".into());
+            }
+            active.insert(id.clone(), sender);
+        }
+        let request = OpenRequest {
+            id,
+            remotes: source.remotes.clone(),
+            profile: source.profile.to_owned(),
+            session: source.session,
+            path,
+            host,
+        };
+        tauri::async_runtime::spawn(run(app, request, receiver));
+        Ok(())
+    }
+
+    pub(crate) fn cancel(&self, id: &str) -> Result<(), String> {
+        let active = self
+            .0
+            .lock()
+            .map_err(|_| "Could not cancel the download.")?;
+        if let Some(sender) = active.get(id) {
+            sender.send_replace(true);
+        }
+        Ok(())
+    }
+}
+
+// Local copies of remote files that are still on disk, newest first.
+pub(crate) async fn local_copies(app: &tauri::AppHandle) -> Result<Vec<LocalCopy>, String> {
+    let base = root(app)?;
+    tauri::async_runtime::spawn_blocking(move || list_copies_at(&base))
+        .await
+        .map_err(|_| "Could not read local copies.".to_owned())?
 }
 
 #[derive(Clone, Serialize)]
@@ -334,42 +387,6 @@ fn report_open_copy(
     );
 }
 
-#[tauri::command]
-pub(crate) fn remote_start_open(
-    webview: Webview,
-    id: String,
-    profile_id: String,
-    session_id: u32,
-    path: String,
-) -> Result<(), String> {
-    if !valid_id(&id) {
-        return Err("Invalid open request.".into());
-    }
-    check_path(&path, false).map_err(|e| e.message().to_owned())?;
-    let remotes = manager(&webview)?;
-    let host = remotes.current(&profile_id, Some(session_id))?.host.clone();
-    let jobs = webview.state::<OpenJobs>().inner().clone();
-    let (sender, receiver) = watch::channel(false);
-    {
-        let mut active = jobs.0.lock().map_err(|_| "Could not start the download.")?;
-        if active.len() >= MAX_JOBS || active.contains_key(&id) {
-            return Err("Too many files are opening.".into());
-        }
-        active.insert(id.clone(), sender);
-    }
-    let app = webview.app_handle().clone();
-    let request = OpenRequest {
-        id,
-        remotes,
-        profile: profile_id,
-        session: session_id,
-        path,
-        host,
-    };
-    tauri::async_runtime::spawn(run(app, request, receiver));
-    Ok(())
-}
-
 // Include older copies whose records predate source tracking.
 fn list_copies_at(base: &std::path::Path) -> Result<Vec<LocalCopy>, String> {
     let entries = match fs::read_dir(base) {
@@ -428,29 +445,6 @@ fn list_copies_at(base: &std::path::Path) -> Result<Vec<LocalCopy>, String> {
             .then_with(|| a.id.cmp(&b.id))
     });
     Ok(copies)
-}
-
-#[tauri::command]
-pub(crate) async fn remote_local_copies(webview: Webview) -> Result<Vec<LocalCopy>, String> {
-    manager(&webview)?;
-    let base = root(webview.app_handle())?;
-    tauri::async_runtime::spawn_blocking(move || list_copies_at(&base))
-        .await
-        .map_err(|_| "Could not read local copies.".to_owned())?
-}
-
-#[tauri::command]
-pub(crate) fn remote_cancel_open(webview: Webview, id: String) -> Result<(), String> {
-    manager(&webview)?;
-    let jobs = webview.state::<OpenJobs>();
-    let active = jobs
-        .0
-        .lock()
-        .map_err(|_| "Could not cancel the download.")?;
-    if let Some(sender) = active.get(&id) {
-        sender.send_replace(true);
-    }
-    Ok(())
 }
 
 // Clean old, unchanged copies and abandoned partial downloads. Edited copies survive.

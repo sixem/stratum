@@ -54,11 +54,6 @@ pub fn open_path(path: String) -> Result<(), String> {
     {
         open_path_windows(&path)
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        tauri_plugin_opener::open_path(path, None::<&str>).map_err(|err| err.to_string())
-    }
 }
 
 pub fn open_path_properties(paths: Vec<String>) -> Result<(), String> {
@@ -70,11 +65,6 @@ pub fn open_path_properties(paths: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         open_properties_windows(&normalized)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err("Properties view is not supported on this platform.".to_string())
     }
 }
 
@@ -89,12 +79,6 @@ pub fn list_open_with_handlers(
     #[cfg(target_os = "windows")]
     {
         list_open_with_handlers_windows(&path, app_local_data)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = app_local_data;
-        Ok(Vec::new())
     }
 }
 
@@ -111,11 +95,6 @@ pub fn open_path_with_handler(path: String, handler_id: String) -> Result<(), St
     {
         open_path_with_handler_windows(&path, normalized_handler_id)
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err("Open with is not supported on this platform.".to_string())
-    }
 }
 
 pub fn open_path_with_dialog(path: String) -> Result<(), String> {
@@ -126,11 +105,6 @@ pub fn open_path_with_dialog(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         open_with_dialog_windows(&path)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err("Open with is not supported on this platform.".to_string())
     }
 }
 

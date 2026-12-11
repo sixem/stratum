@@ -70,6 +70,8 @@ export const useTypeaheadSelection = ({
   useLayoutEffect(() => {
     bufferRef.current = "";
     lastTypeRef.current = 0;
+    // Callers pass the values that should clear the typed prefix.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, resetKeys);
 
   useLayoutEffect(() => {

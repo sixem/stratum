@@ -14,46 +14,6 @@ use crate::domain::filesystem::{
 use std::fs;
 use std::path::Path;
 
-#[cfg(not(target_os = "windows"))]
-fn copy_file_entry_fallback(
-    entry: &TransferManifestEntry,
-    destination: &Path,
-    position: BatchPosition,
-    on_progress: &mut Option<&mut TransferProgressCallback>,
-    on_control: &mut Option<&mut TransferControlCallback>,
-) -> Result<(), String> {
-    use std::io::{Read, Write};
-
-    let BatchPosition { processed, total } = position;
-    let mut reader = fs::File::open(&entry.source).map_err(|err| err.to_string())?;
-    let mut writer = fs::File::create_new(destination).map_err(|err| err.to_string())?;
-    let mut copied = 0u64;
-    let mut buffer = vec![0u8; super::super::common::COPY_CHUNK_SIZE];
-    loop {
-        check_transfer_control(on_control)?;
-        let bytes = reader.read(&mut buffer).map_err(|err| err.to_string())?;
-        if bytes == 0 {
-            break;
-        }
-        writer
-            .write_all(&buffer[..bytes])
-            .map_err(|err| err.to_string())?;
-        copied = copied.saturating_add(bytes as u64);
-        emit_file_bytes(
-            processed,
-            total,
-            copied,
-            entry.bytes_total,
-            None,
-            on_progress,
-        );
-    }
-    if let Ok(metadata) = reader.metadata() {
-        let _ = fs::set_permissions(destination, metadata.permissions());
-    }
-    Ok(())
-}
-
 pub(super) fn copy_staged_entry(
     entry: &TransferManifestEntry,
     destination_root: &Path,
@@ -90,8 +50,6 @@ pub(super) fn copy_staged_entry(
         on_progress,
         on_control,
     )?;
-    #[cfg(not(target_os = "windows"))]
-    copy_file_entry_fallback(entry, &destination, position, on_progress, on_control)?;
     emit_file_bytes(
         processed,
         total,
@@ -145,9 +103,11 @@ pub(super) fn execute_copy_manifest_root(
         } else {
             None
         };
+        // Folders merge unless the user chose to replace the whole folder.
         if entry.kind == TransferEntryKind::Directory
             && existing == Some(TransferEntryKind::Directory)
             && !skip
+            && expected.is_none()
         {
             remaining = rest;
             continue;

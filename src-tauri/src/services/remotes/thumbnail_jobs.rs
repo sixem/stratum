@@ -1,4 +1,5 @@
-// Commands that make previews and thumbnails for remote files.
+// Previews and thumbnails for remote files. The Tauri commands that call these
+// live in app/commands/remotes/thumbnails.rs.
 //
 // Image thumbnails are read and decoded here, on a bounded number of workers.
 // Video frames and gallery images are decoded by the WebView through a preview
@@ -8,24 +9,21 @@
 use super::browse::check_path;
 use super::cancellable_requests::CancellableRequest;
 use super::wire::{Error, Wire};
-use super::{manager, thumbnail, Session, DISCONNECTED};
+use super::{thumbnail, Remotes, Session, DISCONNECTED};
 use crate::domain::media::thumbs::{self, ThumbnailHandle};
 use crate::services::preview_protocol::{PreviewGrants, RemoteSource, VideoThumbnail};
 use serde::Serialize;
 use std::sync::{atomic::AtomicU64, Arc, OnceLock};
-use tauri::{Manager, Webview};
 use tokio::sync::Semaphore;
 
 static THUMBNAIL_DECODE_SLOTS: OnceLock<Semaphore> = OnceLock::new();
 // How much of a video the WebView may read to find a frame.
 const VIDEO_THUMBNAIL_READ_BUDGET: u64 = 8 * 1024 * 1024;
 
-fn thumbnail_handle(webview: &Webview) -> ThumbnailHandle {
-    webview.state::<ThumbnailHandle>().inner().clone()
-}
-
-fn preview_grants(webview: &Webview) -> PreviewGrants {
-    webview.state::<PreviewGrants>().inner().clone()
+// The WebView and window a preview grant is issued to.
+pub(crate) struct GrantOwner<'a> {
+    pub(crate) webview: &'a str,
+    pub(crate) window: &'a str,
 }
 
 // True when the remote file still has the size and date the grant was made for.
@@ -37,29 +35,23 @@ async fn source_unchanged(remote: &RemoteSource) -> Result<bool, String> {
     Ok(metadata.size == remote.size && metadata.modified == remote.modified)
 }
 
-#[tauri::command]
-pub(crate) fn remote_begin_thumbnail(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-) -> Result<String, String> {
-    manager(&webview)?
-        .current(&profile_id, Some(session_id))?
-        .thumbnail_requests
-        .register()
-}
-
-#[tauri::command]
-pub(crate) fn remote_cancel_thumbnail(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-    request_id: String,
-) -> Result<(), String> {
-    if let Ok(session) = manager(&webview)?.current(&profile_id, Some(session_id)) {
-        session.thumbnail_requests.cancel(&request_id);
+impl Remotes {
+    // Registers a cancellable thumbnail request on the session.
+    pub(crate) fn begin_thumbnail(
+        &self,
+        profile_id: &str,
+        session_id: u32,
+    ) -> Result<String, String> {
+        self.current(profile_id, Some(session_id))?
+            .thumbnail_requests
+            .register()
     }
-    Ok(())
+
+    pub(crate) fn cancel_thumbnail(&self, profile_id: &str, session_id: u32, request_id: &str) {
+        if let Ok(session) = self.current(profile_id, Some(session_id)) {
+            session.thumbnail_requests.cancel(request_id);
+        }
+    }
 }
 
 fn thumbnail_checkpoint(request: &Option<CancellableRequest>) -> Result<(), String> {
@@ -93,32 +85,32 @@ async fn thumbnail_permit<'a>(
     }
 }
 
-#[tauri::command]
-pub(crate) async fn remote_thumbnail(
-    webview: Webview,
-    profile_id: String,
-    path: String,
+// Reads, decodes and caches an image thumbnail. None when the file is not an
+// image, is too large, or changed while it was being read.
+pub(crate) async fn image_thumbnail(
+    remotes: &Remotes,
+    cache: ThumbnailHandle,
+    profile_id: &str,
     session_id: Option<u32>,
+    path: &str,
     cache_mb: u32,
-    request_id: Option<String>,
+    request_id: Option<&str>,
 ) -> Result<Option<String>, String> {
-    check_path(&path, false).map_err(|e| e.message().to_owned())?;
-    let session = manager(&webview)?.current(&profile_id, session_id)?;
+    check_path(path, false).map_err(|e| e.message().to_owned())?;
+    let session = remotes.current(profile_id, session_id)?;
     let mut request = request_id
-        .as_deref()
         .map(|id| session.thumbnail_requests.start(id))
         .transpose()?;
     // Include time spent waiting for the SFTP connection in this request's
     // generation, so a cache clear also invalidates already queued work.
-    let state = thumbnail_handle(&webview);
-    let generation = thumbs::remote_generation(&state);
+    let generation = thumbs::remote_generation(&cache);
     let _permit = thumbnail_permit(&session.thumbnail_slot, &mut request).await?;
     thumbnail_checkpoint(&request)?;
 
     let identity = {
         let mut wire = thumbnail_wire(&session, &mut request).await?;
         session
-            .complete(thumbnail::identity(&mut wire, &session.host, &path), 20)
+            .complete(thumbnail::identity(&mut wire, &session.host, path), 20)
             .await?
     };
     thumbnail_checkpoint(&request)?;
@@ -126,10 +118,10 @@ pub(crate) async fn remote_thumbnail(
         return Ok(None);
     };
     if let Some(ref key) = identity.cache_key {
-        let cache = state.clone();
+        let cached = cache.clone();
         let key = key.clone();
         if let Ok(Some(bytes)) =
-            tokio::task::spawn_blocking(move || thumbs::remote_cached(&cache, &key)).await
+            tokio::task::spawn_blocking(move || thumbs::remote_cached(&cached, &key)).await
         {
             thumbnail_checkpoint(&request)?;
             if let Some(url) = thumbnail::data_url(&bytes) {
@@ -141,7 +133,7 @@ pub(crate) async fn remote_thumbnail(
         let mut wire = thumbnail_wire(&session, &mut request).await?;
         session
             .complete(
-                thumbnail::read(&mut wire, &path, &identity, &mut || {
+                thumbnail::read(&mut wire, path, &identity, &mut || {
                     thumbnail_checkpoint(&request).map_err(Error::Request)
                 }),
                 60,
@@ -153,7 +145,7 @@ pub(crate) async fn remote_thumbnail(
     let confirmed = {
         let mut wire = thumbnail_wire(&session, &mut request).await?;
         session
-            .complete(thumbnail::identity(&mut wire, &session.host, &path), 20)
+            .complete(thumbnail::identity(&mut wire, &session.host, path), 20)
             .await?
     };
     if confirmed.as_ref() != Some(&identity) {
@@ -171,7 +163,7 @@ pub(crate) async fn remote_thumbnail(
     if let Some(key) = identity.cache_key {
         if let Some(bytes) = thumbnail::data_url_bytes(&image) {
             let _ = tokio::task::spawn_blocking(move || {
-                thumbs::store_remote(&state, &key, &bytes, cache_mb, generation);
+                thumbs::store_remote(&cache, &key, &bytes, cache_mb, generation);
             })
             .await;
         }
@@ -180,18 +172,19 @@ pub(crate) async fn remote_thumbnail(
     Ok(Some(image))
 }
 
-#[tauri::command]
-pub(crate) async fn create_remote_preview_grant(
-    webview: Webview,
+// Lets the WebView stream one remote file through the preview protocol.
+pub(crate) async fn preview_grant(
+    remotes: Remotes,
+    grants: &PreviewGrants,
+    cache: &ThumbnailHandle,
+    owner: GrantOwner<'_>,
     profile_id: String,
     session_id: u32,
     path: String,
 ) -> Result<String, String> {
     check_path(&path, false).map_err(|e| e.message().to_owned())?;
-    let remotes = manager(&webview)?;
-    let grants = preview_grants(&webview);
-    let request = grants.begin(webview.label(), webview.window().label())?;
-    let cache_generation = thumbs::remote_generation(&thumbnail_handle(&webview));
+    let request = grants.begin(owner.webview, owner.window)?;
+    let cache_generation = thumbs::remote_generation(cache);
     let metadata = remotes
         .read_range(&profile_id, session_id, &path, 0, 0)
         .await?;
@@ -212,15 +205,16 @@ pub(crate) async fn create_remote_preview_grant(
 
 // A gallery image was already decoded by the WebView. Store only its small,
 // revalidated frame; never download the original again for this operation.
-#[tauri::command]
-pub(crate) async fn store_remote_gallery_thumbnail(
-    webview: Webview,
-    token: String,
-    image: String,
+pub(crate) async fn store_gallery_thumbnail(
+    grants: &PreviewGrants,
+    cache: ThumbnailHandle,
+    webview: &str,
+    token: &str,
+    image: &str,
     cache_mb: u32,
 ) -> Result<bool, String> {
-    let remote = preview_grants(&webview)
-        .remote_source(webview.label(), &token)
+    let remote = grants
+        .remote_source(webview, token)
         .ok_or("Preview has expired.")?;
     let Some(modified) = remote.modified else {
         return Ok(false);
@@ -228,7 +222,7 @@ pub(crate) async fn store_remote_gallery_thumbnail(
     if remote.thumbnail.is_some() || !thumbnail::supported(&remote.path) {
         return Ok(false);
     }
-    let bytes = thumbnail::uploaded_jpeg(&image)?;
+    let bytes = thumbnail::uploaded_jpeg(image)?;
     if !source_unchanged(&remote).await? {
         return Ok(false);
     }
@@ -236,7 +230,6 @@ pub(crate) async fn store_remote_gallery_thumbnail(
         .remotes
         .current(&remote.profile_id, Some(remote.session_id))?;
     let identity = thumbnail::image_cache_key(&session.host, &remote.path, remote.size, modified);
-    let state = thumbnail_handle(&webview);
     tokio::task::spawn_blocking(move || {
         let Some(image) = thumbnail::decode(bytes) else {
             return false;
@@ -244,8 +237,8 @@ pub(crate) async fn store_remote_gallery_thumbnail(
         let Some(bytes) = thumbnail::data_url_bytes(&image) else {
             return false;
         };
-        thumbs::store_remote(&state, &identity, &bytes, cache_mb, remote.cache_generation);
-        thumbs::remote_generation(&state) == remote.cache_generation
+        thumbs::store_remote(&cache, &identity, &bytes, cache_mb, remote.cache_generation);
+        thumbs::remote_generation(&cache) == remote.cache_generation
     })
     .await
     .map_err(|_| "Could not store thumbnail.".into())
@@ -259,9 +252,11 @@ pub(crate) struct VideoThumbnailRequest {
     cached: Option<String>,
 }
 
-#[tauri::command]
-pub(crate) async fn prepare_remote_video_thumbnail(
-    webview: Webview,
+pub(crate) async fn prepare_video_thumbnail(
+    remotes: Remotes,
+    grants: &PreviewGrants,
+    cache: ThumbnailHandle,
+    owner: GrantOwner<'_>,
     profile_id: String,
     session_id: u32,
     path: String,
@@ -274,12 +269,9 @@ pub(crate) async fn prepare_remote_video_thumbnail(
     if !is_video {
         return Err("Unsupported video.".into());
     }
-    let remotes = manager(&webview)?;
     let session = remotes.current(&profile_id, Some(session_id))?;
-    let state = thumbnail_handle(&webview);
-    let generation = thumbs::remote_generation(&state);
-    let grants = preview_grants(&webview);
-    let request = grants.begin(webview.label(), webview.window().label())?;
+    let generation = thumbs::remote_generation(&cache);
+    let request = grants.begin(owner.webview, owner.window)?;
     let metadata = remotes
         .read_range(&profile_id, session_id, &path, 0, 0)
         .await?;
@@ -288,7 +280,6 @@ pub(crate) async fn prepare_remote_video_thumbnail(
         return Err("The video is empty.".into());
     }
     let identity = thumbnail::video_cache_key(&session.host, &path, metadata.size, modified);
-    let cache = state.clone();
     let key = identity.clone();
     if let Ok(Some(bytes)) =
         tokio::task::spawn_blocking(move || thumbs::remote_cached(&cache, &key)).await
@@ -323,26 +314,26 @@ pub(crate) async fn prepare_remote_video_thumbnail(
     })
 }
 
-#[tauri::command]
-pub(crate) async fn store_remote_video_thumbnail(
-    webview: Webview,
-    token: String,
-    image: String,
+pub(crate) async fn store_video_thumbnail(
+    grants: &PreviewGrants,
+    cache: ThumbnailHandle,
+    webview: &str,
+    token: &str,
+    image: &str,
     cache_mb: u32,
 ) -> Result<Option<String>, String> {
-    let remote = preview_grants(&webview)
-        .thumbnail_source(webview.label(), &token)
+    let remote = grants
+        .thumbnail_source(webview, token)
         .ok_or("Thumbnail has expired.")?;
-    let bytes = thumbnail::uploaded_jpeg(&image)?;
+    let bytes = thumbnail::uploaded_jpeg(image)?;
     if !source_unchanged(&remote).await? {
         return Ok(None);
     }
-    let state = thumbnail_handle(&webview);
     let thumb = remote.thumbnail.ok_or("Thumbnail has expired.")?;
     tokio::task::spawn_blocking(move || {
         let image = thumbnail::decode(bytes)?;
         let bytes = thumbnail::data_url_bytes(&image)?;
-        thumbs::store_remote(&state, &thumb.identity, &bytes, cache_mb, thumb.generation);
+        thumbs::store_remote(&cache, &thumb.identity, &bytes, cache_mb, thumb.generation);
         Some(image)
     })
     .await

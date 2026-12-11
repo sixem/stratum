@@ -1,6 +1,6 @@
 // Durable records for remote originals retained during cross-boundary moves.
 // The record is committed before any remote namespace change.
-use super::{browse::check_path, manager, Remotes};
+use super::{browse::check_path, Remotes};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
@@ -195,7 +195,7 @@ impl RecoveryJournal {
         Ok(())
     }
 
-    pub(super) fn destination_stages(&self) -> Result<Vec<DestinationStage>, String> {
+    pub(crate) fn destination_stages(&self) -> Result<Vec<DestinationStage>, String> {
         let db = self.open()?;
         let mut query = db.prepare("SELECT id, kind, host, folder, path, identity FROM destination_stages ORDER BY rowid DESC").map_err(|e| e.to_string())?;
         let rows = query
@@ -221,14 +221,14 @@ impl RecoveryJournal {
             .ok_or("Destination staging record not found.".into())
     }
 
-    pub(super) fn remove(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn remove(&self, id: &str) -> Result<(), String> {
         self.open()?
             .execute("DELETE FROM moves WHERE id=?1", [id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }
 
-    pub(super) fn list(&self) -> Result<Vec<RecoveryEntry>, String> {
+    pub(crate) fn list(&self) -> Result<Vec<RecoveryEntry>, String> {
         let db = self.open()?;
         let mut statement = db.prepare("SELECT id, profile, host, original, stage, destination, state FROM moves ORDER BY rowid DESC")
             .map_err(|e| e.to_string())?;
@@ -289,22 +289,6 @@ pub(crate) fn stage_path(original: &str, id: &str) -> Result<(String, String), S
     Ok((dir, staged))
 }
 
-#[tauri::command]
-pub(crate) async fn remote_move_recovery_list(
-    webview: Webview,
-) -> Result<Vec<RecoveryEntry>, String> {
-    manager(&webview)?;
-    RecoveryJournal::for_webview(&webview)?.list()
-}
-
-#[tauri::command]
-pub(crate) async fn remote_move_destination_stages(
-    webview: Webview,
-) -> Result<Vec<DestinationStage>, String> {
-    manager(&webview)?;
-    RecoveryJournal::for_webview(&webview)?.destination_stages()
-}
-
 // Explicit cleanup is allowed only for a completed copy. A partial failure
 // leaves the record pointing at the remaining original.
 pub(crate) async fn delete_original(
@@ -338,23 +322,6 @@ pub(crate) async fn delete_original(
             })?;
     }
     journal.remove(id)
-}
-
-#[tauri::command]
-pub(crate) async fn remote_move_recovery_delete(
-    webview: Webview,
-    id: String,
-    profile_id: String,
-    session_id: u32,
-) -> Result<(), String> {
-    delete_original(
-        &manager(&webview)?,
-        &RecoveryJournal::for_webview(&webview)?,
-        &id,
-        &profile_id,
-        session_id,
-    )
-    .await
 }
 
 pub(crate) async fn cleanup_destination(
@@ -445,23 +412,6 @@ pub(crate) async fn cleanup_destination(
     } else {
         Err("Unknown staging record.".into())
     }
-}
-
-#[tauri::command]
-pub(crate) async fn remote_move_destination_cleanup(
-    webview: Webview,
-    id: String,
-    profile_id: Option<String>,
-    session_id: Option<u32>,
-) -> Result<(), String> {
-    cleanup_destination(
-        &manager(&webview)?,
-        &RecoveryJournal::for_webview(&webview)?,
-        &id,
-        profile_id.as_deref(),
-        session_id,
-    )
-    .await
 }
 
 // The original name is never overwritten. Keep the journal on ambiguous errors.
@@ -614,19 +564,7 @@ pub(crate) struct RecoveredTransfers {
     pub(super) delete_notice_ids: Vec<String>,
 }
 
-// On reconnect, restore interrupted originals and report remaining copies.
-#[tauri::command]
-pub(crate) async fn remote_finish_interrupted_transfers(
-    webview: Webview,
-    profile_id: String,
-    session_id: u32,
-) -> Result<RecoveredTransfers, String> {
-    let remotes = manager(&webview)?;
-    let journal = RecoveryJournal::for_webview(&webview)?;
-    check_interrupted(&remotes, &journal, &profile_id, session_id).await
-}
-
-pub(super) async fn check_interrupted(
+pub(crate) async fn check_interrupted(
     remotes: &Remotes,
     journal: &RecoveryJournal,
     profile_id: &str,
@@ -757,33 +695,6 @@ async fn remove_upload_stage(
     super::operations::purge_staged(remotes, profile_id, session_id, &stage.path).await?;
     journal.clear_destination(&stage.id)?;
     Ok(true)
-}
-
-#[tauri::command]
-pub(crate) async fn remote_move_recovery_forget(
-    webview: Webview,
-    id: String,
-) -> Result<(), String> {
-    manager(&webview)?;
-    let _active = ActiveMove::start(&id)?;
-    RecoveryJournal::for_webview(&webview)?.remove(&id)
-}
-
-#[tauri::command]
-pub(crate) async fn remote_move_recovery_restore(
-    webview: Webview,
-    id: String,
-    profile_id: String,
-    session_id: u32,
-) -> Result<(), String> {
-    restore(
-        &manager(&webview)?,
-        &RecoveryJournal::for_webview(&webview)?,
-        &id,
-        &profile_id,
-        session_id,
-    )
-    .await
 }
 
 #[cfg(test)]

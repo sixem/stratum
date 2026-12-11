@@ -58,8 +58,6 @@ fn alias(link: &Path, directory: &Path) {
             .unwrap();
         assert!(result.status.success(), "{result:?}");
     }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(directory, link).unwrap();
 }
 
 #[test]
@@ -214,8 +212,6 @@ fn changing_the_target_alias_during_copy_leaves_both_locations_intact() {
         if update.current_path.is_some() && !changed {
             #[cfg(windows)]
             fs::remove_dir(&link).unwrap();
-            #[cfg(unix)]
-            fs::remove_file(&link).unwrap();
             alias(&link, &new_target);
             changed = true;
         }

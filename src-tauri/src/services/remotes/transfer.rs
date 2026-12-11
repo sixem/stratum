@@ -7,7 +7,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tauri::{Emitter, Manager};
 
 pub(crate) mod batch_move;
 mod destination_stage;
@@ -21,6 +20,7 @@ pub(crate) mod preflight;
 mod remote_copy;
 mod replace;
 mod report;
+pub(crate) mod requests;
 mod timestamps;
 pub(super) mod tree;
 mod upload;
@@ -88,14 +88,6 @@ pub(crate) struct TransferBatch {
 pub(crate) struct BatchRequestItem {
     request: TransferRequest,
     expected: Option<super::operations::SelectedEntry>,
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteDirectoryChange {
-    profile_id: String,
-    session_id: u32,
-    path: String,
 }
 
 // Publication alone does not complete a move. Keep the verified item kind or
@@ -278,224 +270,6 @@ fn staged_upload_paths(items: &[BatchRequestItem], moving: bool) -> Result<Vec<S
             _ => Err("Temporary attachments can only be uploaded.".into()),
         })
         .collect()
-}
-
-fn prepare_batch(
-    webview: &tauri::Webview,
-    source: ProfileSession<'_>,
-    items: Vec<BatchRequestItem>,
-    transfer_id: &str,
-    moving: bool,
-    drop_stage: Option<u64>,
-) -> Result<TransferBatch, String> {
-    if items.is_empty() || items.len() > 100_000 {
-        return Err("Select between 1 and 100000 items.".into());
-    }
-    let ProfileSession {
-        remotes,
-        profile: profile_id,
-        session: session_id,
-    } = source;
-    source.current()?;
-    let stage = drop_stage
-        .map(|id| {
-            let paths = staged_upload_paths(&items, moving)?;
-            webview
-                .state::<crate::platform::windows::dragdrop::IncomingDrops>()
-                .take_for_transfer(webview.label(), id, &paths)
-                .map(std::sync::Arc::new)
-        })
-        .transpose()?;
-    let journal = super::recovery::RecoveryJournal::for_webview(webview)?;
-    let app = webview.app_handle().clone();
-    let source_profile = profile_id.to_owned();
-    let notify = std::sync::Arc::new(move |path| {
-        let _ = app.emit_to(
-            "main",
-            "remote-directory-changed",
-            RemoteDirectoryChange {
-                profile_id: source_profile.clone(),
-                session_id,
-                path,
-            },
-        );
-    }) as std::sync::Arc<dyn Fn(String) + Send + Sync>;
-    let mut jobs = Vec::with_capacity(items.len());
-    for item in items {
-        let direction = direction_for(item.request)?;
-        if matches!(&direction, Direction::Rename { .. }) {
-            return Err("Invalid batch item.".into());
-        }
-        if moving && !matches!(&direction, Direction::Upload { .. }) && item.expected.is_none() {
-            return Err("The remote selection is unavailable. Refresh and try again.".into());
-        }
-        if let Direction::Remote {
-            dest_profile,
-            dest_session,
-            ..
-        } = &direction
-        {
-            remotes.current(dest_profile, Some(*dest_session))?;
-            if moving && dest_profile == profile_id && *dest_session == session_id {
-                return Err("Use a same-host move for this destination.".into());
-            }
-        }
-        let needs_journal = matches!(&direction, Direction::Remote { .. })
-            || (moving && matches!(&direction, Direction::Download { .. }));
-        jobs.push(Transfer {
-            remotes: remotes.clone(),
-            profile: profile_id.to_owned(),
-            session: session_id,
-            direction,
-            replace: false,
-            moving,
-            recovery: needs_journal.then(|| journal.clone()),
-            expected: item.expected,
-            source_changed: moving.then(|| notify.clone()),
-        });
-    }
-    let app = webview.app_handle().clone();
-    let event_id = transfer_id.to_owned();
-    let item_finished = std::sync::Arc::new(move |index| {
-        let _ = app.emit_to(
-            "main",
-            "remote-transfer-batch-item",
-            BatchItemFinished {
-                transfer_id: event_id.clone(),
-                index,
-            },
-        );
-    });
-    let decision_app = webview.app_handle().clone();
-    let decision_id = transfer_id.to_owned();
-    let request_decision = std::sync::Arc::new(move |indices| {
-        preflight::request_decision(&decision_app, &decision_id, indices)
-    });
-    Ok(TransferBatch {
-        _drop_stage: stage,
-        items: jobs,
-        request_decision,
-        item_finished,
-    })
-}
-
-// One queue job owns the whole selection, including its pause/cancel state.
-#[tauri::command]
-pub(crate) async fn remote_transfer_batch(
-    webview: tauri::Webview,
-    profile_id: String,
-    session_id: u32,
-    items: Vec<BatchRequestItem>,
-    transfer_id: String,
-    moving: bool,
-    drop_stage: Option<u64>,
-) -> Result<BatchResult, String> {
-    let remotes = super::manager(&webview)?;
-    let batch = prepare_batch(
-        &webview,
-        ProfileSession::new(&remotes, &profile_id, session_id),
-        items,
-        &transfer_id,
-        moving,
-        drop_stage,
-    )
-    .inspect_err(|_| preflight::ended(&webview.state(), Some(&transfer_id), false))?;
-    let indexed_search = webview
-        .state::<crate::services::indexed_search::IndexedSearchHandle>()
-        .inner()
-        .clone();
-    let queue = webview
-        .state::<crate::services::transfer_manager::TransferManagerHandle>()
-        .inner()
-        .clone();
-    let window = webview.window();
-    let reconcile_jobs = batch.items.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        queue.remote_batch(window, batch, Some(transfer_id))
-    })
-    .await
-    .map_err(|_| "Could not run the remote transfer.".to_owned())??;
-    let mut changed = Vec::new();
-    for item in &result.items {
-        let Some(output) = &item.result else { continue };
-        let Some(job) = reconcile_jobs.get(item.index) else {
-            continue;
-        };
-        if matches!(&job.direction, Direction::Download { .. }) {
-            changed.push(output.path.clone());
-            if let Some(backup) = &output.backup {
-                changed.push(backup.clone());
-            }
-        }
-        if moving {
-            if let Direction::Upload { local_path, .. } = &job.direction {
-                changed.push(local_path.to_string_lossy().into_owned());
-            }
-        }
-    }
-    if !changed.is_empty() {
-        if let Err(error) = indexed_search.queue_reconcile_paths(changed) {
-            crate::app_log!(
-                "Could not queue indexed search reconciliation after remote transfer: {error}"
-            );
-        }
-    }
-    Ok(result)
-}
-
-// Jobs use the same Work queue, pause/cancel controls, and shutdown lifecycle
-// as local transfers. The frontend decides when to offer this command.
-#[tauri::command]
-pub(crate) async fn remote_transfer_file(
-    webview: tauri::Webview,
-    profile_id: String,
-    session_id: u32,
-    request: TransferRequest,
-    transfer_id: Option<String>,
-) -> Result<BatchResult, String> {
-    let remotes = super::manager(&webview)?;
-    let direction = (|| {
-        remotes.current(&profile_id, Some(session_id))?;
-        match direction_for(request)? {
-            direction @ Direction::Rename { .. } => Ok(direction),
-            _ => Err("Invalid move request.".to_owned()),
-        }
-    })()
-    .inspect_err(|_| preflight::ended(&webview.state(), transfer_id.as_deref(), false))?;
-    let queue = webview
-        .state::<crate::services::transfer_manager::TransferManagerHandle>()
-        .inner()
-        .clone();
-    let window = webview.window();
-    let source_changed = {
-        let app = webview.app_handle().clone();
-        let profile = profile_id.clone();
-        Some(std::sync::Arc::new(move |path| {
-            let _ = app.emit_to(
-                "main",
-                "remote-directory-changed",
-                RemoteDirectoryChange {
-                    profile_id: profile.clone(),
-                    session_id,
-                    path,
-                },
-            );
-        }) as std::sync::Arc<dyn Fn(String) + Send + Sync>)
-    };
-    let job = Transfer {
-        remotes,
-        profile: profile_id,
-        session: session_id,
-        direction,
-        replace: false,
-        moving: true,
-        recovery: None,
-        expected: None,
-        source_changed,
-    };
-    tauri::async_runtime::spawn_blocking(move || queue.remote_file(window, job, transfer_id))
-        .await
-        .map_err(|_| "Could not run the remote transfer.".to_owned())?
 }
 
 struct DownloadStage {

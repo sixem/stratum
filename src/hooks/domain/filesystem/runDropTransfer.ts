@@ -113,6 +113,7 @@ export const runDropTransfer = async ({
       {
         mode: plan.mode,
         reviewedOverwrites: plan.reviewedOverwrites,
+        mergeFolders: plan.mergeFolders,
         skippedByPrompt: plan.skippedByPrompt,
         protectedFolder,
       },

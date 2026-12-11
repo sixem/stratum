@@ -84,8 +84,6 @@ impl Drop for StageDirectory {
     fn drop(&mut self) {
         #[cfg(windows)]
         let _ = remove_empty_pinned_directory(&self.handle);
-        #[cfg(not(windows))]
-        let _ = fs::remove_dir(&self.path);
     }
 }
 
@@ -116,10 +114,7 @@ pub(super) fn retry_after_sharing<T>(
 
 pub(crate) fn retry_sharing<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let result = operation();
-    #[cfg(windows)]
-    return retry_after_sharing(result, operation);
-    #[cfg(not(windows))]
-    result
+    retry_after_sharing(result, operation)
 }
 
 #[cfg(windows)]
@@ -183,13 +178,4 @@ pub(crate) fn rename_new(source: &Path, destination: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn rename_new(source: &Path, destination: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(destination) {
-        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(source, destination),
-        Err(error) => Err(error),
-    }
 }

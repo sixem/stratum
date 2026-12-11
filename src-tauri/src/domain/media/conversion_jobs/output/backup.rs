@@ -64,14 +64,6 @@ impl Original {
         check_streams(&file)?;
         remove_by_handle_checked(&file, || check_streams(&file))
     }
-
-    #[cfg(not(windows))]
-    fn remove_backup(&self, path: &Path) -> io::Result<()> {
-        if Original::open(path)?.version != self.version {
-            return Err(io::Error::other("Backup changed during conversion"));
-        }
-        fs::remove_file(path)
-    }
 }
 
 #[cfg(windows)]

@@ -28,28 +28,3 @@ pub use windows::{
     finish_file_cut, get_file_clipboard, set_clipboard_paths, set_clipboard_text,
     set_remote_clipboard,
 };
-
-#[cfg(not(windows))]
-pub fn get_file_clipboard() -> Result<FileClipboard, String> {
-    Err("File clipboard integration requires Windows.".into())
-}
-
-#[cfg(not(windows))]
-pub fn set_clipboard_paths(_: usize, _: Vec<String>, _: ClipboardMode) -> Result<(), String> {
-    Err("File clipboard integration requires Windows.".into())
-}
-
-#[cfg(not(windows))]
-pub fn set_clipboard_text(_: usize, _: String) -> Result<(), String> {
-    Err("Clipboard integration requires Windows.".into())
-}
-
-#[cfg(not(windows))]
-pub fn set_remote_clipboard(_: usize, _: String, _: String, _: Option<u32>) -> Result<u32, String> {
-    Err("Clipboard integration requires Windows.".into())
-}
-
-#[cfg(not(windows))]
-pub fn finish_file_cut(_: usize, _: u32, _: Vec<String>) -> Result<(), String> {
-    Err("File clipboard integration requires Windows.".into())
-}

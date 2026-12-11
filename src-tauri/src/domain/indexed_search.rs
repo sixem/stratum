@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 // Shared indexed-search contracts used by the backend service and frontend
 // command surface. Keeping these shapes together makes the new subsystem
 // easier to scan before the heavier indexing logic lands.
@@ -31,7 +29,6 @@ pub struct IndexedSearchServiceStatus {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IndexedDriveState {
-    Unknown,
     Queued,
     Scanning,
     Ready,

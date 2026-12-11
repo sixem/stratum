@@ -2,7 +2,7 @@
 // The listing scan precomputes a normalized name once per entry for search and sorting.
 use super::super::{
     DirChildrenResult, EntryMeta, FileEntry, ListDirOptions, ListDirResult,
-    ListDirWithParentResult, SortDir, SortKey,
+    ListDirWithParentResult, SortDir, SortKey, SortState,
 };
 use super::places::home_dir;
 use super::sort::{compare_entry_fields, default_sort_state, normalize_name, EntrySortFields};
@@ -85,11 +85,6 @@ fn is_hidden(metadata: &fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
-#[cfg(not(windows))]
-fn is_hidden(_metadata: &fs::Metadata) -> bool {
-    false
-}
-
 fn scan_dir_entry(
     entry: fs::DirEntry,
     name: String,
@@ -110,8 +105,6 @@ fn scan_dir_entry(
         use std::os::windows::fs::FileTypeExt;
         file_type.is_dir() || file_type.is_symlink_dir()
     };
-    #[cfg(not(windows))]
-    let is_dir = file_type.is_dir();
     if filters.has_filters()
         && ((is_dir && filters.has_size()) || !filters.matches_type(&normalized_name, is_dir))
     {
@@ -166,112 +159,211 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
     let generation = start_list_dir_generation(options.pane, options.generation)?;
     let sort = options.sort.unwrap_or_else(default_sort_state);
     let search = FileSearch::parse(options.search.as_deref().unwrap_or_default());
-    let name_query = normalize_name(&search.name_query);
     let fast = options.fast.unwrap_or(false);
-    let show_hidden = options.show_hidden.unwrap_or(true);
     // For size/modified sorts we need file metadata, but keep folders name-sorted.
     let include_meta =
         options.include_meta.unwrap_or(false) || (!fast && !matches!(sort.key, SortKey::Name));
-    let mut capture_snapshot = options.capture_name_snapshot.unwrap_or(false)
-        && generation.is_some()
-        && sort.key == SortKey::Name
-        && !include_meta
-        && !search.filters.has_filters();
+    let query = ListQuery {
+        name_query: normalize_name(&search.name_query),
+        filters: search.filters,
+        target,
+        pane: options.pane as usize,
+        generation,
+        sort,
+        show_hidden: options.show_hidden.unwrap_or(true),
+        include_meta,
+        snapshot_generation: options.snapshot_generation,
+    };
+    // A name-only listing can be kept and filtered again without a new scan.
+    let name_only = query.generation.is_some()
+        && query.sort.key == SortKey::Name
+        && !query.include_meta
+        && !query.filters.has_filters();
 
     // Only reuse a complete listing explicitly identified by this pane. A
     // forced refresh or a metadata-dependent query always scans the folder.
-    if let Some(snapshot_generation) = options.snapshot_generation.filter(|_| {
-        generation.is_some()
-            && sort.key == SortKey::Name
-            && !include_meta
-            && !search.filters.has_filters()
-    }) {
-        let snapshot = name_snapshots()[options.pane as usize]
-            .lock_or_recover()
-            .clone();
-        if let Some(snapshot) = snapshot.filter(|snapshot| {
-            snapshot.generation == snapshot_generation
-                && snapshot.path == target
-                && snapshot.direction == sort.dir
-                && snapshot.show_hidden == show_hidden
-        }) {
-            let mut entries = Vec::new();
-            for (index, entry) in snapshot.entries.iter().enumerate() {
-                if should_cancel_list_dir(generation, index) {
-                    return Err(LIST_DIR_CANCEL_MESSAGE.into());
-                }
-                if entry.normalized_name.contains(&name_query) {
-                    entries.push(entry.file_entry.clone());
-                }
-            }
-            if is_list_dir_generation_stale(generation) {
-                return Err(LIST_DIR_CANCEL_MESSAGE.into());
-            }
-            return Ok(ListDirResult {
-                entries,
-                total_count: snapshot.total_count,
-                unsupported_name_count: snapshot.unsupported_name_count,
-            });
+    if name_only {
+        if let Some(result) = query.list_from_snapshot() {
+            return result;
         }
     }
 
-    let entries = fs::read_dir(&target).map_err(|err| err.to_string())?;
-    let mut items = Vec::new();
-    let mut total_count = 0;
-    let mut unsupported_name_count = 0;
-    let mut snapshot_bytes = 0usize;
-
-    for (scanned, entry) in entries.enumerate() {
-        if should_cancel_list_dir(generation, scanned) {
-            return Err(LIST_DIR_CANCEL_MESSAGE.into());
-        }
-        let entry = match entry {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        // On Windows the attributes come with the directory read, so this adds no file access.
-        if !show_hidden && entry.metadata().is_ok_and(|metadata| is_hidden(&metadata)) {
-            continue;
-        }
-        total_count += 1;
-        // Only expose names that both JSON and the Windows Shell can address exactly.
-        let Ok(name) = entry.file_name().into_string() else {
-            unsupported_name_count += 1;
-            continue;
-        };
-        #[cfg(windows)]
-        if !crate::platform::windows::file_names::plain_component(&name) {
-            unsupported_name_count += 1;
-            continue;
-        }
-
-        if let Some(scanned_entry) = scan_dir_entry(
-            entry,
-            name,
-            include_meta,
-            if capture_snapshot { "" } else { &name_query },
-            &search.filters,
-        ) {
-            if capture_snapshot {
-                snapshot_bytes = snapshot_bytes
-                    .saturating_add(std::mem::size_of::<ScannedEntry>())
-                    .saturating_add(scanned_entry.file_entry.name.len())
-                    .saturating_add(scanned_entry.file_entry.path.len())
-                    .saturating_add(scanned_entry.normalized_name.len());
-            }
-            items.push(scanned_entry);
-            if capture_snapshot
-                && (items.len() > NAME_SNAPSHOT_ENTRY_LIMIT
-                    || snapshot_bytes > NAME_SNAPSHOT_BYTE_LIMIT)
-            {
-                capture_snapshot = false;
-                items.retain(|item| item.normalized_name.contains(&name_query));
-            }
-        }
-    }
-    if is_list_dir_generation_stale(generation) {
+    let capture_snapshot = options.capture_name_snapshot.unwrap_or(false) && name_only;
+    let mut scan = query.scan(capture_snapshot)?;
+    if is_list_dir_generation_stale(query.generation) {
         return Err(LIST_DIR_CANCEL_MESSAGE.into());
     }
+    sort_scanned(&mut scan.items, &query.sort);
+
+    // Navigation can change while a large result is being sorted.
+    if is_list_dir_generation_stale(query.generation) {
+        return Err(LIST_DIR_CANCEL_MESSAGE.into());
+    }
+    query.store_snapshot(&scan);
+    let Scan {
+        items,
+        total_count,
+        unsupported_name_count,
+        capture_snapshot,
+    } = scan;
+    Ok(ListDirResult {
+        entries: items
+            .into_iter()
+            .filter(|item| !capture_snapshot || item.normalized_name.contains(&query.name_query))
+            .map(|item| item.file_entry)
+            .collect(),
+        total_count,
+        unsupported_name_count,
+    })
+}
+
+// The resolved options of one list_dir call.
+struct ListQuery {
+    target: PathBuf,
+    pane: usize,
+    generation: Option<ScanGeneration>,
+    sort: SortState,
+    filters: FileSearchFilters,
+    name_query: String,
+    show_hidden: bool,
+    include_meta: bool,
+    snapshot_generation: Option<u64>,
+}
+
+// What one directory scan found. While `capture_snapshot` holds, `items` keeps
+// every name, so the listing can be cached and filtered later.
+struct Scan {
+    items: Vec<ScannedEntry>,
+    total_count: usize,
+    unsupported_name_count: usize,
+    capture_snapshot: bool,
+}
+
+impl ListQuery {
+    // Filters this pane's cached listing when it matches the request exactly.
+    fn list_from_snapshot(&self) -> Option<Result<ListDirResult, String>> {
+        let snapshot_generation = self.snapshot_generation?;
+        let snapshot = name_snapshots()[self.pane].lock_or_recover().clone()?;
+        if snapshot.generation != snapshot_generation
+            || snapshot.path != self.target
+            || snapshot.direction != self.sort.dir
+            || snapshot.show_hidden != self.show_hidden
+        {
+            return None;
+        }
+        let mut entries = Vec::new();
+        for (index, entry) in snapshot.entries.iter().enumerate() {
+            if should_cancel_list_dir(self.generation, index) {
+                return Some(Err(LIST_DIR_CANCEL_MESSAGE.into()));
+            }
+            if entry.normalized_name.contains(&self.name_query) {
+                entries.push(entry.file_entry.clone());
+            }
+        }
+        if is_list_dir_generation_stale(self.generation) {
+            return Some(Err(LIST_DIR_CANCEL_MESSAGE.into()));
+        }
+        Some(Ok(ListDirResult {
+            entries,
+            total_count: snapshot.total_count,
+            unsupported_name_count: snapshot.unsupported_name_count,
+        }))
+    }
+
+    // Reads the folder once. A snapshot capture stops, and the name filter is
+    // applied, as soon as the listing grows past the snapshot limits.
+    fn scan(&self, mut capture_snapshot: bool) -> Result<Scan, String> {
+        let entries = fs::read_dir(&self.target).map_err(|err| err.to_string())?;
+        let mut items = Vec::new();
+        let mut total_count = 0;
+        let mut unsupported_name_count = 0;
+        let mut snapshot_bytes = 0usize;
+
+        for (scanned, entry) in entries.enumerate() {
+            if should_cancel_list_dir(self.generation, scanned) {
+                return Err(LIST_DIR_CANCEL_MESSAGE.into());
+            }
+            let entry = match entry {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            // On Windows the attributes come with the directory read, so this adds no file access.
+            if !self.show_hidden && entry.metadata().is_ok_and(|metadata| is_hidden(&metadata)) {
+                continue;
+            }
+            total_count += 1;
+            // Only expose names that both JSON and the Windows Shell can address exactly.
+            let Ok(name) = entry.file_name().into_string() else {
+                unsupported_name_count += 1;
+                continue;
+            };
+            #[cfg(windows)]
+            if !crate::platform::windows::file_names::plain_component(&name) {
+                unsupported_name_count += 1;
+                continue;
+            }
+
+            if let Some(scanned_entry) = scan_dir_entry(
+                entry,
+                name,
+                self.include_meta,
+                if capture_snapshot {
+                    ""
+                } else {
+                    &self.name_query
+                },
+                &self.filters,
+            ) {
+                if capture_snapshot {
+                    snapshot_bytes = snapshot_bytes
+                        .saturating_add(std::mem::size_of::<ScannedEntry>())
+                        .saturating_add(scanned_entry.file_entry.name.len())
+                        .saturating_add(scanned_entry.file_entry.path.len())
+                        .saturating_add(scanned_entry.normalized_name.len());
+                }
+                items.push(scanned_entry);
+                if capture_snapshot
+                    && (items.len() > NAME_SNAPSHOT_ENTRY_LIMIT
+                        || snapshot_bytes > NAME_SNAPSHOT_BYTE_LIMIT)
+                {
+                    capture_snapshot = false;
+                    items.retain(|item| item.normalized_name.contains(&self.name_query));
+                }
+            }
+        }
+        Ok(Scan {
+            items,
+            total_count,
+            unsupported_name_count,
+            capture_snapshot,
+        })
+    }
+
+    // Keeps a complete name-sorted listing for this pane, unless a newer
+    // listing has started since.
+    fn store_snapshot(&self, scan: &Scan) {
+        let Some((_, value)) = self
+            .generation
+            .filter(|_| scan.capture_snapshot && scan.items.len() <= NAME_SNAPSHOT_ENTRY_LIMIT)
+        else {
+            return;
+        };
+        let mut slot = name_snapshots()[self.pane].lock_or_recover();
+        if !is_list_dir_generation_stale(self.generation) {
+            *slot = Some(Arc::new(NameSnapshot {
+                path: self.target.clone(),
+                direction: self.sort.dir,
+                show_hidden: self.show_hidden,
+                generation: self.snapshot_generation.unwrap_or(value),
+                entries: scan.items.clone(),
+                total_count: scan.total_count,
+                unsupported_name_count: scan.unsupported_name_count,
+            }));
+        }
+    }
+}
+
+fn sort_scanned(items: &mut [ScannedEntry], sort: &SortState) {
     if items.len() > 1 {
         items.sort_by(|left, right| {
             compare_entry_fields(
@@ -289,40 +381,10 @@ pub fn list_dir(path: String, options: Option<ListDirOptions>) -> Result<ListDir
                     size: right.file_entry.size,
                     modified: right.file_entry.modified,
                 },
-                &sort,
+                sort,
             )
         });
     }
-
-    // Navigation can change while a large result is being sorted.
-    if is_list_dir_generation_stale(generation) {
-        return Err(LIST_DIR_CANCEL_MESSAGE.into());
-    }
-    if let Some((_, value)) =
-        generation.filter(|_| capture_snapshot && items.len() <= NAME_SNAPSHOT_ENTRY_LIMIT)
-    {
-        let mut slot = name_snapshots()[options.pane as usize].lock_or_recover();
-        if !is_list_dir_generation_stale(generation) {
-            *slot = Some(Arc::new(NameSnapshot {
-                path: target,
-                direction: sort.dir,
-                show_hidden,
-                generation: options.snapshot_generation.unwrap_or(value),
-                entries: items.clone(),
-                total_count,
-                unsupported_name_count,
-            }));
-        }
-    }
-    Ok(ListDirResult {
-        entries: items
-            .into_iter()
-            .filter(|item| !capture_snapshot || item.normalized_name.contains(&name_query))
-            .map(|item| item.file_entry)
-            .collect(),
-        total_count,
-        unsupported_name_count,
-    })
 }
 
 pub fn list_dir_with_parent(
@@ -400,8 +462,6 @@ pub fn stat_dir_children(
                 use std::os::windows::fs::FileTypeExt;
                 file_type.is_dir() || file_type.is_symlink_dir()
             };
-            #[cfg(not(windows))]
-            let is_dir = file_type.is_dir();
             let (size, modified) = if is_dir {
                 (None, None)
             } else {

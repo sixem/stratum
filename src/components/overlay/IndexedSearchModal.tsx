@@ -62,10 +62,11 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
   const modalRef = useRef<HTMLDivElement | null>(null);
   const shouldCloseRef = useRef(false);
   const returningFromGalleryRef = useRef(false);
+  const { onOpenFolderNewTab } = menuActions;
   const openFolderInNewTab = useCallback((path: string) => {
     closeModal();
-    menuActions.onOpenFolderNewTab(path);
-  }, [closeModal, menuActions.onOpenFolderNewTab]);
+    onOpenFolderNewTab(path);
+  }, [closeModal, onOpenFolderNewTab]);
 
   const {
     driveStatuses,

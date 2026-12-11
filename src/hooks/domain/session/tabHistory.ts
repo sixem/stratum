@@ -97,11 +97,14 @@ export const useTabHistory = ({
   const canGoBack = useMemo(() => {
     if (!activeTabId) return false;
     return Boolean(historyRef.current.get(activeTabId)?.back.length);
+    // History lives in a ref; version is bumped on every change to it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId, version]);
 
   const canGoForward = useMemo(() => {
     if (!activeTabId) return false;
     return Boolean(historyRef.current.get(activeTabId)?.forward.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId, version]);
 
   useEffect(() => {

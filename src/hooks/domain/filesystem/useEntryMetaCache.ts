@@ -218,9 +218,10 @@ export const useEntryMetaCache = ({ loadIdRef, perf }: UseEntryMetaCacheOptions)
   );
 
   useEffect(() => {
+    const metaUpdates = metaUpdatesRef.current;
     return () => {
       clearMetaFlushTimer();
-      metaUpdatesRef.current.clear();
+      metaUpdates.clear();
       if (watchMetaTimerRef.current != null) window.clearTimeout(watchMetaTimerRef.current);
       watchMetaTimerRef.current = null;
       watchQueue.clear();
