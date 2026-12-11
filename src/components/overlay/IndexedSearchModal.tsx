@@ -5,9 +5,10 @@
 // indexedSearchModal/.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 
-import { LibraryIcon, TabCloseIcon } from "@/components/icons";
 import { ContextMenu } from "@/components/overlay/ContextMenu";
 import { createIndexedGalleryLookup } from "@/components/overlay/indexedSearchModal/indexedSearchGallery";
+import { IndexedSearchField } from "@/components/overlay/indexedSearchModal/IndexedSearchField";
+import { summarizeIndexedSearch } from "@/components/overlay/indexedSearchModal/indexedSearchSummary";
 import { IndexedSearchDriveList } from "@/components/overlay/indexedSearchModal/IndexedSearchDriveList";
 import { IndexedSearchResultsList } from "@/components/overlay/indexedSearchModal/IndexedSearchResultsList";
 import { IndexedSearchSelectionDetail } from "@/components/overlay/indexedSearchModal/IndexedSearchSelectionDetail";
@@ -17,14 +18,11 @@ import { useIndexedSearchSelection } from "@/components/overlay/indexedSearchMod
 import { useIndexedSearchStatus } from "@/components/overlay/indexedSearchModal/useIndexedSearchStatus";
 import { OverlayPanelHeader } from "@/components/overlay/OverlayPanelHeader";
 import { TooltipWrapper } from "@/components/overlay/Tooltip";
-import { PressButton } from "@/components/primitives";
-import { FileFilterHint } from "@/components/primitives/FileFilterHint";
 import { useModalFocusTrap } from "@/hooks";
 import { useDragOutHandler } from "@/hooks/ui/inputs/useDragOutHandler";
 import { isPlainEscape, releaseInputFocusOnEscape } from "@/hooks/ui/inputs/inputFocus";
 import type { PreviewGallerySource, PreviewSourceBindings } from "@/hooks/ui/view/useQuickPreview";
 import type { ThumbnailRequestOptions } from "@/types";
-import { formatCount, formatIndexedSearchServiceState, isIndexedDriveActiveState } from "@/lib";
 import { useIndexedSearchUiStore, useSettingsStore } from "@/modules";
 import { DialogCloseButton } from "./DialogCloseButton";
 
@@ -56,7 +54,6 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
   });
 
   const titleId = useId();
-  const filterHintId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
@@ -77,14 +74,8 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
     statusLoading,
     visibleDriveInfo,
   } = useIndexedSearchStatus(open);
-  const hasSavedDrive = driveStatuses.some(({ state }) => state === "saved" || state === "ready");
-  const hasSearchableDrive = (serviceStatus?.searchableDriveCount ?? Number(hasSavedDrive)) > 0;
-  const checkingIndex = statusLoading || serviceStatus?.state === "starting";
-  const buildingIndex = serviceStatus?.state === "scanning" || driveStatuses.some(
-    ({ state }) => isIndexedDriveActiveState(state) || state === "rescanrequired",
-  );
-  const indexUnavailable = serviceStatus?.state === "disabled" || serviceStatus?.state === "error";
-  const catalogPending = !indexUnavailable && !hasSearchableDrive && (checkingIndex || buildingIndex);
+  const { checkingIndex, catalogPending, indexError, serviceMetaLabel } =
+    summarizeIndexedSearch(serviceStatus, driveStatuses, statusLoading, statusError);
   const {
     results,
     resultIndexes,
@@ -202,24 +193,6 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
 
   if (!open) return null;
 
-  const totalIndexedEntries = driveStatuses.reduce((total, status) => {
-    return total + Math.max(0, status.entryCount ?? 0);
-  }, 0);
-  const serviceError = serviceStatus?.state === "error"
-    ? serviceStatus.activityLabel?.trim() || "Indexed search is unavailable."
-    : null;
-  const indexError = statusError ?? serviceError;
-  const serviceMetaLabel =
-    indexUnavailable
-      ? formatIndexedSearchServiceState(serviceStatus)
-      : catalogPending
-        ? checkingIndex ? "Checking index…" : "Building index"
-        : totalIndexedEntries > 0
-          ? `${formatCount(totalIndexedEntries)} indexed entries`
-          : hasSearchableDrive || hasSavedDrive
-            ? "Index ready"
-            : formatIndexedSearchServiceState(serviceStatus);
-
   return (
     <div
       className="indexed-search-modal"
@@ -253,40 +226,7 @@ export const IndexedSearchModal = ({ menuActions, preview, previewOpen, onOpenGa
           actions={<DialogCloseButton onClose={closeModal} />}
         />
 
-        <div className="indexed-search-field">
-          <div className="indexed-search-searchbox">
-            <FileFilterHint id={filterHintId}><LibraryIcon className="indexed-search-searchbox-icon" /></FileFilterHint>
-            <input
-              ref={inputRef}
-              type="search"
-              className="indexed-search-input"
-              value={query}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              placeholder="Search files and folders…"
-              aria-label="Search indexed files and folders"
-              aria-describedby={filterHintId}
-              spellCheck={false}
-              autoComplete="off"
-              onKeyDown={handleSearchKeyDown}
-            />
-            {query.length > 0 ? (
-              <TooltipWrapper text="Clear search">
-                <PressButton
-                  type="button"
-                  className="indexed-search-clear"
-                  aria-label="Clear search"
-                  pressOnPointerDown={false}
-                  onClick={() => {
-                    setQuery("");
-                    inputRef.current?.focus();
-                  }}
-                >
-                  <TabCloseIcon />
-                </PressButton>
-              </TooltipWrapper>
-            ) : null}
-          </div>
-        </div>
+        <IndexedSearchField inputRef={inputRef} query={query} onQueryChange={setQuery} onKeyDown={handleSearchKeyDown} />
 
         <div className="indexed-search-body">
           <IndexedSearchResultsList

@@ -103,11 +103,17 @@ pub(super) fn execute_copy_manifest_root(
         } else {
             None
         };
-        // Folders merge unless the user chose to replace the whole folder.
+        // A root folder merges only when the user chose Merge for it, or when an
+        // earlier root of this batch made that folder (the plan reviewed the
+        // files that clash). Inside a merge, folders meeting folders merge too,
+        // as they do for moves.
         if entry.kind == TransferEntryKind::Directory
             && existing == Some(TransferEntryKind::Directory)
             && !skip
             && expected.is_none()
+            && (entry.source != root.source
+                || decisions.merge_roots.contains(&root.source)
+                || decisions.batch_folders.contains(&entry.destination))
         {
             remaining = rest;
             continue;
@@ -202,6 +208,9 @@ pub(super) fn execute_copy_manifest_root(
                 decisions.published.remove(path);
             }
         }
+    }
+    if root.kind == TransferEntryKind::Directory && outcome.copied_root {
+        decisions.batch_folders.insert(root.destination.clone());
     }
     Ok(outcome)
 }

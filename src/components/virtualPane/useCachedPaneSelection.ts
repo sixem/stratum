@@ -3,7 +3,7 @@
 // back restores it, so a refresh or a round trip keeps what the user picked.
 import { useLayoutEffect } from "react";
 import { useSelection } from "@/hooks/ui/selection/useSelection";
-import { remoteSelectionCache } from "../remote/remoteViewCache";
+import { paneSelectionCache } from "./paneViewCache";
 
 export type PaneSelection = ReturnType<typeof useSelection>;
 
@@ -13,14 +13,14 @@ export function useCachedPaneSelection(paths: string[], resetKey: string, cacheK
   // Restore once on entry; the selection hook prunes missing paths on refresh.
   // setSelection changes with the listing, which must not restore again.
   useLayoutEffect(() => {
-    const saved = remoteSelectionCache.get(cacheKey);
+    const saved = paneSelectionCache.get(cacheKey);
     if (saved) setSelection(saved.paths, saved.anchor ?? undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey]);
   useLayoutEffect(() => () => {
     const snapshot = [...getSelectionSnapshot()];
     const estimatedBytes = snapshot.reduce((bytes, path) => bytes + 64 + path.length * 2, 64);
-    remoteSelectionCache.set(cacheKey, { paths: snapshot, anchor: getAnchorPath() }, estimatedBytes);
+    paneSelectionCache.set(cacheKey, { paths: snapshot, anchor: getAnchorPath() }, estimatedBytes);
   }, [cacheKey, getSelectionSnapshot, getAnchorPath]);
   return selection;
 }

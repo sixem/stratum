@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { listDeviceFolder, type DeviceFolder } from "@/api/devices";
 import { toMessage } from "@/lib/fsUtils";
-import { RemoteViewCache } from "@/components/remote/remoteViewCache";
+import { PaneViewCache } from "@/components/virtualPane/paneViewCache";
 import type { DeviceLocation } from "@/types/tabs";
 
-const listings = new RemoteViewCache<DeviceFolder>(32, 16 * 1024 * 1024);
+const listings = new PaneViewCache<DeviceFolder>(32, 16 * 1024 * 1024);
 
 type Result = { request: string; data?: DeviceFolder; error?: string };
 

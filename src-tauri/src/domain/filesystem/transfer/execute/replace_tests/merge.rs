@@ -157,10 +157,26 @@ fn copy_replaces_a_whole_folder_only_when_its_root_is_approved() {
         b"old"
     );
 
-    // Without a decision for the root, the copy merges.
+    // Without a choice for the root, the copy leaves the folder alone.
     fs::write(f.destination.join("kept"), b"kept").unwrap();
     fs::remove_file(f.destination.join("incoming")).unwrap();
     let report = f.copy(false, None, None).unwrap();
+    assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+    assert!(!f.destination.join("incoming").exists());
+
+    // A root chosen for merging keeps what is there and adds what is new.
+    let report = copy_entries(
+        vec![f.source.to_string_lossy().into_owned()],
+        f.target.to_string_lossy().into_owned(),
+        Some(CopyOptions {
+            merge_folders: Some([f.source.clone()].into()),
+            ..Default::default()
+        }),
+        None,
+        None,
+    )
+    .unwrap();
     assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(fs::read(f.destination.join("kept")).unwrap(), b"kept");
+    assert_eq!(fs::read(f.destination.join("incoming")).unwrap(), b"new");
 }

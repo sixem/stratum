@@ -1,8 +1,8 @@
 // Plans drag-and-drop transfers before the UI asks questions or starts backend work.
 // Keeping this logic separate helps the hook stay focused on event wiring and hover state.
 import { equivalentDropNames, inspectOverwriteTargets, matchingDropPaths, plainDirectories, planCopyEntries } from "@/api";
-import { resolveCopyConflicts } from "./copyConflictResolution";
-import { isInsideFolder, resolveFolderConflicts } from "./folderConflictResolution";
+import { isInsideFolder, reviewConflicts } from "./conflicts/reviewConflicts";
+import type { PromptStoreLike } from "./conflicts/types";
 import type { ReviewedOverwrites } from "@/types/fs";
 import {
   buildDropCandidate,
@@ -12,12 +12,7 @@ import {
   normalizeDropPath,
 } from "@/lib";
 import type { DropCandidate } from "@/lib";
-import type { PromptConfig } from "@/modules";
 import type { TransferMode } from "@/types";
-
-type PromptStoreLike = {
-  showPrompt: (prompt: PromptConfig) => void;
-};
 
 export type PlannedDropItem = {
   candidate: DropCandidate;
@@ -129,23 +124,25 @@ export const resolveDropTransferConflicts = async (
       sourcePath: item.candidate.path, destinationPath: item.destination, destinationVersion: duplicate ? null : version,
     }] : [];
   });
-  // Folders landing on folders first choose Merge, Replace or Skip. Files
-  // that clash inside a merged folder then join the per-file review.
+  // A folder landing on a folder is reviewed as a whole first. The files that
+  // clash inside the merged ones are planned only after that choice.
   const occupied = conflicts.filter(conflict => conflict.destinationVersion != null);
   const kinds = occupied.length
     ? await plainDirectories(occupied.flatMap(conflict => [conflict.sourcePath, conflict.destinationPath]))
     : [];
   const folders = occupied.filter((_, index) => kinds[index * 2] && kinds[index * 2 + 1]);
-  const folderChoices = folders.length ? await resolveFolderConflicts(folders, promptStore) : new Map();
-  if (!folderChoices) return null;
-  const merged = [...folderChoices].flatMap(([source, choice]) => choice === "merge" ? [source] : []);
-  const nested = merged.length ? (await planCopyEntries(merged, plan.destination)).conflicts : [];
-  const decisions = await resolveCopyConflicts(
-    [...conflicts.filter(conflict => !folderChoices.has(conflict.sourcePath)), ...nested],
+  const folderSources = new Set(folders.map(folder => folder.sourcePath));
+  const review = await reviewConflicts({
+    folders,
+    fileConflicts: async (merged) => [
+      ...conflicts.filter(conflict => !folderSources.has(conflict.sourcePath)),
+      ...(merged.length ? (await planCopyEntries(merged, plan.destination)).conflicts : []),
+    ],
     promptStore,
-    seen.size < plan.items.length,
-  );
-  if (!decisions) return null;
+    lastApprovedWins: seen.size < plan.items.length,
+  });
+  if (!review) return null;
+  const { folderChoices, fileDecisions: decisions } = review;
   // Choose one source per destination before a move can retire any originals.
   const skipped = new Set([
     ...decisions.filter(choice => choice.action === "skip").map(choice => choice.sourcePath),

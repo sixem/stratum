@@ -1,5 +1,5 @@
-// Bounded in-memory state for returning to remote folders during a session.
-export class RemoteViewCache<T> {
+// Bounded in-memory state for returning to remote and phone folders during a session.
+export class PaneViewCache<T> {
   private entries = new Map<string, { value: T; cost: number }>();
   private cost = 0;
   private readonly maxEntries: number;
@@ -38,6 +38,6 @@ export class RemoteViewCache<T> {
   }
 }
 
-export type RemoteSelectionSnapshot = { paths: string[]; anchor: string | null };
-export const remoteSelectionCache = new RemoteViewCache<RemoteSelectionSnapshot>(64, 8 * 1024 * 1024);
-export const remoteScrollCache = new RemoteViewCache<number>(128, 128);
+export type PaneSelectionSnapshot = { paths: string[]; anchor: string | null };
+export const paneSelectionCache = new PaneViewCache<PaneSelectionSnapshot>(64, 8 * 1024 * 1024);
+export const paneScrollCache = new PaneViewCache<number>(128, 128);

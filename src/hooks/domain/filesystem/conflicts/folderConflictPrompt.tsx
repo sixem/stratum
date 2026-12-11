@@ -1,14 +1,7 @@
 // Asks what to do with each incoming folder whose name is already a folder at
 // the destination. Merge is the default; files that clash inside a merged
 // folder are reviewed afterwards, one at a time, before anything is moved.
-import type { PromptConfig } from "@/modules/promptStore";
-
-type PromptStoreLike = {
-  showPrompt: (prompt: PromptConfig) => void;
-};
-
-export type FolderConflict = { sourcePath: string; destinationPath: string };
-export type FolderConflictChoice = "merge" | "replace" | "skip";
+import type { FolderConflict, FolderConflictChoice, PromptStoreLike } from "./types";
 
 type FolderAnswer = { choice: FolderConflictChoice; forAll: boolean };
 
@@ -61,8 +54,3 @@ export const resolveFolderConflicts = async (
   }
   return choices;
 };
-
-// Whether a planned conflict sits inside a selected folder. The planner builds
-// nested paths from the selected path itself, so the prefix matches exactly.
-export const isInsideFolder = (path: string, folder: string) =>
-  path.startsWith(folder) && /[\\/]/.test(path[folder.length] ?? "");

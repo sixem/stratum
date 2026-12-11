@@ -83,6 +83,7 @@ fn alias_cannot_turn_a_copy_or_move_into_replacement_of_its_source_tree() {
                 Some(approved.clone()),
             )],
             work: None,
+            merge_folders: None,
         }),
         None,
         None,
@@ -222,6 +223,7 @@ fn changing_the_target_alias_during_copy_leaves_both_locations_intact() {
         Some(CopyOptions {
             decisions: vec![overwrite(&f.source, &destination, Some(version))],
             work: None,
+            merge_folders: None,
         }),
         Some(&mut rebind),
         None,
@@ -278,6 +280,7 @@ fn a_folder_with_a_full_length_name_stays_recoverable_at_the_reported_path() {
                 Some(OverwriteVersion::read(&destination).unwrap()),
             )],
             work: None,
+            merge_folders: None,
         }),
         None,
         None,

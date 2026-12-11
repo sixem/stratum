@@ -10,10 +10,7 @@ use super::super::common::{
 use super::super::is_transfer_cancelled;
 use super::super::recovery::OverwriteJournal;
 use super::super::strategy::classify_transfer_root;
-use super::progress::emit_path_progress;
-use super::transfer::{
-    execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
-};
+use super::transfer::{land_root, Landed};
 use crate::domain::filesystem::{
     EntryIdentity, MovedTransferEntry, TransferOptions, TransferReport,
 };
@@ -106,38 +103,20 @@ impl FolderMerge<'_, '_> {
             return Ok(false);
         }
 
-        let BatchPosition { processed, total } = self.position;
-        if strategy.use_fast_move && !strategy.overwrite {
-            emit_path_progress(
-                &strategy.source,
-                processed,
-                total,
-                &mut self.callbacks.on_progress,
-            );
-            if let FastMoveOutcome::Moved(identity) = execute_fast_move_root(
-                &strategy.source,
-                &strategy.destination,
-                None,
-                &mut self.callbacks.on_control,
-            )? {
-                self.record_move(&strategy.source, &strategy.destination, identity);
-                return Ok(true);
-            }
-        }
-
-        match execute_transfer_root(
+        match land_root(
             self.journal,
             &strategy,
             None,
+            false,
             self.position,
             self.callbacks,
             self.report,
         )? {
-            TransferOutcome::Moved(identity) => {
+            Landed::Moved(identity) => {
                 self.record_move(&strategy.source, &strategy.destination, identity);
                 Ok(true)
             }
-            TransferOutcome::Copied => {
+            Landed::Copied => {
                 self.report.published = true;
                 // A move that copied but kept its source already reported why.
                 if strategy.should_move {

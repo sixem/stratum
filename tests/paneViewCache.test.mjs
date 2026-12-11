@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RemoteViewCache } from "../src/components/remote/remoteViewCache.ts";
+import { PaneViewCache } from "../src/components/virtualPane/paneViewCache.ts";
 
-test("remote view state is bounded and recently used folders remain cached", () => {
-  const cache = new RemoteViewCache(2, 5);
+test("pane view state is bounded and recently used folders remain cached", () => {
+  const cache = new PaneViewCache(2, 5);
   cache.set("host-session-a", ["a"], 2);
   cache.set("host-session-b", ["b"], 2);
   assert.deepEqual(cache.get("host-session-a"), ["a"]);

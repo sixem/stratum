@@ -118,6 +118,8 @@ export type CopyConflictChoice = Pick<CopyConflict, "sourcePath" | "destinationP
 export type CopyOptions = {
   decisions: CopyConflictChoice[];
   work?: CopyPlan["work"];
+  // Folder sources that merge into an existing folder of the same name.
+  mergeFolders?: string[];
 };
 
 export type TransferMode = "copy" | "move" | "auto";

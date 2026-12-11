@@ -2,7 +2,7 @@
 use super::workers::{run_blocking, run_blocking_value};
 use crate::domain::media::{conversion_jobs, file_icons, images, thumbs};
 use crate::services::preview_protocol::PreviewGrants;
-use crate::services::transfer_manager;
+use crate::services::{ffmpeg_setup, transfer_manager};
 use std::path::Path;
 
 #[tauri::command]
@@ -124,4 +124,23 @@ pub async fn convert_media_entries(
 ) -> Result<conversion_jobs::ConversionReport, String> {
     let manager = transfer_manager.inner().clone();
     run_blocking(move || manager.convert_media_entries(window, items, transfer_id)).await
+}
+
+// Runs FFmpeg to verify it, so the frontend calls this only when a feature needs it.
+#[tauri::command]
+pub async fn get_ffmpeg_status(ffmpeg_path: Option<String>) -> ffmpeg_setup::FfmpegStatus {
+    tauri::async_runtime::spawn_blocking(move || {
+        ffmpeg_setup::ffmpeg_status(ffmpeg_path.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| ffmpeg_setup::FfmpegStatus {
+        message: Some("Couldn't check FFmpeg on this computer.".into()),
+        ..Default::default()
+    })
+}
+
+// Installs FFmpeg for the current user with winget. Can take a few minutes.
+#[tauri::command]
+pub async fn install_ffmpeg() -> Result<(), String> {
+    ffmpeg_setup::install_with_winget().await
 }

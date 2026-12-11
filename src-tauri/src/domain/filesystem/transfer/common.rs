@@ -5,7 +5,7 @@ use crate::domain::filesystem::{
     CopyAction, CopyOptions, TransferControlCallback, TransferProgressCallback,
     TransferProgressUpdate,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -72,6 +72,11 @@ pub(crate) struct CopyExecution {
 pub(super) struct CopyDecisions {
     pub by_destination: HashMap<PathBuf, HashMap<PathBuf, CopyAction>>,
     pub published: super::OverwriteTargets,
+    // Root folders that merge into an existing folder of the same name.
+    pub merge_roots: HashSet<PathBuf>,
+    // Root folders this batch has copied or merged so far. A later root of the
+    // same name merges into them.
+    pub batch_folders: HashSet<PathBuf>,
 }
 
 pub(crate) fn path_exists(path: &Path) -> bool {
@@ -247,8 +252,12 @@ pub(crate) fn destination_kind(
 
 impl CopyDecisions {
     pub fn new(options: Option<CopyOptions>) -> Self {
-        let mut decisions = Self::default();
-        for choice in options.unwrap_or_default().decisions {
+        let options = options.unwrap_or_default();
+        let mut decisions = Self {
+            merge_roots: options.merge_folders.unwrap_or_default(),
+            ..Self::default()
+        };
+        for choice in options.decisions {
             decisions
                 .by_destination
                 .entry(choice.destination_path)

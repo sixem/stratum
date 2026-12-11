@@ -19,8 +19,8 @@ import type { ContextMenuItem, SortState, ViewMode } from "@/types";
 import { toMessage } from "@/lib/fsUtils";
 import { staticLookupSource } from "@/lib/lookupStore";
 import { remoteParent } from "@/lib/remotePaths";
-import { remoteScrollCache } from "../remote/remoteViewCache";
-import { selectedRemoteEntries } from "../remote/remoteSelection";
+import { paneScrollCache } from "../virtualPane/paneViewCache";
+import { entriesForPaths } from "../virtualPane/entriesForPaths";
 import { useCachedPaneSelection } from "../virtualPane/useCachedPaneSelection";
 import { selectPaneViewSettings } from "../virtualPane/paneViewSettings";
 import { handleSelectAllOrClear, useVirtualPaneKeyboard } from "../virtualPane/useVirtualPaneKeyboard";
@@ -67,7 +67,7 @@ export function DeviceEntries(props: Props) {
   useLayoutEffect(() => { onSelection(selection.selected); }, [onSelection, selection.selected]);
 
   const copySelection = useCallback((selectedPaths: Iterable<string>) => {
-    const targets = selectedRemoteEntries(selectedPaths, entryByPath).map(entry => entry.path);
+    const targets = entriesForPaths(selectedPaths, entryByPath).map(entry => entry.path);
     if (!targets.length) return;
     void copyDeviceItems(device, targets).then(
       () => refreshFileClipboard().catch(noop),
@@ -113,7 +113,7 @@ export function DeviceEntries(props: Props) {
   const common = {
     // "remote" keeps the views from looking up Windows icons for paths that aren't files on disk.
     view: { remote: true, currentPath: path, entryByPath, items, loading: false, searchQuery: props.search, sortState: props.sort,
-      viewKey: key, scrollRestoreKey: scrollKey, scrollRestoreTop: remoteScrollCache.get(scrollKey) ?? props.scrollTop ?? 0, scrollRequest,
+      viewKey: key, scrollRestoreKey: scrollKey, scrollRestoreTop: paneScrollCache.get(scrollKey) ?? props.scrollTop ?? 0, scrollRequest,
       removalScope: JSON.stringify([selectionKey, props.search, props.sort.key, props.sort.dir]),
       smoothScroll: settings.smoothScroll, canGoUp: path !== "/", onGoUp: () => props.onNavigate(remoteParent(path)) },
     selection: { selectedPaths: selection.selected, pendingDeletePaths: emptyPaths, pendingTransferPaths: emptyPaths,
@@ -131,7 +131,7 @@ export function DeviceEntries(props: Props) {
 
   const menuEntry = menu?.path ? entryByPath.get(menu.path) : undefined;
   const menuEntries = !menuEntry ? [] : selection.selected.has(menuEntry.path)
-    ? selectedRemoteEntries(selection.selected, entryByPath) : [menuEntry];
+    ? entriesForPaths(selection.selected, entryByPath) : [menuEntry];
   const menuItems: ContextMenuItem[] = !menu ? [] : !menuEntry ? [
     { id: "device-refresh", label: "Refresh", icon: "refresh", onSelect: props.onRefresh },
   ] : [
@@ -148,7 +148,7 @@ export function DeviceEntries(props: Props) {
     onScrollCapture={e => {
       if (!(e.target as Element).matches(".list-body, .thumb-viewport")) return;
       const top = (e.target as HTMLElement).scrollTop;
-      remoteScrollCache.set(scrollKey, top, 1);
+      paneScrollCache.set(scrollKey, top, 1);
       props.onScrollTop?.(top);
     }}>
     <Suspense fallback={null}>{props.viewMode === "list"

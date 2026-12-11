@@ -1,10 +1,14 @@
 // Manages delayed tab-hover submenu state for drag-drop destinations.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listDir } from "@/api";
-import { useSettingsStore } from "@/modules/settings.store";
 import { listRemoteTabFolders } from "@/modules/remoteTabFolders";
 import type { DropTarget, DropTargetSubmenuItem, TabDropSubmenuState } from "@/lib";
 import { folderPathKey, getParentPath, getPathName } from "@/lib";
+import {
+  itemBelongsToSubmenu,
+  listLocalSubmenuFolders,
+  touchSubmenuCache,
+  type CachedSubmenuEntry,
+} from "./tabDropSubmenuItems";
 import {
   getDirectoryChildVersion,
   useDirectoryChildStateRevision,
@@ -18,41 +22,12 @@ type UseTabDropSubmenuOptions = {
 
 const TAB_SUBMENU_HOVER_DELAY_MS = 320;
 const TAB_SUBMENU_CLOSE_DELAY_MS = 110;
-const TAB_SUBMENU_CACHE_LIMIT = 24;
 
 const EMPTY_SUBMENU_STATE: TabDropSubmenuState = {
   hostTabId: null,
   hostPath: null,
   items: [],
   loading: false,
-};
-
-type CachedSubmenuEntry = {
-  items: DropTargetSubmenuItem[];
-  version: number;
-};
-
-const sortSubmenuItems = (items: DropTargetSubmenuItem[]) =>
-  [...items].sort((left, right) =>
-    left.name.localeCompare(right.name, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    }),
-  );
-
-const toSubmenuItems = (entries: { isDir: boolean; name: string; path: string }[]) =>
-  sortSubmenuItems(
-    entries
-      .filter((entry) => entry.isDir)
-      .map((entry) => ({
-        name: getPathName(entry.path) || entry.name,
-        path: entry.path,
-      })),
-  );
-
-const itemBelongsToSubmenu = (items: DropTargetSubmenuItem[], path: string) => {
-  const pathKey = folderPathKey(path);
-  return items.some((item) => folderPathKey(item.path) === pathKey);
 };
 
 export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }: UseTabDropSubmenuOptions) => {
@@ -76,16 +51,6 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
     if (closeTimerRef.current == null) return;
     window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = null;
-  }, []);
-
-  const touchCache = useCallback((key: string, entry: CachedSubmenuEntry) => {
-    cacheRef.current.delete(key);
-    cacheRef.current.set(key, entry);
-    while (cacheRef.current.size > TAB_SUBMENU_CACHE_LIMIT) {
-      const oldestKey = cacheRef.current.keys().next().value;
-      if (!oldestKey) break;
-      cacheRef.current.delete(oldestKey);
-    }
   }, []);
 
   const closeSubmenu = useCallback(() => {
@@ -160,36 +125,22 @@ export const useTabDropSubmenu = ({ enabled, includeSubfolders, includeParent }:
       const currentVersion = getDirectoryChildVersion(path);
       const cachedEntry = cacheRef.current.get(cacheKey) ?? null;
       if (cachedEntry && cachedEntry.version === currentVersion) {
-        touchCache(cacheKey, cachedEntry);
+        touchSubmenuCache(cacheRef.current, cacheKey, cachedEntry);
         showSubmenu(cachedEntry.items);
         return;
       }
 
       showSubmenu([], true);
 
-      let version = currentVersion;
-      while (true) {
-        const result = await listDir(path, {
-          sort: { key: "name", dir: "asc" },
-          fast: true,
-          showHidden: useSettingsStore.getState().showHiddenItems,
-        }).catch(() => null);
-        if (requestIdRef.current !== requestId) return;
-        if (activeHostKeyRef.current !== hostKey) return;
-
-        const latestVersion = getDirectoryChildVersion(path);
-        if (version !== latestVersion) {
-          // A file operation changed this folder while the listing was in flight.
-          version = latestVersion;
-          continue;
-        }
-        const items = result ? toSubmenuItems(result.entries) : [];
-        touchCache(cacheKey, { items, version });
-        showSubmenu(items);
-        return;
-      }
+      const listed = await listLocalSubmenuFolders(
+        path,
+        () => requestIdRef.current === requestId && activeHostKeyRef.current === hostKey,
+      );
+      if (!listed) return;
+      touchSubmenuCache(cacheRef.current, cacheKey, listed);
+      showSubmenu(listed.items);
     },
-    [clearCloseTimer, clearOpenTimer, closeSubmenu, enabled, includeParent, includeSubfolders, touchCache],
+    [clearCloseTimer, clearOpenTimer, closeSubmenu, enabled, includeParent, includeSubfolders],
   );
 
   const scheduleClose = useCallback(() => {

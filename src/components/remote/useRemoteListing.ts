@@ -4,11 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { connectRemote, useRemoteHosts } from "@/modules/remoteHosts";
 import { toMessage } from "@/lib/fsUtils";
 import { selectRemoteListing, type RemoteListingResult } from "./remoteListingState";
-import { RemoteViewCache } from "./remoteViewCache";
+import { PaneViewCache } from "../virtualPane/paneViewCache";
 import { remoteListingRequest } from "@/modules/remoteListingRequest";
 
 type Listing = RemoteListing;
-const listings = new RemoteViewCache<Listing>(64, 16 * 1024 * 1024);
+const listings = new PaneViewCache<Listing>(64, 16 * 1024 * 1024);
 
 export function useRemoteListing(hostId: string, path: string, refreshVersion = 0) {
   const profile = useRemoteHosts(s => s.profiles.find(p => p.id === hostId));

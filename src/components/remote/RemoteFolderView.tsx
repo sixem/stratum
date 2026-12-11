@@ -18,7 +18,7 @@ import { filterRemoteEntries, sortRemoteEntries } from "./remoteDirectory";
 import { RemoteEntries } from "./RemoteEntries";
 import { useRemoteListing } from "./useRemoteListing";
 import { listenRemoteDirectoryChanges } from "./remoteChanges";
-import { remoteScrollCache } from "./remoteViewCache";
+import { paneScrollCache } from "../virtualPane/paneViewCache";
 import { hasVisibleShortcutOverlay, isRemotePaneActive, isRemotePaneShortcutFocus } from "./remotePaneKeyboard";
 import "./remoteFolder.scss";
 
@@ -113,7 +113,7 @@ export function RemoteFolderView(props: Props) {
       entries={entries} listingKey={listingKey} hostId={props.hostId} sessionId={data.sessionId} showHidden={showHidden} pane={props.pane} onBrowse={props.onNavigate} />
   </Suspense>;
   else content = <RemoteEntries {...props} cachedOnly={cachedOnly} revealReady={!loading && !cachedOnly} directoryPath={data.path} onSelection={setSelected} key={JSON.stringify([props.hostId, data.sessionId, connection?.epoch, props.path])} entries={entries} sessionId={data.sessionId} sessionEpoch={connection?.epoch ?? 0}
-    scrollTop={remoteScrollCache.get(scrollKey) ?? props.scrollTop} onScrollTop={top => { remoteScrollCache.set(scrollKey, top, 1); props.onScrollTop?.(top); }} />;
+    scrollTop={paneScrollCache.get(scrollKey) ?? props.scrollTop} onScrollTop={top => { paneScrollCache.set(scrollKey, top, 1); props.onScrollTop?.(top); }} />;
   return <section className="remote-folder" aria-label={`Remote folder ${props.path}`}
     data-remote-host={props.hostId} data-remote-folder-path={data?.path ?? props.path}
     onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }} onKeyDown={e => {

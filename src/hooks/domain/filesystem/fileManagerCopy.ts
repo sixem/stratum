@@ -10,8 +10,7 @@ import type { CopyConflictChoice, CreatedFolder } from "@/types/fs";
 import type { BeginFileActivity } from "./useFileActivity";
 import { planDropTransfer, resolveDropTransferConflicts } from "./dropTransferPlanning";
 import { runDropTransfer, showTransferResult } from "./runDropTransfer";
-import { resolveCopyConflicts } from "@/hooks/domain/filesystem/copyConflictResolution";
-import { isInsideFolder, resolveFolderConflicts } from "./folderConflictResolution";
+import { isInsideFolder, reviewConflicts } from "./conflicts/reviewConflicts";
 import { activeCuts, readRemoteClipboard, withStagedClipboardFiles } from "@/modules/clipboardStore";
 import { pasteRemoteClipboardToLocal } from "@/modules/remoteClipboard";
 import {
@@ -66,22 +65,21 @@ export const useFileManagerCopy = ({
       const finishPreparing = beginFileActivity(`Preparing ${operationLabel.toLowerCase()} in ${target}`);
       try {
         const plan = await planCopyEntries(unique, target);
-        // Folders landing on folders merge, replace or skip as a whole first.
-        // Only files inside merged folders reach the per-file review.
+        // The plan already lists the conflicts inside every folder, so files in a
+        // replaced or skipped folder simply leave the per-file review.
         const folders = plan.folders ?? [];
-        const folderChoices = folders.length ? await resolveFolderConflicts(folders, promptStore) : new Map();
-        if (!folderChoices) {
-          return null;
-        }
-        const wholeFolders = folders.filter((folder) => folderChoices.get(folder.sourcePath) !== "merge");
-        const fileDecisions = await resolveCopyConflicts(
-          plan.conflicts.filter((conflict) =>
-            !wholeFolders.some((folder) => isInsideFolder(conflict.sourcePath, folder.sourcePath))),
+        const review = await reviewConflicts({
+          folders,
+          fileConflicts: (merged) => plan.conflicts.filter((conflict) =>
+            !folders.some((folder) =>
+              !merged.includes(folder.sourcePath) && isInsideFolder(conflict.sourcePath, folder.sourcePath))),
           promptStore,
-        );
-        if (!fileDecisions) {
+        });
+        if (!review) {
           return null;
         }
+        const { folderChoices, fileDecisions } = review;
+        const wholeFolders = folders.filter((folder) => folderChoices.get(folder.sourcePath) !== "merge");
         const decisions: CopyConflictChoice[] = [
           ...wholeFolders.map(({ sourcePath, destinationPath, destinationVersion }): CopyConflictChoice =>
             folderChoices.get(sourcePath) === "replace"
@@ -95,10 +93,12 @@ export const useFileManagerCopy = ({
           items: unique,
           kind: "transfer",
         });
+        const mergeFolders = folders.flatMap(({ sourcePath }) =>
+          folderChoices.get(sourcePath) === "merge" ? [sourcePath] : []);
         const report = await copyEntries(
           unique,
           target,
-          { decisions, work: plan.work },
+          { decisions, work: plan.work, ...(mergeFolders.length ? { mergeFolders } : {}) },
           job.id,
         );
         showTransferResult(promptStore, operationLabel, report);

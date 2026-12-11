@@ -1,13 +1,8 @@
-// Resolves copy conflicts before the backend starts copying.
+// Asks about each item whose name is already taken, before the backend starts copying.
 // This keeps the native copy pass simple and lets the UI apply bulk decisions cleanly.
 import type { PromptConfig } from "@/modules/promptStore";
-import type { CopyConflict, CopyConflictChoice } from "@/types";
-
-type PromptStoreLike = {
-  showPrompt: (prompt: PromptConfig) => void;
-};
-
-type LocalConflict = Omit<CopyConflict, "kind"> & { kind?: CopyConflict["kind"] };
+import type { CopyConflictChoice } from "@/types";
+import type { ItemConflict, PromptStoreLike } from "./types";
 
 type CopyConflictDecision =
   | "overwrite"
@@ -16,7 +11,7 @@ type CopyConflictDecision =
   | "skip-all"
   | "cancel";
 
-const buildCopyConflictMessage = (conflict: LocalConflict) => {
+const buildCopyConflictMessage = (conflict: ItemConflict) => {
   if (conflict.destinationVersion === null) {
     return `Another selected item also targets ${conflict.destinationPath}.\nUse ${conflict.sourcePath} here?`;
   }
@@ -28,7 +23,7 @@ const buildCopyConflictMessage = (conflict: LocalConflict) => {
 
 const promptCopyConflictDecision = (
   promptStore: PromptStoreLike,
-  conflict: LocalConflict,
+  conflict: ItemConflict,
   remaining: number,
   lastApprovedWins: boolean,
 ) => {
@@ -69,7 +64,7 @@ const promptCopyConflictDecision = (
 };
 
 export const resolveCopyConflicts = async (
-  conflicts: LocalConflict[],
+  conflicts: ItemConflict[],
   promptStore: PromptStoreLike,
   lastApprovedWins = false,
 ): Promise<CopyConflictChoice[] | null> => {

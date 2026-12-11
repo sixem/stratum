@@ -389,7 +389,7 @@ test("a copied folder can replace its namesake without reviewing the files insid
       work: { fileCount: 3, byteCount: 0 },
     };
     assert.equal(command, "copy_entries");
-    submitted.push(args.options.decisions);
+    submitted.push(args.options);
     return { status: "completed", published: true, copied: 2, skipped: 0, failures: [] };
   });
   const answers = ["Replace", "Merge", "Skip", "Overwrite"];
@@ -417,7 +417,9 @@ test("a copied folder can replace its namesake without reviewing the files insid
   const replace = conflict(sources[0]);
   const inside = conflict(`${sources[1]}\\inside.txt`);
   const file = conflict(sources[2]);
-  assert.deepEqual(submitted, [[
+  // Only the merged folder is listed, so the copy refuses any other occupied folder.
+  assert.deepEqual(submitted.map(options => options.mergeFolders), [[sources[1]]]);
+  assert.deepEqual(submitted.map(options => options.decisions), [[
     { sourcePath: replace.sourcePath, destinationPath: replace.destinationPath, action: "overwrite", destinationVersion: replace.destinationVersion },
     { sourcePath: inside.sourcePath, destinationPath: inside.destinationPath, action: "skip" },
     { sourcePath: file.sourcePath, destinationPath: file.destinationPath, action: "overwrite", destinationVersion: file.destinationVersion },

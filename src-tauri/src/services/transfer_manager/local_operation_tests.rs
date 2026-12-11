@@ -128,6 +128,7 @@ fn work_copy_reports_final_duplicate_names_and_skips_conflicts() {
                     action: fs::CopyAction::Skip,
                 }],
                 work: None,
+                merge_folders: None,
             }),
         },
     );
@@ -183,6 +184,7 @@ fn partial_directory_merge_counts_each_skipped_conflict_without_a_directory_even
                     })
                     .collect(),
                 work: None,
+                merge_folders: Some([source.clone()].into()),
             }),
         },
     );

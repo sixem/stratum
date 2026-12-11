@@ -143,6 +143,9 @@ pub struct CopyOptions {
     #[serde(default)]
     pub decisions: Vec<CopyConflictChoice>,
     pub work: Option<super::transfer::TransferManifestWork>,
+    // Folder sources the user chose to merge into an existing folder of the
+    // same name, as for moves. Any other occupied root name needs a decision.
+    pub merge_folders: Option<HashSet<PathBuf>>,
 }
 
 #[derive(Clone, Deserialize)]

@@ -76,7 +76,8 @@ pub struct CopyConflict {
 pub struct CopyPlan {
     pub conflicts: Vec<CopyConflict>,
     // Selected folders whose name is already a folder at the destination.
-    // They merge unless the user chooses to replace or skip the whole folder.
+    // Each needs a choice: merge (CopyOptions::merge_folders), or replace or skip
+    // the whole folder (a root decision). Without one the copy refuses the name.
     pub folders: Vec<CopyConflict>,
     pub work: super::transfer::TransferManifestWork,
 }

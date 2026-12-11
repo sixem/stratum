@@ -3,12 +3,13 @@
 // debounce queue so the refresh path only deals with one change shape.
 // Small batches patch the changed rows in place; large or unclear batches
 // list the folder again, no more often than the listing's own cost allows.
+// Written files are rechecked by useWrittenFileChecks, and a tab that becomes
+// active is checked by useTabSwitchRefresh.
 import { useCallback, useEffect, useRef } from "react";
 import { folderPathKey, makeDebug } from "@/lib";
 import { bumpDirectoryChildVersions } from "@/modules";
 import type { FileEntry, SortState, Tab } from "@/types";
 import type { LoadDirOptions, MetaRequestOptions } from "./fileManager.types";
-import { FileWriteChecks } from "./fileWriteChecks";
 import {
   consumePendingChanges,
   consumeQueuedRefreshWhenIdle,
@@ -28,6 +29,8 @@ import {
   type QueuedWatchChange,
 } from "./watchEventSubscriptions";
 import { markDirectoryWatchFailed, noteDirectoryWatchChange, setDirectoryWatchListener, useDirectoryWatchRecovery } from "./useDirectoryWatchRecovery";
+import { useTabSwitchRefresh } from "./useTabSwitchRefresh";
+import { useWrittenFileChecks } from "./useWrittenFileChecks";
 
 type UseDirWatchOptions = {
   pane?: "main" | "bottom";
@@ -41,13 +44,13 @@ type UseDirWatchOptions = {
   entryByPath: ReadonlyMap<string, FileEntry>;
   searchQuery: string;
   loadDir: (path: string, options?: LoadDirOptions) => Promise<void>;
+  // Optional metadata refresh for changed entries to keep thumbnails accurate.
   requestEntryMeta?: (paths: string[], options?: MetaRequestOptions) => Promise<unknown>;
   loading: boolean;
   onPresenceToggle?: (suppress: boolean) => void;
 };
 
 const DIR_CHANGE_DEBOUNCE_MS = 260;
-const TAB_SWITCH_CHECK_DELAY_MS = 140;
 const TAB_SWITCH_REFRESH_COOLDOWN_MS = 2000;
 
 type PendingFolderChange = {
@@ -69,81 +72,27 @@ const isWritesOnly = (change: PendingFolderChange) =>
 
 const log = makeDebug("watch");
 
-export const useDirWatch = ({
-  pane = "main",
-  sharesWatch = false,
-  enabled,
-  activeTabId,
-  activeTabPath,
-  currentPath,
-  tabs,
-  sortState,
-  entryByPath,
-  searchQuery,
-  loadDir,
-  requestEntryMeta,
-  loading,
-  onPresenceToggle,
-}: UseDirWatchOptions) => {
-  const enabledRef = useRef(enabled);
-  const activeTabIdRef = useRef(activeTabId);
-  const activeTabPathRef = useRef(activeTabPath);
-  const currentPathRef = useRef(currentPath);
-  const tabsRef = useRef(tabs);
-  const sortRef = useRef(sortState);
-  const entriesRef = useRef(entryByPath);
-  const searchRef = useRef(searchQuery);
-  const loadDirRef = useRef(loadDir);
-  // Optional metadata refresh for changed entries to keep thumbnails accurate.
-  const requestEntryMetaRef = useRef(requestEntryMeta);
-  const loadingRef = useRef(loading);
+export const useDirWatch = (options: UseDirWatchOptions) => {
+  const { pane = "main", sharesWatch = false, enabled, activeTabId, activeTabPath, currentPath, tabs, loading } = options;
+  // Timers and watcher callbacks read the latest options through this ref.
+  const latestRef = useRef(options);
+  useEffect(() => {
+    latestRef.current = options;
+  });
   const schedulerRef = useRef(createWatchRefreshSchedulerState());
   const pendingChangesRef = useRef(new Map<string, PendingFolderChange>());
   const recoveryPathRef = useRef("");
   const refreshActiveRef = useRef<(reason: string) => void>(() => {});
-  const presenceToggleRef = useRef<((suppress: boolean) => void) | null>(null);
   const externalSuppressedRef = useRef(false);
   const flushTimerRef = useRef<number | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
-  const lastTabIdRef = useRef<string | null>(null);
-  const tabCheckTimerRef = useRef<number | null>(null);
-  const writeCheckTimerRef = useRef<number | null>(null);
-  const writeChecksRef = useRef<{ key: string; checks: FileWriteChecks } | null>(null);
   // How long the last full refresh of the active folder took.
   const lastListingMsRef = useRef(0);
-
-  useEffect(() => {
-    enabledRef.current = enabled;
-    activeTabIdRef.current = activeTabId;
-    activeTabPathRef.current = activeTabPath;
-    currentPathRef.current = currentPath;
-    tabsRef.current = tabs;
-    sortRef.current = sortState;
-    entriesRef.current = entryByPath;
-    searchRef.current = searchQuery;
-    loadDirRef.current = loadDir;
-    requestEntryMetaRef.current = requestEntryMeta;
-    loadingRef.current = loading;
-    presenceToggleRef.current = onPresenceToggle ?? null;
-  }, [
-    activeTabId,
-    activeTabPath,
-    currentPath,
-    entryByPath,
-    enabled,
-    loadDir,
-    loading,
-    onPresenceToggle,
-    requestEntryMeta,
-    searchQuery,
-    sortState,
-    tabs,
-  ]);
 
   const setExternalSuppressed = useCallback((next: boolean) => {
     if (externalSuppressedRef.current === next) return;
     externalSuppressedRef.current = next;
-    presenceToggleRef.current?.(next);
+    latestRef.current.onPresenceToggle?.(next);
   }, []);
 
   const clearDeferredRefresh = useCallback(() => {
@@ -152,22 +101,24 @@ export const useDirWatch = ({
   }, []);
 
   const refreshActive = useCallback((reason: string) => {
+    const latest = latestRef.current;
     const decision = evaluateActiveRefresh(schedulerRef.current, {
-      enabled: enabledRef.current,
-      activeTabId: activeTabIdRef.current,
-      activeTabPath: activeTabPathRef.current,
-      currentPath: currentPathRef.current,
-      loading: loadingRef.current,
+      enabled: latest.enabled,
+      activeTabId: latest.activeTabId,
+      activeTabPath: latest.activeTabPath,
+      currentPath: latest.currentPath,
+      loading: latest.loading,
       now: Date.now(),
       refreshCooldownMs: refreshCooldownFor(lastListingMsRef.current),
     });
     if (decision.kind === "defer") {
       if (refreshTimerRef.current != null) return;
-      const tab = activeTabIdRef.current;
-      const path = folderPathKey(activeTabPathRef.current);
+      const tab = latest.activeTabId;
+      const path = folderPathKey(latest.activeTabPath);
       refreshTimerRef.current = window.setTimeout(() => {
         refreshTimerRef.current = null;
-        if (tab === activeTabIdRef.current && path === folderPathKey(activeTabPathRef.current)) {
+        const now = latestRef.current;
+        if (tab === now.activeTabId && path === folderPathKey(now.activeTabPath)) {
           refreshActiveRef.current("coalesced");
         }
       }, decision.delayMs);
@@ -182,19 +133,19 @@ export const useDirWatch = ({
     }
 
     const options: LoadDirOptions = {
-      sort: sortRef.current,
-      search: searchRef.current,
+      sort: latest.sortState,
+      search: latest.searchQuery,
       force: true,
       silent: true,
       includeMeta: recovery || undefined,
       suppressError: recovery || undefined,
       // Avoid fast + full double refreshes when sorting by size/modified.
       // A single full refresh keeps ordering stable and prevents flicker.
-      fast: sortRef.current.key === "name",
+      fast: latest.sortState.key === "name",
     };
     log("refresh(%s): %s", reason, decision.viewPath);
     const startedAt = performance.now();
-    void loadDirRef.current(decision.viewPath, options).finally(() => {
+    void latest.loadDir(decision.viewPath, options).finally(() => {
       lastListingMsRef.current = performance.now() - startedAt;
       const runQueued = finishRefreshRun(schedulerRef.current);
       if (decision.suppressPresence) {
@@ -210,90 +161,37 @@ export const useDirWatch = ({
     refreshActiveRef.current = refreshActive;
   }, [refreshActive]);
 
+  const refreshForWriteLayout = useCallback(() => refreshActiveRef.current("fs-write-layout"), []);
+  const {
+    check: checkWrittenFiles, schedule: scheduleWriteChecks, clear: clearWriteChecks, pendingKey: pendingWriteCheckKey,
+  } = useWrittenFileChecks(latestRef, refreshForWriteLayout);
+
   // Re-reads only the changed rows of the active folder. The loader falls back
   // to a full listing when the displayed listing cannot absorb them.
   const patchActive = useCallback((paths: string[]) => {
+    const latest = latestRef.current;
     const scheduler = schedulerRef.current;
     // A rename should not play the new-entry animation, as with a refresh.
     const suppressPresence = scheduler.suppressNextRefresh;
     scheduler.suppressNextRefresh = false;
     if (suppressPresence) setExternalSuppressed(true);
-    const viewPath = activeTabPathRef.current;
+    const viewPath = latest.activeTabPath;
     log("patch: %s (%d paths)", viewPath, paths.length);
-    void loadDirRef.current(viewPath, {
-      sort: sortRef.current,
-      search: searchRef.current,
+    void latest.loadDir(viewPath, {
+      sort: latest.sortState,
+      search: latest.searchQuery,
       force: true,
       silent: true,
-      fast: sortRef.current.key === "name",
+      fast: latest.sortState.key === "name",
       changedPaths: paths,
     }).finally(() => {
       if (suppressPresence) setExternalSuppressed(false);
     });
   }, [setExternalSuppressed]);
 
-  const clearWriteChecks = useCallback(() => {
-    if (writeCheckTimerRef.current != null) {
-      window.clearTimeout(writeCheckTimerRef.current);
-      writeCheckTimerRef.current = null;
-    }
-    writeChecksRef.current = null;
-  }, []);
-
-  const checkWrittenFiles = useCallback((key: string, paths: string[]) => {
-    let refreshRequested = false;
-    void requestEntryMetaRef.current?.(paths, {
-      force: true,
-      onFileChecked: (path, meta) => {
-        if (refreshRequested || !enabledRef.current ||
-          folderPathKey(currentPathRef.current) !== key || folderPathKey(activeTabPathRef.current) !== key) return;
-        const entry = entriesRef.current.get(path);
-        const sort = sortRef.current.key;
-        // Metadata changes can invalidate the native order or a size filter.
-        // Let the listing apply its normal comparator and filter in those cases.
-        const sizeSensitive = sort === "size" || /(?:^|\s)size:|[<>=]/i.test(searchRef.current);
-        if (meta?.size == null || !entry || entry.isDir ||
-          (sizeSensitive && entry.size !== meta.size) ||
-          (sort === "modified" && entry.modified !== meta.modified)) {
-          refreshRequested = true;
-          refreshActiveRef.current("fs-write-layout");
-        }
-      },
-    }).catch(() => {});
-  }, []);
-
-  const scheduleWriteChecks = useCallback((key: string, paths: string[]) => {
-    const previous = writeChecksRef.current;
-    const pending = previous?.key === key ? previous : { key, checks: new FileWriteChecks() };
-    pending.checks.schedule(paths, performance.now());
-    writeChecksRef.current = pending;
-    if (writeCheckTimerRef.current != null) window.clearTimeout(writeCheckTimerRef.current);
-
-    const scheduleNext = () => {
-      const nextDueAt = pending.checks.nextDueAt;
-      if (nextDueAt === null) {
-        writeChecksRef.current = null;
-        return;
-      }
-      writeCheckTimerRef.current = window.setTimeout(() => {
-        writeCheckTimerRef.current = null;
-        if (!enabledRef.current || folderPathKey(activeTabPathRef.current) !== key ||
-          folderPathKey(currentPathRef.current) !== key) {
-          writeChecksRef.current = null;
-          return;
-        }
-        const due = pending.checks.takeDue(performance.now());
-        if (due.length > 0) checkWrittenFiles(key, due);
-        scheduleNext();
-      }, Math.max(0, Math.ceil(nextDueAt - performance.now())));
-    };
-
-    scheduleNext();
-  }, [checkWrittenFiles]);
-
   const recoverVisibleFolder = useCallback((path: string) => {
     const key = folderPathKey(path);
-    if (!key || key !== folderPathKey(activeTabPathRef.current)) return;
+    if (!key || key !== folderPathKey(latestRef.current.activeTabPath)) return;
     recoveryPathRef.current = key;
     refreshActiveRef.current("watch-recovery");
   }, []);
@@ -301,12 +199,13 @@ export const useDirWatch = ({
   const flushPendingChanges = useCallback(() => {
     const pending = pendingChangesRef.current;
     if (pending.size === 0) return;
-    if (!enabledRef.current) {
+    const latest = latestRef.current;
+    if (!latest.enabled) {
       pending.clear();
       return;
     }
-    const activeKey = folderPathKey(activeTabPathRef.current);
-    const currentKey = folderPathKey(currentPathRef.current);
+    const activeKey = folderPathKey(latest.activeTabPath);
+    const currentKey = folderPathKey(latest.currentPath);
     const activeChange = pending.get(activeKey);
     const currentChange = pending.get(currentKey);
     const metaPaths = currentChange
@@ -320,31 +219,31 @@ export const useDirWatch = ({
     const changeResult = consumePendingChanges(schedulerRef.current, {
       pendingPaths: paths,
       renamePaths: changes.filter(({ rename }) => rename).map(({ path }) => path),
-      activeTabId: activeTabIdRef.current,
-      activeTabPath: activeTabPathRef.current,
-      tabs: tabsRef.current,
+      activeTabId: latest.activeTabId,
+      activeTabPath: latest.activeTabPath,
+      tabs: latest.tabs,
     });
 
-    const writtenPaths = changeResult.shouldRefreshActive && activeKey === currentKey && requestEntryMetaRef.current
+    const writtenPaths = changeResult.shouldRefreshActive && activeKey === currentKey && latest.requestEntryMeta
       ? currentChange?.writtenPaths : undefined;
     const knownWrites: string[] = [];
     const otherPaths: string[] = [];
     for (const path of metaPaths) {
       if (writtenPaths?.has(path) && !currentChange?.entryPaths.has(path) &&
-        entriesRef.current.get(path)?.isDir === false) knownWrites.push(path);
+        latest.entryByPath.get(path)?.isDir === false) knownWrites.push(path);
       else otherPaths.push(path);
     }
     // A patch reads fresh rows itself, so its paths need no separate stats.
     let patchedPaths: ReadonlySet<string> | null = null;
     if (changeResult.shouldRefreshActive) {
       if (activeChange?.rescan) {
-        recoverVisibleFolder(activeTabPathRef.current);
-      } else if (activeChange && isWritesOnly(activeChange) && !loadingRef.current &&
+        recoverVisibleFolder(latest.activeTabPath);
+      } else if (activeChange && isWritesOnly(activeChange) && !latest.loading &&
         knownWrites.length > 0 && otherPaths.length === 0) {
         // Only sizes or dates changed; the write checks below cover it.
       } else if (activeChange && !activeChange.overflow && activeKey === currentKey &&
         activeChange.entryPaths.size > 0 && activeChange.entryPaths.size <= WATCH_PATCH_PATH_LIMIT &&
-        !searchRef.current.trim() && !loadingRef.current && !schedulerRef.current.refreshInFlight) {
+        !latest.searchQuery.trim() && !latest.loading && !schedulerRef.current.refreshInFlight) {
         patchedPaths = activeChange.entryPaths;
         patchActive([...activeChange.entryPaths]);
       } else {
@@ -361,7 +260,7 @@ export const useDirWatch = ({
     const statPaths = patchedPaths ? otherPaths.filter((path) => !patchedPaths.has(path)) : otherPaths;
     if (statPaths.length > 0) {
       // Retain changed entries while the listing refresh and bounded stats settle.
-      void requestEntryMetaRef.current?.(statPaths, { force: true }).catch(() => {});
+      void latest.requestEntryMeta?.(statPaths, { force: true }).catch(() => {});
     }
   }, [checkWrittenFiles, pane, patchActive, recoverVisibleFolder, scheduleWriteChecks]);
 
@@ -394,34 +293,30 @@ export const useDirWatch = ({
     [pane, scheduleFlush],
   );
 
+  // Both native events feed the same queue. Each reports whether its listener is live.
   useEffect(() => {
     if (!enabled) return;
-    const stop = subscribeToWatchEvent({
-      eventName: "dir_changed",
-      normalizePayload: normalizeDirChangedEvent,
+    const listener = (kind: "changed" | "renamed", label: string) => ({
       onChange: queueWatchChange,
-      onReady: () => setDirectoryWatchListener(pane, "changed", true),
-      onError: (error) => {
-        setDirectoryWatchListener(pane, "changed", false);
-        log("listen failed: %o", error);
+      onReady: () => setDirectoryWatchListener(pane, kind, true),
+      onError: (error: unknown) => {
+        setDirectoryWatchListener(pane, kind, false);
+        log("%s listen failed: %o", label, error);
       },
     });
-    return () => { setDirectoryWatchListener(pane, "changed", false); stop(); };
-  }, [enabled, pane, queueWatchChange]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const stop = subscribeToWatchEvent({
-      eventName: "dir_rename",
-      normalizePayload: normalizeDirRenameEvent,
-      onChange: queueWatchChange,
-      onReady: () => setDirectoryWatchListener(pane, "renamed", true),
-      onError: (error) => {
-        setDirectoryWatchListener(pane, "renamed", false);
-        log("rename listen failed: %o", error);
-      },
-    });
-    return () => { setDirectoryWatchListener(pane, "renamed", false); stop(); };
+    const stops = [
+      subscribeToWatchEvent({
+        eventName: "dir_changed", normalizePayload: normalizeDirChangedEvent, ...listener("changed", "change"),
+      }),
+      subscribeToWatchEvent({
+        eventName: "dir_rename", normalizePayload: normalizeDirRenameEvent, ...listener("renamed", "rename"),
+      }),
+    ];
+    return () => {
+      setDirectoryWatchListener(pane, "changed", false);
+      setDirectoryWatchListener(pane, "renamed", false);
+      for (const stop of stops) stop();
+    };
   }, [enabled, pane, queueWatchChange]);
 
   useDirectoryWatchRecovery({ enabled, pane, sharesWatch, path: activeTabPath, refreshFolder: recoverVisibleFolder });
@@ -430,44 +325,20 @@ export const useDirWatch = ({
     if (recoveryPathRef.current !== folderPathKey(activeTabPath)) recoveryPathRef.current = "";
     lastListingMsRef.current = 0;
     clearDeferredRefresh();
-    if (!enabled || writeChecksRef.current?.key !== folderPathKey(activeTabPath)) clearWriteChecks();
-  }, [activeTabId, activeTabPath, clearDeferredRefresh, clearWriteChecks, enabled]);
+    if (!enabled || pendingWriteCheckKey() !== folderPathKey(activeTabPath)) clearWriteChecks();
+  }, [activeTabId, activeTabPath, clearDeferredRefresh, clearWriteChecks, enabled, pendingWriteCheckKey]);
 
   useEffect(() => {
     // Drop stale IDs when tabs close so dirty/refresh maps stay bounded.
     pruneSchedulerTabs(schedulerRef.current, tabs);
   }, [tabs]);
 
-  useEffect(() => {
-    if (!enabled) return;
-    if (!activeTabId) return;
-    if (lastTabIdRef.current === activeTabId) return;
-    lastTabIdRef.current = activeTabId;
-    if (tabCheckTimerRef.current != null) {
-      window.clearTimeout(tabCheckTimerRef.current);
+  const refreshSwitchedTab = useCallback((tabId: string) => {
+    if (shouldRefreshOnTabSwitch(schedulerRef.current, tabId, Date.now(), TAB_SWITCH_REFRESH_COOLDOWN_MS)) {
+      refreshActiveRef.current("tab-switch");
     }
-    tabCheckTimerRef.current = window.setTimeout(() => {
-      tabCheckTimerRef.current = null;
-      const tabId = activeTabIdRef.current;
-      if (!tabId) return;
-      if (
-        shouldRefreshOnTabSwitch(
-          schedulerRef.current,
-          tabId,
-          Date.now(),
-          TAB_SWITCH_REFRESH_COOLDOWN_MS,
-        )
-      ) {
-        refreshActiveRef.current("tab-switch");
-      }
-    }, TAB_SWITCH_CHECK_DELAY_MS);
-    return () => {
-      if (tabCheckTimerRef.current != null) {
-        window.clearTimeout(tabCheckTimerRef.current);
-        tabCheckTimerRef.current = null;
-      }
-    };
-  }, [activeTabId, enabled]);
+  }, []);
+  useTabSwitchRefresh(enabled, activeTabId, refreshSwitchedTab);
 
   useEffect(() => {
     if (consumeQueuedRefreshWhenIdle(schedulerRef.current, enabled, loading)) {
@@ -491,12 +362,7 @@ export const useDirWatch = ({
         window.clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
       }
-      if (tabCheckTimerRef.current != null) {
-        window.clearTimeout(tabCheckTimerRef.current);
-        tabCheckTimerRef.current = null;
-      }
-      clearWriteChecks();
       clearDeferredRefresh();
     };
-  }, [clearDeferredRefresh, clearWriteChecks]);
+  }, [clearDeferredRefresh]);
 };

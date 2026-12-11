@@ -17,7 +17,8 @@ use crate::domain::filesystem::{
 use std::io::ErrorKind;
 use std::path::Path;
 
-pub(super) enum TransferOutcome {
+// How one root landed. The job's overall result is transfer::outcome::TransferOutcome.
+pub(super) enum Landed {
     Moved(Option<EntryIdentity>),
     Copied,
 }
@@ -85,6 +86,41 @@ fn execute_transfer_manifest_root(
     Ok(snapshots)
 }
 
+// Lands one classified root: a same-volume move without a replacement renames
+// it, and anything else is copied (a move then removes its source). A move that
+// must stay a rename fails instead of copying across volumes.
+pub(super) fn land_root(
+    journal: &super::super::recovery::OverwriteJournal,
+    strategy: &TransferRootStrategy,
+    expected: Option<&EntryIdentity>,
+    rename_only: bool,
+    position: BatchPosition,
+    callbacks: &mut TransferCallbacks<'_>,
+    report: &mut TransferReport,
+) -> Result<Landed, String> {
+    if (strategy.use_fast_move && !strategy.overwrite) || rename_only {
+        emit_path_progress(
+            &strategy.source,
+            position.processed,
+            position.total,
+            &mut callbacks.on_progress,
+        );
+        match execute_fast_move_root(
+            &strategy.source,
+            &strategy.destination,
+            expected,
+            &mut callbacks.on_control,
+        )? {
+            FastMoveOutcome::Moved(identity) => return Ok(Landed::Moved(identity)),
+            FastMoveOutcome::CrossVolume if rename_only => {
+                return Err("The folder has to be on the same volume.".into());
+            }
+            FastMoveOutcome::CrossVolume => {}
+        }
+    }
+    execute_transfer_root(journal, strategy, expected, position, callbacks, report)
+}
+
 pub(super) fn execute_transfer_root(
     journal: &super::super::recovery::OverwriteJournal,
     strategy: &TransferRootStrategy,
@@ -92,7 +128,7 @@ pub(super) fn execute_transfer_root(
     position: BatchPosition,
     callbacks: &mut TransferCallbacks<'_>,
     report: &mut TransferReport,
-) -> Result<TransferOutcome, String> {
+) -> Result<Landed, String> {
     let BatchPosition { processed, total } = position;
     let TransferCallbacks {
         on_progress,
@@ -140,7 +176,7 @@ pub(super) fn execute_transfer_root(
             &mut report.folder_backups,
         ) {
             Ok(()) => {
-                return Ok(TransferOutcome::Moved(
+                return Ok(Landed::Moved(
                     original.and_then(|entry| entry.published(&strategy.destination)),
                 ));
             }
@@ -192,9 +228,9 @@ pub(super) fn execute_transfer_root(
     if should_move {
         if let Err(warning) = remove_manifest_source(&root, &snapshots) {
             report.failures.push(warning);
-            return Ok(TransferOutcome::Copied);
+            return Ok(Landed::Copied);
         }
-        return Ok(TransferOutcome::Moved(published));
+        return Ok(Landed::Moved(published));
     }
-    Ok(TransferOutcome::Copied)
+    Ok(Landed::Copied)
 }

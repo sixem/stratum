@@ -14,9 +14,7 @@ mod transfer;
 
 use self::copy::execute_copy_manifest_root;
 use self::progress::{emit_path_progress, emit_root_completion};
-use self::transfer::{
-    execute_fast_move_root, execute_transfer_root, FastMoveOutcome, TransferOutcome,
-};
+use self::transfer::{land_root, Landed};
 use super::common::EntryKind;
 use super::common::{
     check_transfer_control, entry_kind_for_transfer_kind, BatchPosition, CopyDecisions,
@@ -223,10 +221,18 @@ pub(crate) fn transfer_entries_reported(
     Ok(report)
 }
 
+// What every root in one transfer batch shares.
+#[derive(Clone, Copy)]
+struct RootBatch<'a> {
+    journal: &'a OverwriteJournal,
+    target_path: &'a Path,
+    options: Option<&'a TransferOptions>,
+}
+
 fn transfer_roots(
     journal: &OverwriteJournal,
     paths: &[String],
-    target_path: &std::path::Path,
+    target_path: &Path,
     options: Option<&TransferOptions>,
     mut callbacks: TransferCallbacks<'_>,
     report: &mut TransferReport,
@@ -235,196 +241,121 @@ fn transfer_roots(
     let requested = selected_roots(paths, on_root);
     let total = requested.len();
     let superseded = super::strategy::superseded_reviews(&requested, target_path, options)?;
+    let batch = RootBatch {
+        journal,
+        target_path,
+        options,
+    };
 
     for (index, raw_path) in requested.into_iter().enumerate() {
         check_transfer_control(&mut callbacks.on_control)?;
-        let processed = index;
-        let completed = index + 1;
-
-        if superseded.contains(&index) {
+        let source_removed = if superseded.contains(&index) {
             on_root.record(Path::new(raw_path), RootOutcome::Skipped);
-            emit_root_completion(
-                raw_path,
-                false,
-                completed,
+            false
+        } else {
+            let position = BatchPosition {
+                processed: index,
                 total,
-                &mut callbacks.on_progress,
-            );
-            continue;
-        }
-        let expected =
-            if let Some(sources) = options.and_then(|value| value.expected_sources.as_ref()) {
-                let Some(identity) = sources.get(raw_path) else {
-                    record_root_failure(
-                        &mut report.failures,
-                        raw_path,
-                        "Undo cannot verify this item's identity.".into(),
-                        on_root,
-                    )?;
-                    emit_root_completion(
-                        raw_path,
-                        false,
-                        completed,
-                        total,
-                        &mut callbacks.on_progress,
-                    );
-                    continue;
-                };
-                Some(identity)
-            } else {
-                None
             };
-
-        let strategy =
-            match classify_transfer_root(raw_path, target_path, options, &mut callbacks.on_control)
-            {
-                Ok(Some(strategy)) => strategy,
-                Ok(None) => {
-                    on_root.record(Path::new(raw_path), RootOutcome::Skipped);
-                    emit_root_completion(
-                        raw_path,
-                        false,
-                        completed,
-                        total,
-                        &mut callbacks.on_progress,
-                    );
-                    continue;
-                }
+            match transfer_root(batch, raw_path, position, &mut callbacks, report, on_root) {
+                Ok(source_removed) => source_removed,
                 Err(error) => {
                     record_root_failure(&mut report.failures, raw_path, error, on_root)?;
-                    emit_root_completion(
-                        raw_path,
-                        false,
-                        completed,
-                        total,
-                        &mut callbacks.on_progress,
-                    );
-                    continue;
+                    false
                 }
-            };
-
-        if merges_into_existing(&strategy, options) {
-            let source_removed = merge_root(
-                journal,
-                &strategy,
-                options,
-                BatchPosition { processed, total },
-                &mut callbacks,
-                report,
-                on_root,
-            )?;
-            emit_root_completion(
-                raw_path,
-                source_removed,
-                completed,
-                total,
-                &mut callbacks.on_progress,
-            );
-            continue;
-        }
-
-        // Grouping uses sibling paths on one volume. Never fall back to merging
-        // or copying over a name that appeared while the move was queued.
-        let grouped_move = strategy.should_move
-            && options.is_some_and(|options| options.protected_folder.is_some());
-        if (strategy.use_fast_move && !strategy.overwrite) || grouped_move {
-            emit_path_progress(
-                &strategy.source,
-                processed,
-                total,
-                &mut callbacks.on_progress,
-            );
-            match execute_fast_move_root(
-                &strategy.source,
-                &strategy.destination,
-                expected,
-                &mut callbacks.on_control,
-            ) {
-                Ok(FastMoveOutcome::Moved(identity)) => {
-                    record_move(report, &strategy, identity, on_root);
-                    emit_root_completion(
-                        raw_path,
-                        true,
-                        completed,
-                        total,
-                        &mut callbacks.on_progress,
-                    );
-                    continue;
-                }
-                Err(error) => {
-                    record_root_failure(&mut report.failures, raw_path, error, on_root)?;
-                    emit_root_completion(
-                        raw_path,
-                        false,
-                        completed,
-                        total,
-                        &mut callbacks.on_progress,
-                    );
-                    continue;
-                }
-                Ok(FastMoveOutcome::CrossVolume) if grouped_move => {
-                    record_root_failure(
-                        &mut report.failures,
-                        raw_path,
-                        "The folder has to be on the same volume.".into(),
-                        on_root,
-                    )?;
-                    emit_root_completion(
-                        raw_path,
-                        false,
-                        completed,
-                        total,
-                        &mut callbacks.on_progress,
-                    );
-                    continue;
-                }
-                Ok(FastMoveOutcome::CrossVolume) => {}
-            }
-        }
-
-        let source_removed = match execute_transfer_root(
-            journal,
-            &strategy,
-            expected,
-            BatchPosition { processed, total },
-            &mut callbacks,
-            report,
-        ) {
-            Ok(TransferOutcome::Moved(identity)) => {
-                record_move(report, &strategy, identity, on_root);
-                true
-            }
-            Ok(TransferOutcome::Copied) => {
-                report.published = true;
-                report.destination.record_output(&strategy.destination);
-                // A published copy with an unfinished move cleanup is not a successful move.
-                let outcome = if strategy.should_move {
-                    RootOutcome::Failed
-                } else {
-                    RootOutcome::Copied((
-                        entry_kind_for_transfer_kind(strategy.kind),
-                        &strategy.destination,
-                    ))
-                };
-                on_root.record(&strategy.source, outcome);
-                false
-            }
-            Err(error) => {
-                record_root_failure(&mut report.failures, raw_path, error, on_root)?;
-                false
             }
         };
-
         emit_root_completion(
             raw_path,
             source_removed,
-            completed,
+            index + 1,
             total,
             &mut callbacks.on_progress,
         );
     }
 
     Ok(())
+}
+
+// Transfers one selected root and returns whether its source was removed. The
+// caller records an error as this root's failure, or ends the job on a cancel.
+fn transfer_root(
+    batch: RootBatch<'_>,
+    raw_path: &str,
+    position: BatchPosition,
+    callbacks: &mut TransferCallbacks<'_>,
+    report: &mut TransferReport,
+    on_root: &mut RootReporter<'_>,
+) -> Result<bool, String> {
+    let expected = match batch
+        .options
+        .and_then(|options| options.expected_sources.as_ref())
+    {
+        Some(sources) => Some(
+            sources
+                .get(raw_path)
+                .ok_or("Undo cannot verify this item's identity.")?,
+        ),
+        None => None,
+    };
+    let Some(strategy) = classify_transfer_root(
+        raw_path,
+        batch.target_path,
+        batch.options,
+        &mut callbacks.on_control,
+    )?
+    else {
+        on_root.record(Path::new(raw_path), RootOutcome::Skipped);
+        return Ok(false);
+    };
+
+    if merges_into_existing(&strategy, batch.options) {
+        return merge_root(
+            batch.journal,
+            &strategy,
+            batch.options,
+            position,
+            callbacks,
+            report,
+            on_root,
+        );
+    }
+
+    // Grouping uses sibling paths on one volume. Never fall back to merging
+    // or copying over a name that appeared while the move was queued.
+    let grouped_move = strategy.should_move
+        && batch
+            .options
+            .is_some_and(|options| options.protected_folder.is_some());
+    match land_root(
+        batch.journal,
+        &strategy,
+        expected,
+        grouped_move,
+        position,
+        callbacks,
+        report,
+    )? {
+        Landed::Moved(identity) => {
+            record_move(report, &strategy, identity, on_root);
+            Ok(true)
+        }
+        Landed::Copied => {
+            report.published = true;
+            report.destination.record_output(&strategy.destination);
+            // A published copy with an unfinished move cleanup is not a successful move.
+            let outcome = if strategy.should_move {
+                RootOutcome::Failed
+            } else {
+                RootOutcome::Copied((
+                    entry_kind_for_transfer_kind(strategy.kind),
+                    &strategy.destination,
+                ))
+            };
+            on_root.record(&strategy.source, outcome);
+            Ok(false)
+        }
+    }
 }
 
 // Each moved child becomes its own Undo entry. The root succeeds only when

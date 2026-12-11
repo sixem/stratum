@@ -333,7 +333,7 @@ fn cross_volume_test_dirs() -> (TestDir, TestDir) {
 #[test]
 #[ignore = "requires STRATUM_TEST_MOVE_DESTINATION on a second volume"]
 fn cross_volume_replacement_walks_once_when_a_root_rename_cannot_publish() {
-    use super::super::transfer::{execute_transfer_root, TransferOutcome};
+    use super::super::transfer::{execute_transfer_root, Landed};
     use crate::domain::filesystem::{
         transfer::{
             common::{BatchPosition, TransferCallbacks},
@@ -383,7 +383,7 @@ fn cross_volume_replacement_walks_once_when_a_root_rename_cannot_publish() {
         &mut report,
     )
     .unwrap();
-    assert!(matches!(result, TransferOutcome::Moved(_)));
+    assert!(matches!(result, Landed::Moved(_)));
     assert!(report.failures.is_empty());
     assert_eq!(DIRECTORY_WALKS.get(), 1);
     assert!(!source.exists());

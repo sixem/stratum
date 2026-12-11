@@ -1,6 +1,10 @@
+// Rectangle selection by dragging across empty space in a file view. The
+// gesture is tracked here; geometry is in selectionDragMath.ts and DOM reads
+// are in selectionDragDom.ts.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { isEditableElement, makeDebug } from "@/lib";
+import { makeDebug } from "@/lib";
+import { collectItemRects, measureGrid, selectionDragBlocker } from "./selectionDragDom";
 import {
   buildLayoutSnapshot,
   computeDragSelectionGeometry,
@@ -17,10 +21,8 @@ import type {
 
 export type { SelectionBox, SelectionLayout } from "./selectionDragMath";
 
-type CachedItem = CachedSelectionItem;
-
 type CacheState = {
-  items: CachedItem[];
+  items: CachedSelectionItem[];
   scrollTop: number;
   scrollLeft: number;
 };
@@ -51,35 +53,6 @@ type DragState = {
 
 const DRAG_THRESHOLD = 4;
 const log = makeDebug("selection");
-
-const parsePixels = (value: string | null) => {
-  if (!value) return 0;
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-
-const getGridCentered = () => {
-  const root = document.documentElement;
-  return root?.dataset.gridCenter !== "false";
-};
-
-// Native scrollbar interactions should scroll only, not start selection drag.
-const isPointerOnNativeScrollbar = (element: HTMLElement, event: PointerEvent) => {
-  const bounds = element.getBoundingClientRect();
-  const contentLeft = bounds.left + element.clientLeft;
-  const contentTop = bounds.top + element.clientTop;
-  const contentRight = contentLeft + element.clientWidth;
-  const contentBottom = contentTop + element.clientHeight;
-  const onVerticalScrollbar =
-    element.scrollHeight > element.clientHeight &&
-    event.clientX >= contentRight &&
-    event.clientX <= bounds.right;
-  const onHorizontalScrollbar =
-    element.scrollWidth > element.clientWidth &&
-    event.clientY >= contentBottom &&
-    event.clientY <= bounds.bottom;
-  return onVerticalScrollbar || onHorizontalScrollbar;
-};
 
 export const useSelectionDrag = (
   ref: RefObject<HTMLElement | null>,
@@ -171,14 +144,8 @@ export const useSelectionDrag = (
         cached.scrollTop !== element.scrollTop ||
         cached.scrollLeft !== element.scrollLeft
       ) {
-        const items: CachedItem[] = [];
-        element.querySelectorAll<HTMLElement>(itemSelector).forEach((node) => {
-          const path = node.dataset.remotePath ?? node.dataset.path;
-          if (!path) return;
-          items.push({ path, rect: node.getBoundingClientRect() });
-        });
         cacheRef.current = {
-          items,
+          items: collectItemRects(element, itemSelector),
           scrollTop: element.scrollTop,
           scrollLeft: element.scrollLeft,
         };
@@ -260,28 +227,9 @@ export const useSelectionDrag = (
       if (event.button !== 0) return;
       const target = event.target as HTMLElement | null;
       if (!target) return;
-      if (isPointerOnNativeScrollbar(element, event)) {
-        if (log.enabled) {
-          log("pointerdown ignored: native-scrollbar");
-        }
-        return;
-      }
-      if (target?.closest(itemSelector)) {
-        if (log.enabled) {
-          log("pointerdown ignored: on-item");
-        }
-        return;
-      }
-      if (target.closest("[data-selection-ignore=\"true\"]")) {
-        if (log.enabled) {
-          log("pointerdown ignored: selection-ignore");
-        }
-        return;
-      }
-      if (isEditableElement(target) || target.closest("button, a, [role=\"button\"]")) {
-        if (log.enabled) {
-          log("pointerdown ignored: interactive");
-        }
+      const blocker = selectionDragBlocker(element, target, event, itemSelector);
+      if (blocker) {
+        if (log.enabled) log("pointerdown ignored: %s", blocker);
         return;
       }
 
@@ -308,19 +256,9 @@ export const useSelectionDrag = (
       baseSelectionRef.current = new Set(selectedRef.current);
       const layout = layoutRef.current;
       if (layout) {
-        const styles =
-          layout.kind === "grid" ? window.getComputedStyle(element) : null;
         dragRef.current.layoutSnapshot = buildLayoutSnapshot(
           layout,
-          styles
-            ? {
-                clientWidth: element.clientWidth,
-                paddingLeft: parsePixels(styles.paddingLeft),
-                paddingRight: parsePixels(styles.paddingRight),
-                paddingTop: parsePixels(styles.paddingTop),
-                centerGrid: getGridCentered(),
-              }
-            : undefined,
+          layout.kind === "grid" ? measureGrid(element) : undefined,
         );
       } else {
         dragRef.current.layoutSnapshot = null;
@@ -349,31 +287,21 @@ export const useSelectionDrag = (
       scheduleUpdate();
     };
 
-    const handlePointerUp = (event: PointerEvent) => {
+    // A press on empty space that never became a drag clears the selection.
+    const finishPointer = (reason: string) => (event: PointerEvent) => {
       if (event.pointerId !== pointerIdRef.current) return;
       const drag = dragRef.current;
       const wasDragging = drag.dragging;
-      resetDrag(false, "pointer-up");
+      resetDrag(false, reason);
       if (!wasDragging && !drag.addMode) {
         clearSelectionRef.current();
       }
     };
+    const handlePointerUp = finishPointer("pointer-up");
+    const handlePointerCancel = finishPointer("pointer-cancel");
 
-    const handlePointerCancel = (event: PointerEvent) => {
-      if (event.pointerId !== pointerIdRef.current) return;
-      const drag = dragRef.current;
-      const wasDragging = drag.dragging;
-      resetDrag(false, "pointer-cancel");
-      if (!wasDragging && !drag.addMode) {
-        clearSelectionRef.current();
-      }
-    };
-
+    // Scrolling during a drag grows the rectangle with the content.
     const handleScroll = () => {
-      if (!dragRef.current.active) return;
-      scheduleUpdate();
-    };
-    const handleWheel = () => {
       if (!dragRef.current.active) return;
       scheduleUpdate();
     };
@@ -383,7 +311,7 @@ export const useSelectionDrag = (
     dragElement.addEventListener("pointerup", handlePointerUp);
     dragElement.addEventListener("pointercancel", handlePointerCancel);
     element.addEventListener("scroll", handleScroll, { passive: true });
-    element.addEventListener("wheel", handleWheel, { passive: true });
+    element.addEventListener("wheel", handleScroll, { passive: true });
 
     return () => {
       dragElement.removeEventListener("pointerdown", handlePointerDown);
@@ -391,7 +319,7 @@ export const useSelectionDrag = (
       dragElement.removeEventListener("pointerup", handlePointerUp);
       dragElement.removeEventListener("pointercancel", handlePointerCancel);
       element.removeEventListener("scroll", handleScroll);
-      element.removeEventListener("wheel", handleWheel);
+      element.removeEventListener("wheel", handleScroll);
       resetDrag(false, "cleanup");
     };
   }, [itemSelector, ref, updateSelection]);
